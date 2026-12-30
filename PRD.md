@@ -4,13 +4,13 @@
 | --- | --- |
 | 产品名称 | 星阵（xingzhen） |
 | 插件包名 | `@local/dsh-xingzhen` |
-| 文档版本 | v1.8（基线插件 v3.10.0，数据结构 schema v6；新增智能模式方法论策略 `methodologyPolicy`、旧字段兼容映射与提示段/面板同步） |
+| 文档版本 | v1.9（基线插件 v3.10.0，数据结构 schema v6；新增智能模式方法论策略 `methodologyPolicy`、旧字段兼容映射与提示段/面板同步；补丁补充预算策略保存冲突重试与草稿保护） |
 | 更新日期 | 2026-12-31 |
 | 文档状态 | 当前实现基线说明 + 后续规划 |
 | 适用平台 | DeepSeek Harness（DSH）桌面端 Web GUI |
 | 事实来源 | `index.js`（Host 服务端）、`client.js`（客户端面板）、`prototype.html`（交互原型）、`README.md`、`~/.dsh/my-teams.json` 实际状态 |
 
-> 阅读约定：文中「已实现 / 当前行为」均可在 v3.10.0 代码中逐条对应；「目标要求 / 规划」表示尚未实现或仅部分实现。v1.8 更新：v3.10.0 新增智能模式方法论策略（FR-01-11、FR-07-01~04、FR-06-02：`policy.methodologyPolicy` = `smart` | `free` | `bind`，默认 `smart`；旧 `bindPlaybookByDefault` 兼容映射 `true→bind`、缺省 `false→smart` 并始终与策略同步；`update_policy` 接受 `methodologyPolicy`；`start_run` 按策略自动匹配/命中绑定/未命中回退自由编队或拒绝；提示段锚点升级为 `v3.10` 并包含三策略中文名与指导；面板「默认方法论策略」下拉三选项；`state.protocolVersion:"3.10"` 与运行 `methodologyPolicy` 快照）。v1.7 更新（保留）：v3.9.0 新增调度加固（FR-01-10：turn 级委派就绪硬门禁、`ops_edit_file` 等补入拒绝清单、0 子 Agent 运行拒绝 `star_report finish_run`、更短的前置委派指令、429 感知调度、面板区分本次/历史成员与 0 子 Agent 告警；`state` 新增 `protocolVersion` / `currentRunId` / `roster` / `delegation` 并兼容旧 state）。v1.6 更新（保留）：v3.8.0 新增运行时委派硬门禁（FR-01-09）与原生 `star_report` 状态上报工具（FR-06-15 / 9.4 节）。v1.5 更新（保留）：v3.7.0 模型与预算策略弹窗的插件实现部分；FR-07-08~11、FR-08-15~16 仍仅在原型验证。凡二者不一致处，统一收录在第 12 节「已修复缺陷、实现边界与风险」。
+> 阅读约定：文中「已实现 / 当前行为」均可在 v3.10.0 代码中逐条对应；「目标要求 / 规划」表示尚未实现或仅部分实现。v1.9 更新：补充 v3.10.0 预算策略保存修复（FR-07-04/05、D-22：`update_policy` 失败/冲突不覆盖草稿，冲突时用最新 `state.updatedAt` 自动重试一次并保留输入，`/models` 加载或失败不阻塞预算/护栏保存；自动化 `BUDGET-01~03`）。v1.8 更新（保留）：v3.10.0 新增智能模式方法论策略（FR-01-11、FR-07-01~04、FR-06-02：`policy.methodologyPolicy` = `smart` | `free` | `bind`，默认 `smart`；旧 `bindPlaybookByDefault` 兼容映射 `true→bind`、缺省 `false→smart` 并始终与策略同步；`update_policy` 接受 `methodologyPolicy`；`start_run` 按策略自动匹配/命中绑定/未命中回退自由编队或拒绝；提示段锚点升级为 `v3.10` 并包含三策略中文名与指导；面板「默认方法论策略」下拉三选项；`state.protocolVersion:"3.10"` 与运行 `methodologyPolicy` 快照）。v1.7 更新（保留）：v3.9.0 新增调度加固（FR-01-10：turn 级委派就绪硬门禁、`ops_edit_file` 等补入拒绝清单、0 子 Agent 运行拒绝 `star_report finish_run`、更短的前置委派指令、429 感知调度、面板区分本次/历史成员与 0 子 Agent 告警；`state` 新增 `protocolVersion` / `currentRunId` / `roster` / `delegation` 并兼容旧 state）。v1.6 更新（保留）：v3.8.0 新增运行时委派硬门禁（FR-01-09）与原生 `star_report` 状态上报工具（FR-06-15 / 9.4 节）。v1.5 更新（保留）：v3.7.0 模型与预算策略弹窗的插件实现部分；FR-07-08~11、FR-08-15~16 仍仅在原型验证。凡二者不一致处，统一收录在第 12 节「已修复缺陷、实现边界与风险」。
 
 ---
 
@@ -253,8 +253,8 @@
 | FR-07-01 | 策略字段：`maxAgents`（1–32，默认 8）、`maxConcurrent`（1–8，默认 4）、`budgetK`（5–1000，默认 100）、`methodologyPolicy`（`smart` \| `free` \| `bind`，默认 `smart`；v3.10.0 新增）、`bindPlaybookByDefault`（兼容布尔字段，始终同步为 `methodologyPolicy==='bind'`）、`modelTiers.strong/standard/economy`（≤120 字） | P0 | 已实现于 `normalize()` 与 `update_policy`（v3.10.0 增 `methodologyPolicy` 与旧布尔兼容同步） |
 | FR-07-02 | `update_policy` 对数值做整数与范围校验；不合法或越界时保留旧值（不报错）；档位传空字符串保留旧值，超长截断 120；`methodologyPolicy` 仅接受 `smart` / `free` / `bind`，非法值保留旧值；旧布尔 `bindPlaybookByDefault` 仅 `true` 为真并兼容映射（`true→bind`，`false→smart`）；同时传 `methodologyPolicy` 与 `bindPlaybookByDefault` 时，合法的 `methodologyPolicy` 优先、旧布尔被忽略并同步；若新字段非法则忽略新字段、回退按旧布尔兼容映射处理；`normalize` 旧状态缺 `methodologyPolicy` 时 `bindPlaybookByDefault===true→bind`，否则（含旧 `false`/缺失）→`smart`；`bindPlaybookByDefault` 始终同步为 `(methodologyPolicy==='bind')` | P1 | 已实现（v3.10.0，自动化 `POLICY-04`） |
 | FR-07-03 | 策略变更实时反映到系统提示的模型档位行与运行护栏行（含「方法论策略：<中文名>；<对应指导>」，三策略中文名分别为 `智能模式（根据任务情况智能选择）`、`自由编队（不强制绑定，宪法生效）`、`每次运行必须选一套方法论`） | P0 | 已实现：`sectionText()` 每次读取当前 `state.policy`（v3.10.0 增策略护栏展示） |
-| FR-07-04 | 面板顶栏「⚙ 模型与预算」弹窗可编辑上述字段并保存；弹窗内「默认方法论策略」下拉为三选项 `smart` / `free` / `bind`，选项文案自带说明（`智能模式（根据任务情况智能选择）` / `自由编队（不强制绑定，宪法生效）` / `每次运行必须选一套方法论`），保存请求携带 `methodologyPolicy` 并同步旧布尔兼容字段；「策略设置」标签不存在，策略入口仅为此弹窗与「静态名册」里的模式/重置按钮 | P1 | 已实现：`renderPolicyModal()`；v3.7.0 已删除未挂载的遗留 `renderSettings()`；v3.10.0 增三选项下拉与说明文案，`POLICY-05` 源码契约验证（真实浏览器走查待人工执行） |
-| FR-07-05 | 面板策略草稿仅在状态 `updatedAt` 变化时同步服务端值，避免轮询覆盖正在编辑的输入 | P1 | 已实现并修复：`policyRevRef` + `policyOpenRef`（弹窗打开期间轮询不同步覆盖草稿，关闭后恢复同步）；`update_policy/reset/import` 成功后同步草稿 |
+| FR-07-04 | 面板顶栏「⚙ 模型与预算」弹窗可编辑上述字段并保存；弹窗内「默认方法论策略」下拉为三选项 `smart` / `free` / `bind`，选项文案自带说明（`智能模式（根据任务情况智能选择）` / `自由编队（不强制绑定，宪法生效）` / `每次运行必须选一套方法论`），保存请求携带 `methodologyPolicy` 并同步旧布尔兼容字段；「策略设置」标签不存在，策略入口仅为此弹窗与「静态名册」里的模式/重置按钮 | P1 | 已实现：`renderPolicyModal()`；v3.7.0 已删除未挂载的遗留 `renderSettings()`；v3.10.0 增三选项下拉与说明文案，`POLICY-05` 源码契约验证（真实浏览器走查待人工执行）；保存按钮 `disabled: busy || blocking`，`/models` 加载或失败不阻塞预算/护栏保存（`BUDGET-03` 源码契约） |
+| FR-07-05 | 面板策略草稿在轮询与保存响应下不被服务端旧值覆盖（仅成功且状态更新时同步）；`update_policy` 失败或并发冲突时不覆盖用户输入，冲突时自动用最新 `updatedAt` 重试一次，仍失败则提示并保留草稿 | P1 | 已实现并修复：`policyRevRef` + `policyOpenRef`（弹窗打开期间轮询不同步覆盖草稿，关闭后恢复同步）；`update_policy/reset/import` 成功后同步草稿。v3.10.0 补丁：`api()` 对 `update_policy` 传 `{ preserveDraft: true, retryConflict: true }`，`shouldApplyState()` 仅在 `res.ok===true` 时刷新草稿、`nextConflictRetry()` 仅在冲突且未重试过时返回最新 `state.updatedAt` 自动重试一次；失败/冲突响应不应用服务端旧策略（自动化 `BUDGET-02`、`BUDGET-03`） |
 | FR-07-06 | 三档映射从 DSH 实际模型目录选择；Host 启用子 Agent 模型选择时保存前按 `subagentModelSelection.allowedRoutes()` 白名单做可用性校验，不可用项禁用并标注；校验失败时禁止保存、弹窗保持打开并展示原因；Host 未启用时仍展示完整目录并允许保存为偏好；记录校验来源与时间 | P0 | **v3.7.0 插件已实现（部分）**：`index.js` 新增 `buildModelCatalog()` 读取 `modelController.catalog()` + `subagentModelSelection.allowedRoutes()`，返回 `routes[]`（含 `available`）与 `selection{enabled,hasAllowedRoutes,allowedCount,availableCount,catalogCount,error}`（`allowedCount` 为白名单 provider/model 对数量，`availableCount` 为展开推理档位后的可用路由数量）；`client.js` 新增 `policyRouteIssues()`、`resolveTierValue()`，弹窗三档为分组下拉、`blocking` 时禁用保存并展示原因；显示来源与 `generatedAt` 时间。未实现原型中的独立「重新校验」按钮（改为「刷新路由」）、模型范围/角色偏好/预算护栏（仍为规划） |
 | FR-07-07 | 三档映射只能从实际可用路由中选择；映射值保留 `provider/model · effort` 规范标签，不提供自由模型 ID 输入 | P1 | **v3.7.0 插件已实现（部分）**：`client.js` 弹窗为真实目录下拉（按 provider 分组），旧值用 `resolveTierValue()` 迁移到规范标签；Host 启用时白名单外禁用，Host 未启用时完整目录可选但仅作为偏好保存并在提示词标注尚未生效。仍保留旧策略文本值的兼容读取（≤120 字） |
 | FR-07-08 | 增加按角色 / 成员的档位偏好：`rolePrefs[role]`、`memberPrefs[name]`，取值为 `auto` / `economy` / `standard` / `strong`；`auto` 表示沿用全局三档映射。优先级：成员偏好 > 角色偏好 > 全局映射；只指定档位，不绑定精确模型 ID | P1 | **仍未落地插件，仅原型已实现并验证**：`policy.rolePrefs`、`policy.memberPrefs`、`effectivePref()`、`resolveAgentModel()`、`applyModelPolicy()`；插件 `normalize()` 与 `report_agent` 尚未持久化偏好 |
@@ -713,7 +713,7 @@
 - [x] Host 未启用子 Agent 模型选择时，`/models` 仍返回 `ok:true` 与完整目录，`routes[].available=false`，`selection.enabled=false`；弹窗允许选择并保存为偏好，提示「尚未生效」并给出开启路径。
 - [x] Host 未启用时提示词第 4 步为「不要传 `provider/model/reasoning_effort`」，并保留并行委派约束；Host 启用且白名单非空时改为「显式传入」并要求来自允许路由（自动化 `MODEL-01/03` 验证）。
 - [x] Host 启用时仅白名单路由 `available:true`；三档映射不在白名单时显示具体问题并禁用保存（自动化 `MODEL-03` 与 `policyRouteIssues` 源码实现）。
-- [x] 自动化回归 `node --test tests/regression.test.mjs` 8/8 通过（D-01×1、D-02×2、D-06×1、MODEL-01~03、ORCH-01；v3.7.0 时点；v3.8.0 起两文件合计 19/19，v3.9.0 起 25/25，v3.10.0 起 32/32，见 11.5、11.6、11.7）。
+- [x] 自动化回归 `node --test tests/regression.test.mjs` 8/8 通过（D-01×1、D-02×2、D-06×1、MODEL-01~03、ORCH-01；v3.7.0 时点；v3.8.0 起两文件合计 19/19，v3.9.0 起 25/25，v3.10.0 起 35/35，见 11.5、11.6、11.7、11.8）。
 
 ### 11.5 v3.8.0 运行时委派门禁与 `star_report` 验收清单
 
@@ -728,7 +728,7 @@
 - [x] `star_report` 复用 `applyTeamAction` 校验，未开放动作（如 `intervene`、`update_policy`、未知 action）返回失败并列出可用动作，不暴露 `intervene`（自动化 `REPORT-03`）。
 - [x] `star_report` 与 HTTP 接口读写同一份状态，保持向后兼容（自动化 `REPORT-04`）。
 - [x] `star_report` 仅根 Agent 可调用：子 Agent、无 `agent`、缺 `exec` 调用返回固定失败文本「星阵上报失败：仅主 Agent 可调用 star_report；请将结果直接回报给父 Agent，不要自行修改星阵运行状态。」且状态不变；根 Agent 可正常调用；根 Agent 与直接 `starReport()` 传 `kind:'user'` 均记为 `system`，运行日志不出现 `user` 类型（自动化 `REPORT-05`）。
-- [x] 自动化回归 `node --test tests/regression.test.mjs tests/delegation-gate.test.mjs` 19/19 通过（原有 8 项回归 + 新增 `tests/delegation-gate.test.mjs` 11 项；v3.9.0 起为 25/25，v3.10.0 起为 32/32，见 11.6、11.7）。
+- [x] 自动化回归 `node --test tests/regression.test.mjs tests/delegation-gate.test.mjs` 19/19 通过（原有 8 项回归 + 新增 `tests/delegation-gate.test.mjs` 11 项；v3.9.0 起为 25/25，v3.10.0 起为 35/35，见 11.6、11.7、11.8）。
 
 ### 11.6 v3.9.0 调度加固验收清单
 
@@ -750,9 +750,17 @@
 - [x] 提示段：版本锚点为 `## 星阵 · 动态编队协议（v3.10 · 自动启用）`（不含 v3.9 旧锚点）；流程第 3 步与方法论库行统一为智能模式表述（按任务目标、复杂度、跨角色协作需要先调用 `match_playbook` / `match_standard` 智能选择匹配方法论或自由编队，不得牵强套用、不得要求用户选择）；运行护栏行含「方法论策略：」及当前策略中文名与指导；`state.protocolVersion:"3.10"`（自动化 `POLICY-05`、`PROMPT-01`、`ORCH-01`）。
 - [x] 面板：`client.js` 策略弹窗「默认方法论策略」下拉渲染 `smart` / `free` / `bind` 三选项与说明文案，保存请求携带 `methodologyPolicy`（自动化 `POLICY-05`）。
 - [x] 面板 live 显示修复：运行中且有成员时不再误显示「尚未启动编队」，0 成员告警与演示/无运行路径不回归（自动化 `LIVE-01`、`LIVE-02`）。
-- [x] 自动化回归 `node --test tests/regression.test.mjs tests/delegation-gate.test.mjs` 32/32 通过（regression 15 = 原 8 + `POLICY-01~05` + `LIVE-01~02`；delegation-gate 17）；`package.json` 增加 `scripts.test` 可直接 `npm test`。
+- [x] 自动化回归 `node --test tests/regression.test.mjs tests/delegation-gate.test.mjs` 35/35 通过（regression 18 = 原 8 + `POLICY-01~05` + `LIVE-01~02` + `BUDGET-01~03`；delegation-gate 17）；`package.json` 增加 `scripts.test` 可直接 `npm test`。
 - [ ] 真实浏览器走查：重载插件后打开策略弹窗确认三选项与说明文案、保存后提示段护栏行与 `state.policy` 同步变化；真实会话分别以 `smart` / `free` / `bind` 触发并核对行为（`POLICY-M01`，待执行）。
 - [ ] `smart` 的「智能选择」质量依赖主 Agent 对提示词的遵循；主 Agent 仍可能牵强套用或主动要求用户选择方法论（已知边界，见 D-21）。
+
+### 11.8 v3.10.0 预算策略保存修复验收清单（BUDGET）
+
+- [x] 预算上限保存并回读：`update_policy` 将 `budgetK` 从 100 改为 250 成功，`list` 与提示词「预算参考 250k token」同步，可改回 100（自动化 `BUDGET-01`）。
+- [x] 乐观并发冲突处理：过期 `baseUpdatedAt` 返回 `ok:false, conflict:true` 且服务端策略仍为旧值（如 120）；客户端使用冲突响应中最新的 `state.updatedAt` 自动重试一次，成功后预算/护栏/策略草稿（含 `methodologyPolicy`）全部落盘并回读一致；再次失败不应用服务端旧策略覆盖草稿（自动化 `BUDGET-02`、`BUDGET-03`）。
+- [x] 客户端保存链路：`update_policy` 仅在 `res.ok===true` 时刷新草稿；`shouldApplyState()` 对失败/冲突响应返回 false（其它 action 保持原行为）；`nextConflictRetry()` 仅对 `update_policy` 的 `conflict:true` 且未重试过返回最新 `updatedAt`；保存按钮 `disabled: busy || blocking`，`/models` 加载或失败不阻塞预算/护栏保存，已启用模型选择时仍校验路由白名单（自动化 `BUDGET-03`）。
+- [x] 自动化回归 `npm test` 35/35 通过（regression 18 + delegation-gate 17）。
+- [ ] 真实浏览器走查：重载插件后在「⚙ 模型与预算」将预算从 100 改为其它值保存，确认弹窗关闭、轮询后不回跳；运行中并发更新状态下保存成功并保留全部草稿（待执行）。
 
 ## 12. 已修复缺陷、实现边界与风险
 
@@ -763,6 +771,12 @@
 | D-01 | P1 | 显式指定 `playbookId` 启动运行时 `confidence` 为 `null`，默认决策文案拼出「置信度 null」 | `normalizeRun` 记录 `playbookSource`（`user`/`matched`）；`start_run` 区分显式指定与自动匹配，仅数值置信度才输出置信度，显式指定写「用户指定方法论「名称」，按角色卡动态编队」 | `tests/regression.test.mjs`「D-01 显式指定方法论」通过；`NEW-03`/`RUN-10` 转通过 |
 | D-02 | P0（能力差距） | 真实运行中 `intervene` 仅追加用户日志，提示语「将在下一轮注入主 Agent 上下文」并未实现；面板干预不改变真实运行 | 新增 `pendingInterventions` 队列（最多 20 条）；`intervene` 入队并返回 id；`sectionText()` 动态注入「待处理的用户干预（最高优先级，必须执行）」与「运行中动态调整」；新增只读 `pending_interventions` 与 `ack_intervention`；`finish_run` 清理队列；协议要求主 Agent 在关键节点轮询并同步成员/任务 | `tests/regression.test.mjs`「D-02 干预队列」通过（入队/提示词/查询/确认/清理）；`LIVE-14`/`RUN-06` 插件侧转通过；真实对话中的编队变化依赖主 Agent 遵循程度，端到端待复核（见 D-16） |
 | D-06 | P1 | 方法论库「选用此方法论」按钮只设置 `chosenPb` 并切到实时编队，不打开新建弹窗；实时编队也没有目标输入框，`startRun` 函数未被调用 | 「选用此方法论」改为调用 `openNewTeam(currentPb.id)`，打开新建团队弹窗并预选当前方法论，填写目标后启动 | `tests/regression.test.mjs`「D-06 选用方法论」源码契约通过（含 `openNewTeam` 写入 `newPb`、下拉 `value: newPb` 与选项列表）；真实界面走查 `PB-13` 待执行 |
+
+### 12.1.1 v3.10.0 预算保存修复（2026-12-31 补丁）
+
+| 编号 | 原级别 | 原问题 | 修复方案 | 回归验证 |
+| --- | --- | --- | --- | --- |
+| D-22 | P0（用户反馈：预算上限改不了） | `client.js` 的 `api()` 在 `update_policy` 返回 `ok:false`（含 409 冲突）时仍执行 `setData(res.state)` 并无条件 `setPolicy(res.state.policy)`，用服务端旧策略覆盖正在编辑的草稿，预算输入跳回 100；保存请求附带的是上次轮询快照的 `baseUpdatedAt`，运行中有 `star_report`/轮询更新状态时容易命中乐观并发冲突（`index.js` 返回「配置已在别处更新，请刷新后再操作」）随后草稿被覆盖；保存按钮 `disabled: busy || loading || blocking` 也可能被 `/models` 加载或失败阻塞 | `api()` 增加 `{ preserveDraft: true, retryConflict: true }` 选项（仅 `update_policy` 保存使用）：`shouldApplyState(action,res,opts)` 仅在 `res.ok===true` 时应用状态/刷新草稿（其它 action 保持原行为）；`nextConflictRetry()` 仅对 `update_policy` 的 `conflict:true` 且尚未重试过返回冲突响应最新 `state.updatedAt`，自动重试一次并保留全部草稿，仍失败只提示不清空输入；保存按钮 `disabled` 改为 `busy || blocking`，`/models` 加载/失败不阻塞预算与护栏保存，已启用模型选择时仍校验白名单 | `tests/regression.test.mjs` 的 `BUDGET-01~03` 通过（预算 100→250 保存并回读/提示词同步；过期 `baseUpdatedAt` 冲突后用最新 `updatedAt` 重试成功并保留草稿；客户端冲突仅自动重试一次、失败响应不覆盖草稿、`/models` 不阻塞保存/源码锚点）；两文件 35/35 通过；真实浏览器走查见 11.8 待执行 |
 
 ### 12.2 实现边界与差距（非缺陷，但需明确告知）
 
@@ -792,7 +806,7 @@
 
 | 优先级 | 事项 |
 | --- | --- |
-| P0 | 为 `index.js` 扩充纯函数单元测试与 HTTP 集成测试（当前已有 `tests/regression.test.mjs` 15 条 + `tests/delegation-gate.test.mjs` 17 条，共 32 条，v3.10.0 全部通过），纳入 CI |
+| P0 | 为 `index.js` 扩充纯函数单元测试与 HTTP 集成测试（当前已有 `tests/regression.test.mjs` 18 条 + `tests/delegation-gate.test.mjs` 17 条，共 35 条，v3.10.0 全部通过），纳入 CI |
 | P1 | 验证并加固真实干预的端到端链路（D-16）：宿主运行中提示段刷新/主动唤醒，主 Agent 轮询执行与确认；运行中「结束本次」与多运行选择器 |
 | P1 | v3.7.0 剩余模型策略与快捷档位干预落地：`update_policy` 扩展（`rolePrefs/memberPrefs/modelScope/budgetGuard`），`client.js` 接入成员卡片/详情下拉、快捷胶囊与预算护栏，并补充 `tests/` 回归；详见 FR-07-08~11、FR-08-15~16（FR-07-06/07 的插件部分已在 v3.7.0 实现） |
 | P1 | 护栏硬化：`maxConcurrent`、`budgetK` 超限提示或阻断；上报 token 统一格式 |
@@ -804,4 +818,4 @@
 
 ---
 
-*本文档基于 2026-12-31 的 v3.10.0 代码与原型实测状态编写，v1.8 记录 v3.10.0 智能模式方法论策略（`methodologyPolicy` 三策略、旧 `bindPlaybookByDefault` 兼容映射与同步、`update_policy` / `start_run` 行为、提示段 `v3.10` 锚点与三策略说明、面板三选项下拉、`protocolVersion:"3.10"`、运行策略快照与 `LIVE-01~02` 修复）；v1.7 记录 v3.9.0 调度加固（委派就绪硬门禁、前置委派指令、429 感知调度、面板成员隔离与 0 子 Agent 告警）；v1.6 记录 v3.8.0 运行时委派硬门禁与 `star_report` 原生上报工具（16 个动作，复用 `applyTeamAction`）；v1.5 记录 v3.7.0 模型与预算策略弹窗插件落地部分。门禁只覆盖已列出的工具名/模式，未知工具与 `mcp__*` 写操作默认放行；429 冷却依赖宿主失败文本回报，不拦截子 Agent 内部模型调用；智能模式的「智能选择」依赖主 Agent 遵循提示词，见 D-17、D-19、D-20、D-21。代码变更后应同步更新第 6、8、9、12 节及对应测试用例。*
+*本文档基于 2026-12-31 的 v3.10.0 代码与原型实测状态编写，v1.9 记录 v3.10.0 预算策略保存修复（FR-07-04/05、D-22：`update_policy` 失败/冲突不覆盖草稿、冲突用最新 `updatedAt` 自动重试一次并保留输入、`/models` 加载或失败不阻塞预算/护栏保存；自动化 `BUDGET-01~03`，两文件共 35/35 通过）；v1.8 记录 v3.10.0 智能模式方法论策略（`methodologyPolicy` 三策略、旧 `bindPlaybookByDefault` 兼容映射与同步、`update_policy` / `start_run` 行为、提示段 `v3.10` 锚点与三策略说明、面板三选项下拉、`protocolVersion:"3.10"`、运行策略快照与 `LIVE-01~02` 修复）；v1.7 记录 v3.9.0 调度加固（委派就绪硬门禁、前置委派指令、429 感知调度、面板成员隔离与 0 子 Agent 告警）；v1.6 记录 v3.8.0 运行时委派硬门禁与 `star_report` 原生上报工具（16 个动作，复用 `applyTeamAction`）；v1.5 记录 v3.7.0 模型与预算策略弹窗插件落地部分。门禁只覆盖已列出的工具名/模式，未知工具与 `mcp__*` 写操作默认放行；429 冷却依赖宿主失败文本回报，不拦截子 Agent 内部模型调用；智能模式的「智能选择」依赖主 Agent 遵循提示词，见 D-17、D-19、D-20、D-21；预算策略保存修复见 D-22。代码变更后应同步更新第 6、8、9、12 节及对应测试用例。*
