@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>星阵 · 重设计交互原型 v2</title>
+<title>星阵 · 重设计交互原型 v3.10</title>
 <style>
   :root{
     --bg:#f5f6f8; --panel:#ffffff; --soft:#f9fafb; --line:#e6e8ec; --line-strong:#d5d9e0;
@@ -508,7 +508,7 @@
             <div class="sub">主 Agent 与所有子 Agent 共同遵守；方法论只在其上叠加领域做法。</div>
             <ul class="principles" id="principlesList"></ul>
           </div>
-          <div class="section-head"><h2>内置方法论</h2><span class="note">按目标关键词自动匹配；置信度不足时回退到自由编队</span></div>
+          <div class="section-head"><h2>内置方法论</h2><span class="note">智能模式按目标匹配；未命中或置信度不足时回退到自由编队</span></div>
           <div class="card-grid" id="pbGrid"></div>
           <div class="section-head"><h2>自定义方法论</h2><span class="note">沉淀团队自己的打法，匹配逻辑与内置方法论一致</span><span class="spacer"></span><button class="btn sm" id="btnNewMethod">＋ 新建方法论</button></div>
           <div class="card-grid" id="customPbList"></div>
@@ -599,8 +599,12 @@
       <div class="hint">预算按已上报 token 估算。达到预警阈值记录告警；达到 100% 时按所选动作处理，并在决策日志中留痕。原型在演示中模拟，真实插件由主 Agent 执行并上报。</div>
     </div>
     <div class="field"><label for="cfgDefaultMethod">默认方法论策略</label>
-      <select id="cfgDefaultMethod" style="width:100%"></select>
-      <div class="hint">自动匹配：先按关键词匹配内置 / 自定义方法论，未命中时使用自由编队。</div>
+      <select id="cfgDefaultMethod" style="width:100%">
+        <option value="smart">智能模式（根据任务情况智能选择）</option>
+        <option value="free">自由编队（不强制绑定，宪法生效）</option>
+        <option value="bind">每次运行必须选一套方法论</option>
+      </select>
+      <div class="hint" id="cfgMethodHint">智能模式：主 Agent 根据任务目标、复杂度与跨角色协作需要，智能选择匹配方法论或自由编队；自动匹配命中则绑定，未命中回退自由编队，不牵强套用，也不要求用户选择。</div>
     </div>
     <div class="modal-foot"><button class="btn" data-close="policyMask">取消</button><button class="btn primary" id="btnSavePolicy">保存策略</button></div>
   </div>
@@ -611,13 +615,13 @@
   <div class="modal" role="dialog" aria-modal="true" aria-labelledby="newTeamTitle">
     <button class="close-x" data-close="newTeamMask" aria-label="关闭">×</button>
     <h3 id="newTeamTitle">新建团队运行</h3>
-    <div class="desc">描述要让 AI 团队完成的目标。主 Agent 会拆解任务、按需创建子 Agent 并分配模型；方法论与行业标准会自动匹配。</div>
+    <div class="desc">描述要让 AI 团队完成的目标。主 Agent 会拆解任务、按需创建子 Agent 并分配模型；方法论策略默认「智能模式」，行业标准会自动匹配。</div>
     <div class="field"><label for="newGoal">目标</label>
       <textarea class="textarea" id="newGoal" rows="3" placeholder="例如：重新设计「星阵」插件，并给出可运行版本"></textarea>
     </div>
     <div class="field"><label for="newMethod">方法论</label>
       <select id="newMethod" style="width:100%"></select>
-      <div class="hint" id="newMethodHint">将根据目标自动匹配方法论与行业标准；未命中时由自由编队，通用工作宪法始终生效。</div>
+      <div class="hint" id="newMethodHint">智能模式：主 Agent 将根据目标、复杂度与协作需要匹配方法论与行业标准；命中则绑定，未命中回退自由编队，通用工作宪法始终生效。</div>
     </div>
     <div class="field"><label>快速目标</label>
       <div class="quick-goals">
@@ -1025,7 +1029,7 @@ let industryOverride = null;
 let industry = { ...SOFTWARE_INDUSTRY };
 let roster = clone(DEFAULT_ROSTER);
 let policy = {
-  maxAgents:8, maxConcurrent:4, budget:100, defaultMethod:'auto',
+  maxAgents:8, maxConcurrent:4, budget:100, methodologyPolicy:'smart',
   tiers: {
     strong:   'deepseek-reasoner · high',
     standard: 'deepseek-chat · medium',
@@ -1407,7 +1411,7 @@ function renderMetrics(){
 function renderGoal(){
   $('goalTitle').textContent = '目标：' + activeGoal;
   $('goalDesc').textContent = scenario.desc;
-  $('goalMeta').innerHTML = `<span class="pill">方法论 ${esc(activeMethodologyLabel)}</span><span class="pill">行业 ${esc(industry.name)}</span><span class="pill">护栏 ${policy.maxAgents} 子 Agent / ${policy.maxConcurrent} 并发 / ${policy.budget}k token</span>`;
+  $('goalMeta').innerHTML = `<span class="pill">方法论 ${esc(activeMethodologyLabel)}</span><span class="pill">策略 ${esc(METHOD_POLICY_LABELS[policyMethodology(policy)])}</span><span class="pill">行业 ${esc(industry.name)}</span><span class="pill">护栏 ${policy.maxAgents} 子 Agent / ${policy.maxConcurrent} 并发 / ${policy.budget}k token</span>`;
 }
 
 function renderAll(){ renderAgents(); renderTasks(); renderMetrics(); }
@@ -1574,7 +1578,7 @@ function renderBlueprints(){
   </div>`).join('');
   const free = `<div class="bp free">
     <div class="bp-icon">⚡</div>
-    <h3>自由编队（默认）</h3>
+    <h3>自由编队</h3>
     <p>不预设任何角色，完全由主 Agent 根据目标实时决定人数、分工与模型。</p>
     <div class="roles"><span>无预设角色</span><span>仅受预算与并发护栏约束</span></div>
     <button class="btn sm" data-use-bp="free">使用自由编队</button>
@@ -1886,9 +1890,36 @@ $('btnResetRoster').onclick = () => confirmAction({
 /* ============================================================
    弹窗：策略 / 新建团队 / 子 Agent
    ============================================================ */
+const METHOD_POLICIES = ['smart', 'free', 'bind'];
+const METHOD_POLICY_LABELS = { smart:'智能模式', free:'自由编队', bind:'绑定方法论' };
+function policyMethodology(p){
+  if(p && METHOD_POLICIES.includes(p.methodologyPolicy)) return p.methodologyPolicy;
+  // 兼容旧状态：缺省 methodologyPolicy 时 bindPlaybookByDefault===true 视为 bind，否则默认 smart
+  return p && p.bindPlaybookByDefault === true ? 'bind' : 'smart';
+}
+function methodPolicyHintText(v){
+  if(v === 'free') return '自由编队：未指定方法论时默认不自动匹配（除非显式开启自动匹配），直接自由编队，通用工作宪法始终生效。';
+  if(v === 'bind') return '绑定模式：每次运行必须绑定一套方法论；未指定时先自动匹配，匹配不到（或关闭自动匹配且未显式指定）则拒绝运行，并提示选择方法论或调整策略。';
+  return '智能模式：主 Agent 根据任务目标、复杂度与跨角色协作需要，智能选择匹配方法论或自由编队；自动匹配命中则绑定，未命中回退自由编队，不牵强套用，也不要求用户选择。';
+}
+function newTeamAutoHint(v){
+  if(v === 'free') return '自由编队：当前策略下默认不自动匹配方法论，直接自由编队，通用工作宪法始终生效；仍可在上方显式选择一套方法论。';
+  if(v === 'bind') return '绑定模式：每次运行必须绑定一套方法论；保持「自动匹配」时由系统先匹配，匹配不到需在上方显式选择方法论或调整默认策略。';
+  return '智能模式：主 Agent 将根据目标、复杂度与协作需要匹配方法论与行业标准；命中则绑定，未命中回退自由编队，通用工作宪法始终生效。';
+}
+function syncMethodPolicyHint(){
+  const el = $('cfgMethodHint');
+  if(el) el.textContent = methodPolicyHintText($('cfgDefaultMethod').value);
+}
 function fillMethodOptions(selectId, selected){
   const sel = $(selectId);
-  const opts = ['<option value="auto">自动匹配（推荐）</option>']
+  const pm = policy ? policyMethodology(policy) : 'smart';
+  const autoLabel = pm === 'free'
+    ? '自动匹配（自由编队：不自动匹配）'
+    : pm === 'bind'
+      ? '自动匹配（绑定：未命中则拒绝运行）'
+      : '自动匹配（智能模式推荐）';
+  const opts = [`<option value="auto">${autoLabel}</option>`]
     .concat(allPlaybooks().map(p => `<option value="${esc(p.name)}">${esc(p.icon)} ${esc(p.name)}</option>`));
   sel.innerHTML = opts.join('');
   if(selected) sel.value = selected;
@@ -1907,7 +1938,8 @@ function openPolicy(){
   $('cfgBudget').value = policy.budget;
   $('cfgWarnAt').value = policyDraft.budgetGuard.warnAt;
   $('cfgBudgetAction').value = policyDraft.budgetGuard.action;
-  fillMethodOptions('cfgDefaultMethod', policy.defaultMethod === 'auto' ? 'auto' : policy.defaultMethod);
+  $('cfgDefaultMethod').value = policyMethodology(policyDraft);
+  syncMethodPolicyHint();
   routeCheckedAt = nowTime();
   renderRouteOptions();
   renderRolePrefs();
@@ -1915,6 +1947,7 @@ function openPolicy(){
   openModal('policyMask');
 }
 $('btnPolicy').onclick = openPolicy;
+$('cfgDefaultMethod').onchange = syncMethodPolicyHint;
 $('btnRecheckRoutes').onclick = () => {
   routeCheckedAt = nowTime();
   refreshRouteCheck(true);
@@ -1940,8 +1973,9 @@ $('btnSavePolicy').onclick = () => {
   const budget = Math.max(5, Math.min(1000, parseInt($('cfgBudget').value, 10) || 100));
   const warnAt = Math.max(10, Math.min(100, parseInt($('cfgWarnAt').value, 10) || 80));
   const budgetAction = $('cfgBudgetAction').value;
+  const methodologyPolicy = policyMethodology({ methodologyPolicy: $('cfgDefaultMethod').value });
   policy = {
-    maxAgents, maxConcurrent, budget, defaultMethod:$('cfgDefaultMethod').value,
+    maxAgents, maxConcurrent, budget, methodologyPolicy, bindPlaybookByDefault: methodologyPolicy === 'bind',
     tiers: clone(policyDraft.tiers),
     rolePrefs: clone(policyDraft.rolePrefs || {}),
     memberPrefs: clone(policyDraft.memberPrefs || {}),
@@ -1954,7 +1988,7 @@ $('btnSavePolicy').onclick = () => {
   renderAll();
   renderGoal();
   const scopeLabel = policy.modelScope.mode === 'all' ? '不限制' : policy.modelScope.mode === 'allow' ? `仅允许 ${policy.modelScope.models.join(' / ') || '（未勾选）'}` : `禁用 ${policy.modelScope.models.join(' / ') || '（未勾选）'}`;
-  addLog(`用户更新模型与预算策略（已通过可用性校验）：最大子 Agent <code>${maxAgents}</code>，最大并发 <code>${maxConcurrent}</code>，预算上限 <code>${budget}k tok</code>，预警 <code>${warnAt}%</code>，超限动作 <b>${actionLabel(budgetAction)}</b>，默认方法论 <b>${esc(policy.defaultMethod === 'auto' ? '自动匹配' : policy.defaultMethod)}</b>；三档映射 ${esc(policy.tiers.strong)} / ${esc(policy.tiers.standard)} / ${esc(policy.tiers.economy)}；模型范围：<b>${esc(scopeLabel)}</b>。`, 'user');
+  addLog(`用户更新模型与预算策略（已通过可用性校验）：最大子 Agent <code>${maxAgents}</code>，最大并发 <code>${maxConcurrent}</code>，预算上限 <code>${budget}k tok</code>，预警 <code>${warnAt}%</code>，超限动作 <b>${actionLabel(budgetAction)}</b>，默认方法论策略 <b>${esc(METHOD_POLICY_LABELS[policyMethodology(policy)])}</b>；三档映射 ${esc(policy.tiers.strong)} / ${esc(policy.tiers.standard)} / ${esc(policy.tiers.economy)}；模型范围：<b>${esc(scopeLabel)}</b>。`, 'user');
   if(changes.length) addLog(`主 Agent 执行并上报模型策略：<code>${changes.map(esc).join('；')}</code>。`, 'system');
   else addLog('主 Agent 已确认模型策略；当前成员档位无需变化。', 'system');
   toast('策略已保存', 'success');
@@ -1965,8 +1999,8 @@ function openNewTeam(presetMethod){
   if(!$('newGoal').value) $('newGoal').value = activeGoal;
   $('newMethodHint').textContent = presetMethod && presetMethod !== 'auto'
     ? `已带入方法论「${presetMethod}」，主 Agent 将以此为参考，仍可按目标实时增删子 Agent。`
-    : '将根据目标自动匹配方法论与行业标准；未命中时由自由编队，通用工作宪法始终生效。';
-  $('newGuardrail').innerHTML = `<span>最大子 Agent ${policy.maxAgents}</span><span>最大并发 ${policy.maxConcurrent}</span><span>预算 ${policy.budget}k token</span><span>星形编队 · 递归深度 1</span>`;
+    : newTeamAutoHint(policyMethodology(policy));
+  $('newGuardrail').innerHTML = `<span>最大子 Agent ${policy.maxAgents}</span><span>最大并发 ${policy.maxConcurrent}</span><span>预算 ${policy.budget}k token</span><span>星形编队 · 递归深度 1</span><span>方法论策略 ${esc(METHOD_POLICY_LABELS[policyMethodology(policy)])}</span>`;
   openModal('newTeamMask');
   setTimeout(() => $('newGoal').focus(), 30);
 }
@@ -1974,7 +2008,7 @@ $('btnNew').onclick = () => openNewTeam('auto');
 $('newMethod').addEventListener('change', e => {
   const v = e.target.value;
   $('newMethodHint').textContent = v === 'auto'
-    ? '将根据目标自动匹配方法论与行业标准；未命中时由自由编队，通用工作宪法始终生效。'
+    ? newTeamAutoHint(policyMethodology(policy))
     : `已选择方法论「${v}」，主 Agent 将以此为参考，仍可按目标实时增删子 Agent。`;
 });
 function startNewTeam(){
@@ -1984,8 +2018,12 @@ function startNewTeam(){
   const isResearch = chosen === '市场调研' || (chosen === 'auto' && /调研|市场|MRD|竞品/.test(goal));
   const id = isResearch ? 'research' : 'software';
   const resolved = isResearch ? '市场调研' : (chosen === 'auto' ? '软件开发' : chosen);
+  const policyMethod = policyMethodology(policy);
   activeGoal = goal;
-  activeMethodologyLabel = chosen === 'auto' ? `自动匹配 → ${resolved}` : chosen;
+  if (chosen !== 'auto') activeMethodologyLabel = chosen;
+  else if (policyMethod === 'free') activeMethodologyLabel = '自由编队（未绑定方法论）';
+  else if (policyMethod === 'smart') activeMethodologyLabel = `智能匹配 → ${resolved}`;
+  else activeMethodologyLabel = `自动匹配 → ${resolved}`;
   if(isResearch) industryOverride = { ...RESEARCH_INDUSTRY };
   else if(resolved === '软件开发') industryOverride = { ...SOFTWARE_INDUSTRY };
   else if(METHOD_INDUSTRY[resolved]) industryOverride = { name:METHOD_INDUSTRY[resolved], confidence:0.9, reason:`方法论「${resolved}」匹配行业「${METHOD_INDUSTRY[resolved]}」` };
@@ -1996,7 +2034,7 @@ function startNewTeam(){
   closeModal('newTeamMask');
   switchView('live');
   loadScenario(id, false, false);
-  addLog(`主 Agent 已接收目标，正在匹配方法论与行业标准；方法论 <b>${esc(activeMethodologyLabel)}</b>。`, 'system');
+  addLog(`主 Agent 已接收目标，正在按策略「${METHOD_POLICY_LABELS[policyMethod]}」处理方法论与行业标准；方法论 <b>${esc(activeMethodologyLabel)}</b>。`, 'system');
   toast('团队运行已创建，开始编队演示', 'success');
   setTimeout(play, 500);
 }
@@ -2211,7 +2249,8 @@ $('interveneInput').addEventListener('keydown', e => { if(e.key === 'Enter') int
 document.querySelectorAll('[data-quick]').forEach(c => c.onclick = () => intervene(c.dataset.quick));
 
 /* 初始化 */
-fillMethodOptions('cfgDefaultMethod', 'auto');
+$('cfgDefaultMethod').value = policyMethodology(policy);
+syncMethodPolicyHint();
 renderBlueprints();
 renderStandards();
 renderMethods();

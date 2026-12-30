@@ -4,13 +4,13 @@
 | --- | --- |
 | 产品名称 | 星阵（xingzhen） |
 | 插件包名 | `@local/dsh-xingzhen` |
-| 文档版本 | v1.7（基线插件 v3.9.0，数据结构 schema v6；新增调度加固：委派就绪硬门禁、前置委派指令、429 感知调度、面板成员隔离） |
-| 更新日期 | 2026-12-30 |
+| 文档版本 | v1.8（基线插件 v3.10.0，数据结构 schema v6；新增智能模式方法论策略 `methodologyPolicy`、旧字段兼容映射与提示段/面板同步） |
+| 更新日期 | 2026-12-31 |
 | 文档状态 | 当前实现基线说明 + 后续规划 |
 | 适用平台 | DeepSeek Harness（DSH）桌面端 Web GUI |
 | 事实来源 | `index.js`（Host 服务端）、`client.js`（客户端面板）、`prototype.html`（交互原型）、`README.md`、`~/.dsh/my-teams.json` 实际状态 |
 
-> 阅读约定：文中「已实现 / 当前行为」均可在 v3.9.0 代码中逐条对应；「目标要求 / 规划」表示尚未实现或仅部分实现。v1.7 更新：v3.9.0 新增调度加固（FR-01-10：turn 级委派就绪硬门禁、`ops_edit_file` 等补入拒绝清单、0 子 Agent 运行拒绝 `star_report finish_run`、更短的前置委派指令、429 感知调度、面板区分本次/历史成员与 0 子 Agent 告警；`state` 新增 `protocolVersion` / `currentRunId` / `roster` / `delegation` 并兼容旧 state）。v1.6 更新（保留）：v3.8.0 新增运行时委派硬门禁（FR-01-09）与原生 `star_report` 状态上报工具（FR-06-15 / 9.4 节）。v1.5 更新（保留）：v3.7.0 模型与预算策略弹窗的插件实现部分；FR-07-08~11、FR-08-15~16 仍仅在原型验证。凡二者不一致处，统一收录在第 12 节「已修复缺陷、实现边界与风险」。
+> 阅读约定：文中「已实现 / 当前行为」均可在 v3.10.0 代码中逐条对应；「目标要求 / 规划」表示尚未实现或仅部分实现。v1.8 更新：v3.10.0 新增智能模式方法论策略（FR-01-11、FR-07-01~04、FR-06-02：`policy.methodologyPolicy` = `smart` | `free` | `bind`，默认 `smart`；旧 `bindPlaybookByDefault` 兼容映射 `true→bind`、缺省 `false→smart` 并始终与策略同步；`update_policy` 接受 `methodologyPolicy`；`start_run` 按策略自动匹配/命中绑定/未命中回退自由编队或拒绝；提示段锚点升级为 `v3.10` 并包含三策略中文名与指导；面板「默认方法论策略」下拉三选项；`state.protocolVersion:"3.10"` 与运行 `methodologyPolicy` 快照）。v1.7 更新（保留）：v3.9.0 新增调度加固（FR-01-10：turn 级委派就绪硬门禁、`ops_edit_file` 等补入拒绝清单、0 子 Agent 运行拒绝 `star_report finish_run`、更短的前置委派指令、429 感知调度、面板区分本次/历史成员与 0 子 Agent 告警；`state` 新增 `protocolVersion` / `currentRunId` / `roster` / `delegation` 并兼容旧 state）。v1.6 更新（保留）：v3.8.0 新增运行时委派硬门禁（FR-01-09）与原生 `star_report` 状态上报工具（FR-06-15 / 9.4 节）。v1.5 更新（保留）：v3.7.0 模型与预算策略弹窗的插件实现部分；FR-07-08~11、FR-08-15~16 仍仅在原型验证。凡二者不一致处，统一收录在第 12 节「已修复缺陷、实现边界与风险」。
 
 ---
 
@@ -32,7 +32,7 @@
 | 编号 | 目标 | 可验证结果 |
 | --- | --- | --- |
 | G1 | 让所有子 Agent 遵守统一最低行为契约 | 通用工作宪法 8 条始终出现在注入提示与角色卡中，即使自由编队也生效 |
-| G2 | 让编队「有方法」而非套模板 | 6 套内置方法论按目标关键词自动匹配；置信度不足时回退自由编队；用户可建自定义方法论 |
+| G2 | 让编队「有方法」而非套模板 | 6 套内置方法论按目标关键词自动匹配；默认智能模式（`smart`）由主 Agent 按任务目标、复杂度与跨角色协作需要选择匹配方法论或自由编队，不牵强套用、不要求用户选择；自动匹配未命中时回退自由编队；用户可建自定义方法论 |
 | G3 | 让标准「先查库、再联网、后确认」 | 识别行业并命中标准库，或给出检索词；库外标准只能以草案进入待确认区，用户明确确认后才入库并写入角色卡 |
 | G4 | 让编队过程可见、可复盘 | 面板展示运行、子 Agent、任务、模型档位、token、决策日志与历史报告 |
 | G5 | 让用户能干预编队 | 演示模式插话即时改变演示编队，并支持运行中快捷调整成员档位偏好（主 Agent 执行并上报实际路由）；真实运行的干预进入待处理队列，在下一模型请求注入系统提示并由主 Agent 轮询、确认与调整（依赖主 Agent 遵循协议，见 D-16） |
@@ -64,6 +64,7 @@
 | 通用工作宪法 | 8 条默认原则（先读后改、最小变更、严格边界、事实与推断分离、结构化汇报、阻塞即上报、可追溯与可回滚、遵循平台原生能力），存入 `state.constitution`，可在状态文件中自定义（最多 24 条、每条 300 字） |
 | 方法论（Playbook） | 一组领域原则 + 角色分工（职责/交付物/DoD/建议档位）+ 验收清单 + 触发关键词，如「软件工程」「市场调研」 |
 | 自由编队 | 不绑定方法论，由主 Agent 按目标实时决定人数、分工与模型；通用宪法仍生效 |
+| 方法论策略（`methodologyPolicy`） | `policy.methodologyPolicy`，默认 `smart`：`smart` 智能模式（主 Agent 智能选择匹配方法论或自由编队，`start_run` 未指定时自动匹配，命中绑定、未命中回退自由编队）；`free` 自由编队（默认不自动匹配，仅显式 `autoMatch:true` 才自动匹配，宪法生效）；`bind` 每次运行必须绑定方法论（未指定时自动匹配命中可绑定，匹配不到或 `autoMatch:false` 且无显式 `playbookId` 则拒绝并提示选择方法论/调整策略）。旧布尔字段 `bindPlaybookByDefault` 保留兼容并始终与策略同步 |
 | 行业 | 由目标文本（可带工作区提示）推断出的 12 个行业之一；`general` 为兜底但不是自动推断结果 |
 | 标准库 | 8 条内置标准 + 最多 40 条用户已确认/手动新增的自定义标准；内置条目标记 `origin: "builtin"`、`confirmedByUser: false`，不是用户逐条确认 |
 | 待确认草案 | 主 Agent 对库外标准联网检索后提交的 `pendingStandards`，最多 20 条；用户确认前不得当作既定约束 |
@@ -81,8 +82,9 @@
 
 ### 5.1 范围
 
-**基线范围（v3.9.0 已实现）**
+**基线范围（v3.10.0 已实现）**
 
+- 智能模式方法论策略（v3.10.0 新增）：`policy.methodologyPolicy`（`smart` / `free` / `bind`，默认 `smart`）；旧 `bindPlaybookByDefault` 兼容映射（`true→bind`，缺失/`false→smart`）并始终同步为 `(methodologyPolicy==='bind')`；`update_policy` 接受 `methodologyPolicy`（同时传时优先于旧字段）；`start_run` 按三策略自动匹配/命中绑定/未命中回退自由编队或拒绝并提示；提示段锚点升为 `v3.10`，新增智能模式说明与「方法论策略：<中文名>；<对应指导>」护栏行；面板「默认方法论策略」下拉三选项（`smart` / `free` / `bind`）；`state.protocolVersion:"3.10"`；运行记录 `methodologyPolicy` 快照（旧运行归一化为 `null`）；自动化 `POLICY-01~05`。
 - 调度加固（v3.9.0 新增）：委派就绪硬门禁（root + session + turn，TTL 30 分钟，`finish_run`/运行结束清理）、0 子 Agent 运行拒绝 `star_report finish_run`、`ops_edit_file` 等补入拒绝清单、提示词头部「委派前置指令」、`tools/result` 429 感知调度（60 秒冷却、建议并发、拒绝重复唤醒）、`runRoster` / `stateView` 新字段与面板本次/历史成员隔离及 0 成员告警。
 - 运行时门禁与原生上报（v3.8.0 新增）：Host 侧 `tools/pre-execute` 拦截根 Agent 的具体执行类工具并以 `tools.guard` 单调兜底；原生工具 `star_report`（16 个动作）；系统提示新增「运行时硬门禁（主 Agent 只调度，不亲自执行）」章节并改写自动留痕、行业标准库外检索、方法论/角色卡、干预确认、代码审查收尾与状态上报段落。
 - Host 侧：两条本地 HTTP 路由（状态读写 + 团队动作）、系统提示段注入、数据加载/归一化/持久化、标准与方法论匹配、角色卡合成、运行与名册动作处理。
@@ -148,10 +150,11 @@
 | FR-01-06 | **可见启用标记与自动留痕**：每次实际启动编队（创建 ≥1 个子 Agent）时，主 Agent 必须在创建第一个子 Agent 前的第一条用户可见回复开头输出 `星阵已启用 · 本次编队：N 名成员（角色1 / 角色2 / …）`，不能只写在内部思考中；并先调用 `start_run` 再调用 `log_decision` 写入编队决策，使面板出现本次运行与日志；未创建子 Agent 的简单问答或用户跳过团队时不输出该标记 | P0 | 已实现于 `sectionText()`「自动启用」小节（v3.3） |
 | FR-01-07 | **编程任务收尾自动只读代码审查（v3.4）**：编程任务（新增或修改代码、脚本、配置、补丁）完成并验证后，主 Agent 检查自研插件 `dsh-plugin-codex-review` 是否已安装、已启用且 `codex_review_start` 可用。未安装时先询问是否安装并用它做只读审查，用户明确同意后才安装启用；已安装且已启用时，仅当会话权限为 `danger-full-access`（完全权限）或更高才直接调用，若为 `workspace-write`、`read-only`、其他较低权限或无法确认权限，必须先询问用户是否使用该插件做只读审查，明确同意后才调用；只调用 `codex_review_start` 并轮询 `codex_review_status`，禁止自动修复、合并、跳过、提交或推送；blocker/high 问题汇报后询问用户是否修复 | P0 | 已实现于 `sectionText()`「编程任务收尾：自动只读代码审查（v3.4 新增）」小节；桌面配置开启 `exposeChatControls: true` 后工具已注册。v3.8.0 起主 Agent 自身的 `codex_review_start` 被运行时门禁拒绝，实际审查由子 Agent 执行，主 Agent 仅以 `codex_review_status` / `codex_review_pr_status` 只读轮询 |
 | FR-01-08 | **强制并行委派与成员隔离（v3.6）**：可拆分为两个及以上独立子任务时，主 Agent 必须在同一条助手消息中一次性发起全部可并行的 `subagent` 调用（至少并行 2 名），不得串行逐个创建；主 Agent 只负责拆解、协调、集成、验收与沟通，禁止独自包揽全部实现而让子 Agent 空闲；会话中历史「可续接」子 Agent 默认空闲、不计入本次运行，每次 `start_run` 后须重新创建或明确续接并 `report_agent` 绑定；仅实际执行的成员可上报 `running`，空闲/等待须如实上报 `idle`/`waiting` | P0 | 已实现于 `sectionText()`「自动启用」小节的 v3.6 三条约束与流程第 4 步；v3.8.0 起增加运行时门禁（FR-01-09），主 Agent 亲自执行具体工作的工具会被直接拒绝；但门禁只覆盖已列出的工具名/模式，未知工具默认放行，也不能保证模型一定把任务委派完整（见 D-17） |
-| FR-01-09 | **运行时委派硬门禁（v3.8）**：主 Agent（根 Agent）只做调度、拆解、委派与验收，不得亲自执行具体工作。根 Agent 调用文件写入/编辑（含 `ops_edit_file` / `ops_write_file` / `ops_apply_patch` / `ops_delete_file` / `ops_move_file` 等 `ops_*` 文件编辑工具）、shell/命令、终端/桌面控制、联网搜索/抓取、代码执行、代码审查执行、定时任务写入、插件管理（`plugin_manager`）、worktree 切换（`enter_worktree` / `exit_worktree`）、终止后台任务（`job_kill`）等具体执行或副作用类工具时，由 Host 的 `tools/pre-execute` 拒绝（`info.name = MyTeamsDelegationGateError`、`info.code = MY_TEAMS_ROOT_DELEGATION_REQUIRED`，`reason` 固定提示改用 `subagent` / `subagent_fork` 委派并写明具体任务/验收标准，状态上报走 `star_report`），并以 `tools.guard` 单调兜底；子 Agent 不受门禁限制（但子 Agent 不能调用 `star_report`，见 FR-06-15）；`exec.agent` 缺失、`subagents` 服务缺失或 `rootOf` 抛错时门禁默认放行；未知工具默认放行；纯文本问答不受影响。主 Agent 仍可调用调度/委派/只读检查工具，包括 `ops_discover_tools`、`job_output`、`job_list`、`terminal_read`、`terminal_list`、`user_terminal_read`、`user_terminal_list`、`windows_mcp_doctor`（只读诊断，不安装/不修复）；`terminal_open` / `terminal_send` / `terminal_close` / `terminal_signal` 仍拒绝。协议提示头版本锚点为 `v3.9`（v3.8 起通过运行时门禁约束）；代码审查收尾明确为「主 Agent 必须完成代码审查收尾（委派子 Agent 执行）」，可用性检查通过 `ops_discover_tools` / 只读工具确认或委派子 Agent 确认，主 Agent 不自己调用 `codex_review_start` | P0 | 已实现于 `index.js`（v3.8.0 引入，v3.9.0 加固）：`STAR_REPORT_ACTIONS` / `ALLOWED_TOOLS` / `ALLOWED_TOOL_PATTERNS` / `DENIED_TOOLS` / `DENIED_TOOL_PATTERNS` / `classifyTool` / `isRootAgentCall` / `evaluateToolGate`；`ctx.on('tools/pre-execute', ...)` 与 `ctx.inject(['tools'], c => c.tools.guard(...))`；`sectionText()` 新增「运行时硬门禁（主 Agent 只调度，不亲自执行）」章节；自动化 `GATE-01~06`、`PROMPT-01`
+| FR-01-09 | **运行时委派硬门禁（v3.8）**：主 Agent（根 Agent）只做调度、拆解、委派与验收，不得亲自执行具体工作。根 Agent 调用文件写入/编辑（含 `ops_edit_file` / `ops_write_file` / `ops_apply_patch` / `ops_delete_file` / `ops_move_file` 等 `ops_*` 文件编辑工具）、shell/命令、终端/桌面控制、联网搜索/抓取、代码执行、代码审查执行、定时任务写入、插件管理（`plugin_manager`）、worktree 切换（`enter_worktree` / `exit_worktree`）、终止后台任务（`job_kill`）等具体执行或副作用类工具时，由 Host 的 `tools/pre-execute` 拒绝（`info.name = MyTeamsDelegationGateError`、`info.code = MY_TEAMS_ROOT_DELEGATION_REQUIRED`，`reason` 固定提示改用 `subagent` / `subagent_fork` 委派并写明具体任务/验收标准，状态上报走 `star_report`），并以 `tools.guard` 单调兜底；子 Agent 不受门禁限制（但子 Agent 不能调用 `star_report`，见 FR-06-15）；`exec.agent` 缺失、`subagents` 服务缺失或 `rootOf` 抛错时门禁默认放行；未知工具默认放行；纯文本问答不受影响。主 Agent 仍可调用调度/委派/只读检查工具，包括 `ops_discover_tools`、`job_output`、`job_list`、`terminal_read`、`terminal_list`、`user_terminal_read`、`user_terminal_list`、`windows_mcp_doctor`（只读诊断，不安装/不修复）；`terminal_open` / `terminal_send` / `terminal_close` / `terminal_signal` 仍拒绝。协议提示头版本锚点为 `v3.10`（v3.8 起通过运行时门禁约束，v3.10.0 升级锚点）；代码审查收尾明确为「主 Agent 必须完成代码审查收尾（委派子 Agent 执行）」，可用性检查通过 `ops_discover_tools` / 只读工具确认或委派子 Agent 确认，主 Agent 不自己调用 `codex_review_start` | P0 | 已实现于 `index.js`（v3.8.0 引入，v3.9.0 加固，v3.10.0 锚点升级）：`STAR_REPORT_ACTIONS` / `ALLOWED_TOOLS` / `ALLOWED_TOOL_PATTERNS` / `DENIED_TOOLS` / `DENIED_TOOL_PATTERNS` / `classifyTool` / `isRootAgentCall` / `evaluateToolGate`；`ctx.on('tools/pre-execute', ...)` 与 `ctx.inject(['tools'], c => c.tools.guard(...))`；`sectionText()` 新增「运行时硬门禁（主 Agent 只调度，不亲自执行）」章节；自动化 `GATE-01~06`、`PROMPT-01`
 | FR-01-10 | **调度加固（v3.9）**：① **委派就绪硬门禁**：`star_report start_run` 成功后按 root + session（`exec` 能取到 `turnId` 时同时绑定该 turn）记录委派就绪（TTL 30 分钟）；根 Agent 的 `subagent` / `subagent_fork` / `subagent_codex` 仅在命中有效就绪且对应运行仍为 `running` 时放行，否则拒绝并返回 `info.name = MyTeamsDelegationReadinessError`、`info.code = MY_TEAMS_START_RUN_REQUIRED`，提示先 `start_run` 再同一条消息内并行派发；跨 turn、TTL 过期、`finish_run` 后、运行被停止后均拒绝；`finish_run` 只清理对应运行的 readiness；② **0 子 Agent 运行保护**：`star_report finish_run` 对仍为 `running` 且已登记成员为 0 的运行返回失败并提示先创建并登记成员（HTTP/面板仍可中止）；③ **前置委派指令**：注入提示头部新增精简「委派前置指令（最优先，极简照做）」5 条；④ **429 感知调度**：Host `tools/result` 观察到 `subagent` / `spawn` / `send` 类工具失败且匹配 `429` / `rate limit` / `too many requests` / `quota exceeded` / `额度不足` / `请求过于频繁` 时，为目标记录 60 秒冷却、降低建议并发，冷却期内拒绝重复唤醒同一目标（`send_message` / `subagent`，`MY_TEAMS_RATE_LIMIT_COOLDOWN` / `MyTeamsRateLimitCooldownError`），其他目标仍放行；⑤ **面板成员隔离**：`state` 新增 `protocolVersion:"3.9"`、`currentRunId`、`roster`（`currentMembers` / `historyMembers`）、`delegation`（`readiness` / `scheduling`），`runs[]` 带 `isCurrent` / `memberScope` / `agentCount`；`client.js` 本次运行成员计入指标、历史成员单独列出且注明「不计入本次运行」、0 子 Agent 时显示告警，并兼容旧 `state`（无 `roster` / `currentRunId` 时回退计算） | P0 | 已实现于 `index.js` / `client.js`（v3.9.0）：`delegationReadiness` / `recordDelegationStart` / `readinessForExec` / `clearDelegationReadinessForRun` / `pruneDelegationReadiness` / `delegationReadinessSnapshot`；`delegationScheduling` / `observeToolOutcome` / `schedulingSnapshot` / `schedulingDecision` / `resetDelegationScheduling`；`runRoster` / `stateView`；自动化 `GATE-06~10`、`PANEL-01`、`PROMPT-01` |
+| FR-01-11 | **智能模式方法论策略（v3.10）**：`policy.methodologyPolicy` 取值 `smart`（默认）/ `free` / `bind`（FR-07-01）；语义见 FR-06-02：`smart` 智能模式——主 Agent 依据任务目标、复杂度、跨角色协作需要智能选择匹配方法论或自由编队，`start_run` 未指定 `playbookId` 且 `autoMatch !== false` 时自动 `matchPlaybook`，命中则绑定（置信度照旧），未命中回退自由编队；不得牵强套用，也不得要求用户选择。`free` 自由编队——未指定 `playbookId` 时默认不自动匹配（除非显式 `autoMatch:true`），自由编队、宪法生效。`bind` 每次运行必须绑定方法论——未指定 `playbookId` 且 `autoMatch !== false` 时可自动匹配，匹配不到（或 `autoMatch:false` 且无显式 `playbookId`）则拒绝并提示选择方法论/调整策略。提示段锚点为 `## 星阵 · 动态编队协议（v3.10 · 自动启用）`，流程第 3 步与方法论库行统一为智能模式表述，运行护栏行注明「方法论策略：<中文名>；<对应指导>」；面板策略弹窗提供三选项下拉并同步保存 `methodologyPolicy`（FR-07-04）；旧 `bindPlaybookByDefault` 兼容映射并始终同步（FR-07-02）；运行记录 `methodologyPolicy` 快照 | P0 | 已实现于 `index.js` / `client.js`（v3.10.0）：`methodologyPolicy` / `normalizePolicy` 兼容映射、`matchPlaybook` 调用与 `start_run` 分支、`update_policy` 校验、`sectionText()` 提示段与护栏行、策略弹窗三选项；自动化 `POLICY-01~05`、`PROMPT-01`、`ORCH-01`（版本锚点升级为 `v3.10`） |
 
-**验收标准**：调用 `preview` 或查看系统提示段，可见 8 条默认宪法；删除自定义宪法（置空）后仍输出默认 8 条；自由编队运行的 `roleCard` 中同样包含宪法小节；提示段首部包含「自动启用（最高优先级，无需用户触发）」小节与「不得要求用户 @ 团队或成员」约束；并包含「可见启用标记（必须执行）」「自动留痕（必须执行）」「必须并行委派（必须执行）」「历史成员不算本次团队」「状态如实上报」约束，分别要求用户可见的 `星阵已启用 · 本次编队：…` 标记、`start_run` + `log_decision` 上报、同一助手消息内一次性发起全部可并行 `subagent`、隔离历史可续接空闲成员与如实上报状态；同时包含「编程任务收尾：自动只读代码审查（v3.4 新增）」小节，明确编程任务触发、插件检查、完全权限启动（由子 Agent 执行 `codex_review_start`，主 Agent 只读轮询）与较低/未知权限先询问、只读边界与结果汇报；v3.8 起还包含「### 运行时硬门禁（主 Agent 只调度，不亲自执行）」章节，明确主 Agent 职责、禁止亲自执行清单、允许工具清单、失败/超时/429 时重新委派而非接管、状态上报只走 `star_report`，且原有协议锚点保留（自动化 PROMPT-01 验证）。v3.9 起提示段首部还包含「### 委派前置指令（最优先，极简照做）」：先 `star_report start_run`、同一条消息并行派发 `subagent`、主 Agent 只调度/拆解/验收、未先 `start_run` 的 `subagent` 被运行时拒绝（`MY_TEAMS_START_RUN_REQUIRED`）、0 名子 Agent 的运行不能 `finish_run`、429 调度（不重复唤醒同一失败 Agent，记录冷却、降低并发、顺序重试或改派）。
+**验收标准**：调用 `preview` 或查看系统提示段，可见 8 条默认宪法；删除自定义宪法（置空）后仍输出默认 8 条；自由编队运行的 `roleCard` 中同样包含宪法小节；提示段首部包含「自动启用（最高优先级，无需用户触发）」小节与「不得要求用户 @ 团队或成员」约束；并包含「可见启用标记（必须执行）」「自动留痕（必须执行）」「必须并行委派（必须执行）」「历史成员不算本次团队」「状态如实上报」约束，分别要求用户可见的 `星阵已启用 · 本次编队：…` 标记、`start_run` + `log_decision` 上报、同一助手消息内一次性发起全部可并行 `subagent`、隔离历史可续接空闲成员与如实上报状态；同时包含「编程任务收尾：自动只读代码审查（v3.4 新增）」小节，明确编程任务触发、插件检查、完全权限启动（由子 Agent 执行 `codex_review_start`，主 Agent 只读轮询）与较低/未知权限先询问、只读边界与结果汇报；v3.8 起还包含「### 运行时硬门禁（主 Agent 只调度，不亲自执行）」章节，明确主 Agent 职责、禁止亲自执行清单、允许工具清单、失败/超时/429 时重新委派而非接管、状态上报只走 `star_report`，且原有协议锚点保留（自动化 PROMPT-01 验证）。v3.9 起提示段首部还包含「### 委派前置指令（最优先，极简照做）」：先 `star_report start_run`、同一条消息并行派发 `subagent`、主 Agent 只调度/拆解/验收、未先 `start_run` 的 `subagent` 被运行时拒绝（`MY_TEAMS_START_RUN_REQUIRED`）、0 名子 Agent 的运行不能 `finish_run`、429 调度（不重复唤醒同一失败 Agent，记录冷却、降低并发、顺序重试或改派）。v3.10 起提示段版本锚点为 `v3.10`（替换旧 `v3.9` 锚点），流程第 3 步与方法论库行说明智能模式（主 Agent 依据任务目标、复杂度、跨角色协作需要先调用 `match_playbook` / `match_standard` 智能选择匹配方法论或自由编队，不得牵强套用，也不得要求用户选择），运行护栏行包含「方法论策略：智能模式（根据任务情况智能选择）」或当前策略对应的中文名与指导（自动化 `POLICY-05` / `PROMPT-01` / `ORCH-01` 验证）。
 
 ### FR-02 行业识别
 
@@ -201,7 +204,7 @@
 | FR-04-02 | 依据目标 + `workspaceHint` 对方法论关键词打分：中文/英文关键词按 `text.includes`，长度 ≥3 加 2 分否则加 1 分 | P0 | 已实现：`matchPlaybook()` |
 | FR-04-03 | 最高分 < 2 时视为未命中，回退自由编队（`playbook:null`、`confidence:0`），仍返回前 3 候选与宪法 | P0 | 已实现 |
 | FR-04-04 | 命中时置信度 `min(0.98, 0.55 + score*0.05 + min(0.15, margin*0.03))`，保留两位小数 | P1 | 已实现 |
-| FR-04-05 | 用户可在面板选择内置/自定义方法论或「自由编队」启动运行；策略 `bindPlaybookByDefault:true` 时未指定 `playbookId` 的 `start_run` 被拒绝 | P0 | 已实现于 `start_run`；面板新建弹窗可选自动/自由/具体方法论 |
+| FR-04-05 | 用户可在面板选择内置/自定义方法论或「自由编队」启动运行；策略弹窗「默认方法论策略」下拉提供 `smart` / `free` / `bind` 三选项（FR-07-04）。`smart` 时未指定 `playbookId` 自动匹配、命中绑定、未命中自由编队；`free` 默认不自动匹配（显式 `autoMatch:true` 除外）；`bind` 时未指定 `playbookId` 且自动匹配不到（或 `autoMatch:false` 无显式方法论）的 `start_run` 被拒绝并提示选择方法论/调整策略 | P0 | 已实现于 `start_run`、`normalize()` 与策略弹窗；面板新建弹窗可选自动/自由/具体方法论，不再强制用户先选方法论 |
 | FR-04-06 | 支持自定义方法论：`save_playbook` 校验 id + name，最多 20 条；内置 id 不可覆盖；同 id 自定义方法论覆盖更新 | P1 | 已实现；自定义列表 `push` 后 `slice(0, 20)`，超过 20 条时后加入者被静默丢弃 |
 | FR-04-07 | 自定义方法论字段归一化：id 仅保留字母数字下划线连字符，name/description 截断，keywords 小写去重前 40，principles ≤16 条每条 300，roles ≤16（tier 仅 strong/standard/economy，否则 standard），checklist ≤16 | P1 | 已实现于 `normalizePlaybook()` |
 | FR-04-08 | 面板可删除自定义方法论；内置方法论不显示删除入口 | P1 | 已实现；服务端 `delete_playbook` 对内置 id 静默成功（无实际变化） |
@@ -228,9 +231,9 @@
 | 编号 | 需求 | 优先级 | 当前实现 |
 | --- | --- | --- | --- |
 | FR-06-01 | `start_run` 必须提供目标（去除首尾空白后非空，≤600 字）；可指定 `playbookId`、`autoMatch`（默认 true）、`workspaceHint`、`industryId` | P0 | 已实现 |
-| FR-06-02 | `start_run` 未指定方法论且 `autoMatch !== false` 时自动匹配；未指定且 `bindPlaybookByDefault:true` 且自动匹配失败时拒绝；`autoMatch:false` 直接自由编队 | P0 | 已实现；显式指定方法论时不做自动匹配 |
+| FR-06-02 | `start_run` 按策略 `policy.methodologyPolicy` 决定自动匹配：`smart`（默认）——未指定 `playbookId` 且 `autoMatch !== false` 时自动 `matchPlaybook`，命中绑定（置信度照旧），未命中回退自由编队（`playbook:null`、`confidence:0`）；`free`——未指定 `playbookId` 时默认不自动匹配（除非显式 `autoMatch:true`），自由编队、宪法生效；`bind`——未指定 `playbookId` 且 `autoMatch !== false` 时可自动匹配，匹配不到（或 `autoMatch:false` 且无显式 `playbookId`）则拒绝并提示选择方法论或调整默认方法论策略；显式指定 `playbookId` 时三策略均放行且不做自动匹配 | P0 | 已实现于 `start_run`（v3.10.0）；`matchPlaybook(state, goal, industryId)` 算法与置信度公式不变（FR-04-03/04） |
 | FR-06-03 | 运行记录行业与标准状态：标准库命中 → `library`；未命中但存在与识别行业同名的待确认草案（或草案 `industries` 含该行业 id）→ `pending_confirmation`；否则 `none`；无识别行业时任何待确认草案都算相关。`standardIds` / `standardNames` 只记录标准库命中项，不包含待确认草案 | P0 | 已实现 |
-| FR-06-04 | 运行默认决策：自动匹配绑定时写匹配结论与置信度；用户显式指定方法论时写「用户指定方法论「名称」，按角色卡动态编队」且不含置信度；自由编队时说明由主 Agent 实时决定并全员遵守宪法；启动时写两条系统日志（创建运行 + 行业/标准结论） | P1 | 已实现（v3.5.0 修复 D-01）：运行记录 `playbookSource` 为 `user`/`matched`/`null`；仅 `typeof confidence === "number"` 时输出置信度，显式指定不再出现「置信度 null」 |
+| FR-06-04 | 运行默认决策：自动匹配绑定时写匹配结论与置信度；用户显式指定方法论时写「用户指定方法论「名称」，按角色卡动态编队」且不含置信度；自由编队时说明由主 Agent 实时决定并全员遵守宪法（`smart` 自动匹配未命中 / `free` 未匹配均走此文案）；启动时写两条系统日志（创建运行 + 行业/标准结论）；运行记录 `methodologyPolicy` 快照（旧运行归一化为 `null`） | P1 | 已实现（v3.5.0 修复 D-01；v3.10.0 增策略快照）：运行记录 `playbookSource` 为 `user`/`matched`/`null`；仅 `typeof confidence === "number"` 时输出置信度，显式指定不再出现「置信度 null」 |
 | FR-06-05 | 新运行插入 `runs` 头部，最多保留 12 条；每次变更更新 `updatedAt`；同一会话可多次运行，目标实质变化时主 Agent 先 `finish_run` 再 `start_run` | P1 | 已实现；**服务端不强制结束已有运行**，仍可同时存在多条 `running`（多运行选择器未实现，见 D-07） |
 | FR-06-06 | `report_agent` 创建或更新子 Agent：按名称匹配；字段 name（必需）、role、task、model、effort、status、tokens、scopes、playbookId、runId；`decision` 可选更新当前决策 | P0 | 已实现；status 仅接受 planning/running/waiting/done/stopped，其余归 running；缺省 `runId` 取首个 `running` 运行；**不保存 `tier` 字段**，界面档位由 effort/model 推断（见 FR-08-05） |
 | FR-06-07 | 新建子 Agent 时检查数量上限 `policy.maxAgents`（硬上限，1–32，默认 8），达到上限拒绝并提示；更新已有成员不受该检查限制 | P0 | 已实现；创建/完成时写系统日志，`done` 仅在状态由非 done 变更为 done 时写完成日志 |
@@ -247,10 +250,10 @@
 
 | 编号 | 需求 | 优先级 | 当前实现 |
 | --- | --- | --- | --- |
-| FR-07-01 | 策略字段：`maxAgents`（1–32，默认 8）、`maxConcurrent`（1–8，默认 4）、`budgetK`（5–1000，默认 100）、`bindPlaybookByDefault`（布尔，默认 false）、`modelTiers.strong/standard/economy`（≤120 字） | P0 | 已实现于 `normalize()` 与 `update_policy` |
-| FR-07-02 | `update_policy` 对数值做整数与范围校验；不合法或越界时保留旧值（不报错）；布尔仅 `true` 为真；档位传空字符串保留旧值，超长截断 120 | P1 | 已实现 |
-| FR-07-03 | 策略变更实时反映到系统提示的护栏行与模型档位行 | P0 | 已实现：`sectionText()` 每次读取当前 `state.policy` |
-| FR-07-04 | 面板顶栏「⚙ 模型与预算」弹窗可编辑上述字段并保存；「策略设置」标签不存在，策略入口仅为此弹窗与「静态名册」里的模式/重置按钮 | P1 | 已实现：`renderPolicyModal()`；v3.7.0 已删除未挂载的遗留 `renderSettings()` |
+| FR-07-01 | 策略字段：`maxAgents`（1–32，默认 8）、`maxConcurrent`（1–8，默认 4）、`budgetK`（5–1000，默认 100）、`methodologyPolicy`（`smart` \| `free` \| `bind`，默认 `smart`；v3.10.0 新增）、`bindPlaybookByDefault`（兼容布尔字段，始终同步为 `methodologyPolicy==='bind'`）、`modelTiers.strong/standard/economy`（≤120 字） | P0 | 已实现于 `normalize()` 与 `update_policy`（v3.10.0 增 `methodologyPolicy` 与旧布尔兼容同步） |
+| FR-07-02 | `update_policy` 对数值做整数与范围校验；不合法或越界时保留旧值（不报错）；档位传空字符串保留旧值，超长截断 120；`methodologyPolicy` 仅接受 `smart` / `free` / `bind`，非法值保留旧值；旧布尔 `bindPlaybookByDefault` 仅 `true` 为真并兼容映射（`true→bind`，`false→smart`）；同时传 `methodologyPolicy` 与 `bindPlaybookByDefault` 时，合法的 `methodologyPolicy` 优先、旧布尔被忽略并同步；若新字段非法则忽略新字段、回退按旧布尔兼容映射处理；`normalize` 旧状态缺 `methodologyPolicy` 时 `bindPlaybookByDefault===true→bind`，否则（含旧 `false`/缺失）→`smart`；`bindPlaybookByDefault` 始终同步为 `(methodologyPolicy==='bind')` | P1 | 已实现（v3.10.0，自动化 `POLICY-04`） |
+| FR-07-03 | 策略变更实时反映到系统提示的模型档位行与运行护栏行（含「方法论策略：<中文名>；<对应指导>」，三策略中文名分别为 `智能模式（根据任务情况智能选择）`、`自由编队（不强制绑定，宪法生效）`、`每次运行必须选一套方法论`） | P0 | 已实现：`sectionText()` 每次读取当前 `state.policy`（v3.10.0 增策略护栏展示） |
+| FR-07-04 | 面板顶栏「⚙ 模型与预算」弹窗可编辑上述字段并保存；弹窗内「默认方法论策略」下拉为三选项 `smart` / `free` / `bind`，选项文案自带说明（`智能模式（根据任务情况智能选择）` / `自由编队（不强制绑定，宪法生效）` / `每次运行必须选一套方法论`），保存请求携带 `methodologyPolicy` 并同步旧布尔兼容字段；「策略设置」标签不存在，策略入口仅为此弹窗与「静态名册」里的模式/重置按钮 | P1 | 已实现：`renderPolicyModal()`；v3.7.0 已删除未挂载的遗留 `renderSettings()`；v3.10.0 增三选项下拉与说明文案，`POLICY-05` 源码契约验证（真实浏览器走查待人工执行） |
 | FR-07-05 | 面板策略草稿仅在状态 `updatedAt` 变化时同步服务端值，避免轮询覆盖正在编辑的输入 | P1 | 已实现并修复：`policyRevRef` + `policyOpenRef`（弹窗打开期间轮询不同步覆盖草稿，关闭后恢复同步）；`update_policy/reset/import` 成功后同步草稿 |
 | FR-07-06 | 三档映射从 DSH 实际模型目录选择；Host 启用子 Agent 模型选择时保存前按 `subagentModelSelection.allowedRoutes()` 白名单做可用性校验，不可用项禁用并标注；校验失败时禁止保存、弹窗保持打开并展示原因；Host 未启用时仍展示完整目录并允许保存为偏好；记录校验来源与时间 | P0 | **v3.7.0 插件已实现（部分）**：`index.js` 新增 `buildModelCatalog()` 读取 `modelController.catalog()` + `subagentModelSelection.allowedRoutes()`，返回 `routes[]`（含 `available`）与 `selection{enabled,hasAllowedRoutes,allowedCount,availableCount,catalogCount,error}`（`allowedCount` 为白名单 provider/model 对数量，`availableCount` 为展开推理档位后的可用路由数量）；`client.js` 新增 `policyRouteIssues()`、`resolveTierValue()`，弹窗三档为分组下拉、`blocking` 时禁用保存并展示原因；显示来源与 `generatedAt` 时间。未实现原型中的独立「重新校验」按钮（改为「刷新路由」）、模型范围/角色偏好/预算护栏（仍为规划） |
 | FR-07-07 | 三档映射只能从实际可用路由中选择；映射值保留 `provider/model · effort` 规范标签，不提供自由模型 ID 输入 | P1 | **v3.7.0 插件已实现（部分）**：`client.js` 弹窗为真实目录下拉（按 provider 分组），旧值用 `resolveTierValue()` 迁移到规范标签；Host 启用时白名单外禁用，Host 未启用时完整目录可选但仅作为偏好保存并在提示词标注尚未生效。仍保留旧策略文本值的兼容读取（≤120 字） |
@@ -292,7 +295,7 @@
 
 | 编号 | 需求 | 优先级 | 当前实现 |
 | --- | --- | --- | --- |
-| FR-10-01 | 展示 6 套内置 + 自定义方法论蓝图卡片（名称、描述、前 6 个角色及档位、「使用此蓝图」）与「自由编队（默认）」卡片 | P0 | 已实现；点击「使用此蓝图」打开新建团队运行弹窗并预选对应方法论（自由编队为 `free`） |
+| FR-10-01 | 展示 6 套内置 + 自定义方法论蓝图卡片（名称、描述、前 6 个角色及档位、「使用此蓝图」）与「自由编队」卡片（卡片仅作快捷入口，不代表默认策略；默认策略由 `methodologyPolicy` 决定，默认 `smart`） | P0 | 已实现；点击「使用此蓝图」打开新建团队运行弹窗并预选对应方法论（自由编队为 `free`） |
 | FR-10-02 | 展示历史运行列表：目标、子 Agent 数、任务数、总 token（k）、创建时间、方法论名或「自由编队」、状态标签、「查看报告」 | P0 | 已实现；时间取 ISO 字符串前 16 位并将 `T` 替换为空格；无历史显示空提示 |
 | FR-10-03 | 「查看报告」弹窗展示运行报告：方法论/行业/时间摘要、目标与决策、子 Agent 列表（名称/角色/模型/用量/写范围/状态）、任务板（标题/负责人/模型/依赖/写范围/状态）、决策日志 | P0 | 已实现；仅只读，无导出或「沉淀为模板」动作（原型有此概念，插件未实现） |
 | FR-10-04 | 历史列表按 `runs` 存储顺序（最新在前）；运行结束后可在列表查看 | P1 | 已实现 |
@@ -381,7 +384,7 @@
 1. 用户在对话中直接提出目标，例如「做一个面向欧盟用户的健康数据 App」；无需 @ 星阵或任何成员，也无需写出团队名。
 2. 主 Agent 按系统提示中自动启用的动态编队协议，先调用 `match_standard`：识别行业 `healthcare`，命中 `iso-13485`、`iso-iec-27001`、`gdpr`，采用并核对官方条款。
 3. 若库内未命中：主 Agent 委派子 Agent 联网检索权威标准并回报（v3.8 起主 Agent 自身的 `web_search` / `web_fetch` 会被运行时门禁拒绝），主 Agent 整理草案后调用 `star_report` / HTTP 的 `propose_standard`，向用户展示并等待明确确认；用户确认后 `confirm_standard {draftId, confirmed:true}` 入库，才可写入角色卡。
-4. 主 Agent 调用 `match_playbook`（或由用户指定/选择自由编队），置信度不足时自由编队。
+4. 主 Agent 按 `methodologyPolicy` 调用 `match_playbook`（并可结合 `match_standard`）智能选择匹配方法论或自由编队：默认 `smart` 下依据任务目标、复杂度、跨角色协作需要判断，不得牵强套用，也不得要求用户选择；`start_run` 时未指定 `playbookId` 且 `autoMatch !== false` 会自动匹配，命中绑定（`playbookSource:"matched"` 且含置信度）、未命中回退自由编队；`free` 由主 Agent 自主决定、宪法生效（除非显式 `autoMatch:true`）；`bind` 必须绑定一套方法论，自动匹配不到或 `autoMatch:false` 且无显式方法论时 `start_run` 被拒绝并提示选择方法论/调整策略。
 5. 主 Agent 拆解任务 DAG，调用 `star_report {action:"start_run"}` 启动本次运行并调用 `star_report {action:"log_decision"}` 写入编队决策；随后在第一条用户可见回复开头输出 `星阵已启用 · 本次编队：N 名成员（角色1 / 角色2 / …）`（不能只写在内部思考里），再为每个子 Agent 调用 `role_card` 生成 prompt（宪法 + 方法论原则 + 适用标准 + 职责/交付物/DoD），通过原生 `subagent` / `subagent_fork` 创建成员（Host 启用子 Agent 模型选择且白名单非空时显式传 `provider/model/reasoning_effort`，未启用时不要传，见 FR-07 与提示词第 4 步），并在委派中写清「具体任务 / 验收标准」。
 6. 通过原生 `team_task_create/list/update` 管理共享任务板，并用 `star_report {action:"sync_tasks"}` 把快照同步到面板；关键节点通过 `star_report` 调用 `start_run` / `report_agent` / `log_decision` / `finish_run` 上报（主 Agent 不再用 `ops_bash`/curl 上报）。每完成一批子任务或到关键节点调用 `pending_interventions` 检查用户干预；若目标调整或收到干预，重新规划并通过 `report_agent`（同名更新 / 新名增补 / `status:"stopped"` 缩编）与 `sync_tasks` 同步，随后调用 `ack_intervention` 确认。
 7. 用户在侧栏「星阵」实时查看编队；可在右侧输入干预：演示模式即时改变本地演示编队；真实运行调用 `intervene` 写入待处理队列，在下一次模型请求的系统提示中注入，并由主 Agent 轮询、执行与确认（残余边界见 D-16）。
@@ -392,8 +395,8 @@
 ### 7.2 面板启动一次运行
 
 1. 点击顶栏「＋ 新建团队」或蓝图卡片「使用此蓝图」。
-2. 填写/选择目标（可点快速目标）、选择方法论（自动匹配/自由编队/指定）。
-3. 点击「▶ 启动编队」→ `start_run` 登记运行并自动匹配方法论/标准 → 关闭弹窗，切到「实时编队」。
+2. 填写/选择目标（可点快速目标）、选择方法论（自动匹配/自由编队/指定）；如需改变默认策略，先在「⚙ 模型与预算」中设置「默认方法论策略」下拉（`smart` 智能模式·根据任务情况智能选择 / `free` 自由编队·不强制绑定，宪法生效 / `bind` 每次运行必须选一套方法论）。
+3. 点击「▶ 启动编队」→ `start_run` 登记运行，并按 `methodologyPolicy` 处理自动匹配（`smart` 命中绑定、未命中自由编队；`free` 默认不自动匹配；`bind` 必须绑定，未命中或 `autoMatch:false` 无显式方法论时提示错误）与自动匹配标准 → 关闭弹窗，切到「实时编队」。
 4. 运行记录进入 `runs` 并开始被 2.5 秒轮询；等待主 Agent 上报成员与任务。**面板不会自动把目标发给主 Agent**，用户仍需在对话中向主 Agent 提出目标，或由主 Agent 在后续轮次读取状态后执行。
 
 ### 7.3 标准确认流程
@@ -441,6 +444,7 @@
     "maxAgents": 8,
     "maxConcurrent": 4,
     "budgetK": 100,
+    "methodologyPolicy": "smart",
     "bindPlaybookByDefault": false,
     "modelTiers": {
       "strong": "deepseek-reasoner · high",
@@ -463,6 +467,8 @@
       "standardNames": ["GB/T 8567—2006 计算机软件文档编制规范"],
       "standardStatus": "library",
       "confidence": 0.79,
+      "playbookSource": "matched",
+      "methodologyPolicy": "smart",
       "status": "running",
       "decision": "匹配方法论「软件工程」（置信度 0.79），按角色卡动态编队。",
       "agents": [
@@ -501,7 +507,9 @@
 | 策略 | `maxAgents` | 整数 1–32，默认 8 |
 | 策略 | `maxConcurrent` | 整数 1–8，默认 4 |
 | 策略 | `budgetK` | 整数 5–1000，默认 100 |
-| 策略 | `bindPlaybookByDefault` | 仅 `true` 为真，否则 false |
+| 策略 | `methodologyPolicy` | 仅 `smart` / `free` / `bind`，默认 `smart`；`normalize` 缺失时按旧 `bindPlaybookByDefault===true→bind`，否则（含旧 `false`/缺失）→`smart`；非法字符串回退默认 `smart`；`update_policy` 非法值保留旧值 |
+| 策略 | `bindPlaybookByDefault` | 兼容字段，始终同步为 `methodologyPolicy==='bind'`；仅 `true` 为真；旧状态 `true→bind`、旧 `false`/缺失→`smart` |
+| 运行 | `methodologyPolicy` | 创建运行时记录策略快照（`smart` / `free` / `bind`）；旧运行缺失时归一化为 `null` |
 | 策略 | `modelTiers.*` | ≤120 字，空值回退默认 |
 | 宪法 | `constitution` | 非空数组逐条 ≤300 字、最多 24 条；为空/缺失用默认 8 条 |
 | 自定义方法论 | `customPlaybooks` | 最多 20 条；id 必需（≤80，清洗为 `[a-zA-Z0-9_-]`）；name 必需（≤80）；roles ≤16；详见 FR-04-07 |
@@ -577,7 +585,7 @@
 | 标准 | `reject_standard` | `id` | 从 `pendingStandards` 移除（不存在也成功） |
 | 标准 | `add_standard` | `standard:{id,name,...}` | 需 id+name，内置 id 冲突失败；直接标记 `confirmedByUser:true` 并入库（同 id 自定义覆盖） |
 | 标准 | `delete_standard` | `id` | 内置失败；否则从 `customStandards` 移除（不存在也成功） |
-| 运行 | `start_run` | `goal`, `playbookId?`, `autoMatch?`, `workspaceHint?`, `industryId?` | 缺 goal 失败；`bindPlaybookByDefault` 且未绑定失败；成功登记 `running` 运行并写两条日志 |
+| 运行 | `start_run` | `goal`, `playbookId?`, `autoMatch?`, `workspaceHint?`, `industryId?` | 缺 goal 失败；按 `methodologyPolicy` 处理：`smart` 未指定且 `autoMatch!==false` 自动匹配/命中绑定/未命中自由编队，`free` 默认不自动匹配（显式 `autoMatch:true` 才匹配）、自由编队，`bind` 未指定且 `autoMatch!==false` 时可自动匹配、匹配不到（或 `autoMatch:false` 无显式）则拒绝并提示选择方法论/调整策略；显式 `playbookId` 始终放行；成功登记 `running` 运行（记录 `methodologyPolicy` 快照）并写两条日志 |
 | 运行 | `report_agent` | `runId?`, `name`, `role?`, `task?`, `model?`, `effort?`, `status?`, `tokens?`, `scopes?`, `playbookId?`, `decision?` | 缺 name 或无进行中运行失败；新建超过 `maxAgents` 失败；已存在则合并更新 |
 | 运行 | `sync_tasks` | `runId?`, `tasks:[{id,title\|subject,status?,owner?,model?,blocked_by?\|dep?,write_scopes?\|scope?}]` | 无运行或 tasks 非数组失败；整体替换任务镜像，最多 80 条，忽略重复/无效 id |
 | 运行 | `report_task` | `runId?`, `id`, `title?`, `status?`, `owner?`, `model?`, `dep?`, `scope?` | 缺 id 或无运行失败；新增超过 80 条失败；存在则合并更新 |
@@ -586,7 +594,7 @@
 | 运行 | `pending_interventions` | `runId?` | 只读动作；返回 `{ok, message, runId, interventions, state}`；无进行中运行失败 |
 | 运行 | `ack_intervention` | `runId?`, `id?` | 按 id 或全部移除待处理干预，并为每条追加「主 Agent 已确认处理用户干预：text」系统日志；id 不存在失败 |
 | 运行 | `finish_run` | `runId?`, `summary?`, `status?` | 无运行失败；`status:"stopped"` 否则 done；更新 decision、追加日志并清空待处理干预队列 |
-| 策略 | `update_policy` | `maxAgents?`, `maxConcurrent?`, `budgetK?`, `bindPlaybookByDefault?`, `modelTiers?`（v3.7 规划新增 `rolePrefs?`, `memberPrefs?`, `modelScope?`, `budgetGuard?`） | 非法值保留旧值；成功更新并返回状态；v3.7 规划详见 FR-07-11 |
+| 策略 | `update_policy` | `maxAgents?`, `maxConcurrent?`, `budgetK?`, `methodologyPolicy?`, `bindPlaybookByDefault?`, `modelTiers?`（v3.7 规划新增 `rolePrefs?`, `memberPrefs?`, `modelScope?`, `budgetGuard?`） | 非法值保留旧值；`methodologyPolicy` ∈ `smart`/`free`/`bind`，同时传旧布尔时以合法的 `methodologyPolicy` 为准并同步 `bindPlaybookByDefault=(methodologyPolicy==='bind')`（新字段非法时按旧布尔兼容映射），只传旧布尔时 `true→bind`、`false→smart`；成功更新并返回状态；v3.7 规划详见 FR-07-11 |
 | 方法论 | `save_playbook` | `playbook:{id,name,...}` | 缺 id/name 失败；内置 id 冲突失败；同 id 自定义覆盖；最多 20 |
 | 方法论 | `delete_playbook` | `id` | 从 `customPlaybooks` 移除；内置 id 无实际变化但返回成功 |
 | 名册 | `create_team` | `name`, `description?`, `tags?`, `color?`, `instructions?`, `members?`（`"name\|role\|description"` 字符串数组） | 缺 name、重名、超过 40 支失败；id 由名称 slug 生成并冲突加后缀 |
@@ -598,7 +606,7 @@
 | 名册 | `import` | `teams:[...]`, `mode?`, `activeTeamIds?` | 缺 teams 数组或校验失败失败；保留其余 v3 状态，仅替换 teams 并归一化 |
 | 名册 | `reset` | `confirm:true` | 未携带 `confirm:true` 失败；成功后恢复 seed（清空 v3 数据与运行） |
 
-### 9.4 原生工具 `star_report`（v3.8.0 引入，v3.9.0 加固）
+### 9.4 原生工具 `star_report`（v3.8.0 引入，v3.9.0 加固，v3.10.0 同步方法论策略）
 
 - 工具名：`star_report`；`host: "independent"`；`parameters.required = ["action"]`；`additionalProperties: true`；输出为紧凑文本（`type: string`），不回传完整 `state` / `promptText`，失败时返回 `星阵上报失败（<action>）：<message>`（冲突时附「状态冲突：请先读取最新状态后重试」）。
 - 调用方限制（仅根 Agent）：工具入口 `execute(args, exec)` 用 `isRootAgentCall(pluginCtx, exec?.agent)` 判定；子 Agent、无 `agent` 或缺少 `exec` 时直接返回固定文本「星阵上报失败：仅主 Agent 可调用 star_report；请将结果直接回报给父 Agent，不要自行修改星阵运行状态。」，不修改状态、不抛异常（自动化 `REPORT-05`）。
@@ -606,16 +614,17 @@
 - 开放动作（16 个，`STAR_REPORT_ACTIONS`）：`list`、`preview`、`v3`、`match_playbook`、`match_standard`、`role_card`、`propose_standard`、`confirm_standard`、`start_run`、`report_agent`、`report_task`、`sync_tasks`、`log_decision`、`finish_run`、`pending_interventions`、`ack_intervention`。未开放动作返回 `ok:false` 与「star_report 不支持 action "…"；可用动作：…」。`log_decision` 经 `star_report` 强制 `kind:'system'`（直接 `starReport()` 亦然），外部传入 `kind:'user'` 会被覆盖，主 Agent 不能伪造用户日志；`kind:'user'` 日志只由用户在面板发送干预产生。
 - 未开放（仍仅 HTTP / 面板 / 子 Agent 可用）：`intervene`（仅用户面板）、`update_policy`、`save_playbook` / `delete_playbook`、`add_standard` / `reject_standard` / `delete_standard`、`create_team` / `update_team` / `delete_team` / `activate` / `deactivate` / `set_mode` / `import` / `reset` 等。
 - 与 HTTP 路由的关系：两者读写同一份 `~/.dsh/my-teams.json`；HTTP 路由 `GET/POST /plugins/my-teams/state`、`POST /plugins/my-teams/team` 继续保留供面板、client 与子 Agent 使用，行为不变（自动化 `REPORT-04` 验证兼容）。
-- v3.9.0 调度约束（仅 `star_report` 工具入口）：`start_run` 成功后在当前 root + session（及可用 `turnId`）记录委派就绪（TTL 30 分钟），供根 Agent 的 `subagent` 门禁放行；`finish_run` 对 `running` 且已登记成员为 0 的运行返回失败并提示先创建子 Agent 并 `report_agent` 登记（如确需中止空运行，请用户面板操作）；成功后只清理该运行的 readiness。`list` / `v3` 返回的状态含 `protocolVersion:"3.9"`、`currentRunId`、`roster`、`delegation`，并输出调度状态（委派就绪 / 429 冷却 / 建议并发）。HTTP 路径的 `finish_run` 仍可结束 0 成员运行（面板中止用）。
+- v3.9.0 调度约束（仅 `star_report` 工具入口）：`start_run` 成功后在当前 root + session（及可用 `turnId`）记录委派就绪（TTL 30 分钟），供根 Agent 的 `subagent` 门禁放行；`finish_run` 对 `running` 且已登记成员为 0 的运行返回失败并提示先创建子 Agent 并 `report_agent` 登记（如确需中止空运行，请用户面板操作）；成功后只清理该运行的 readiness。`list` / `v3` 返回的状态含 `protocolVersion:"3.10"`（v3.10.0 起）、`currentRunId`、`roster`、`delegation`，并输出调度状态（委派就绪 / 429 冷却 / 建议并发）。HTTP 路径的 `finish_run` 仍可结束 0 成员运行（面板中止用）。v3.10.0 策略同步：`start_run` 按 `policy.methodologyPolicy` 处理自动匹配与拒绝分支（见 FR-06-02），`list` / `v3` / `preview` 返回的 `state.policy` 含 `methodologyPolicy` 与同步后的 `bindPlaybookByDefault`，运行快照含 `methodologyPolicy`，提示段版本锚点为 `v3.10`；`star_report` 仍不开放 `update_policy`（策略修改走 HTTP / 面板）。
 
 | 参数 | 类型 | 适用动作 / 说明 |
 | --- | --- | --- |
 | `action` | string（必填） | 上列 16 个动作之一 |
+| `methodologyPolicy` | string | 仅 HTTP `update_policy` 支持（`star_report` 未开放），取值 `smart` / `free` / `bind` |
 | `goal` | string | `start_run` / `match_*` / `role_card` 的目标描述 |
 | `playbookId` | string | 方法论 id（可选） |
 | `workspaceHint` | string | 工作区提示（可选） |
 | `industryId` | string | 行业 id（可选） |
-| `autoMatch` | boolean | `start_run` 是否自动匹配方法论（默认 true） |
+| `autoMatch` | boolean | `start_run` 是否自动匹配方法论（默认 true；`smart`/`bind` 未传时自动匹配，`free` 下仅显式 `true` 才匹配，显式 `false` 时 `bind` 无显式 `playbookId` 拒绝） |
 | `runId` | string | 目标运行 id（默认当前运行） |
 | `name` / `role` / `task` | string | `report_agent` 的子 Agent 名称（必填）/ 角色 / 任务 |
 | `model` / `effort` / `status` / `tokens` / `scopes` | string | `report_agent` 的模型 / 推理档位 / 状态 / 用量 / 写范围；`status` 也用于 `report_task` / `finish_run` |
@@ -644,9 +653,9 @@
 | 可靠性 | 文件损坏、旧版本、字段缺失时自动回退/迁移，不让面板崩溃 | 已实现：`load()` 回退 seed；`normalize()` 补默认值；旧版本尝试写回归一化结果 |
 | 兼容性 | 兼容 v2 静态名册数据与 `@提及`；保留旧 `activeTeamId` 字段 | 已实现 |
 | 兼容性 | `star_report` 与 HTTP 路由读写同一份状态，旧调用方（面板、client、子 Agent、curl）无需修改 | 已实现（v3.8.0，自动化 REPORT-04） |
-| 兼容性 | 兼容旧 schema 状态文件（如 schema 5 / 早期 v3 状态） | 已实现：`load()` 归一化并写回；字段缺失回退默认 |
+| 兼容性 | 兼容旧 schema 状态文件（如 schema 5 / 早期 v3 状态） | 已实现：`load()` 归一化并写回；字段缺失回退默认；v3.10.0 起旧策略 `bindPlaybookByDefault:true` 映射为 `methodologyPolicy:"bind"`、旧 `false`/缺失映射为 `"smart"`，并兼容读取旧 `bindPlaybookByDefault`（`POLICY-04`） |
 | 性能 | 面板轮询间隔 2.5s，无缓存；状态体量受各列表上限约束 | 已实现；未做大状态压测，按上限估算单文件远小于 2 MiB |
-| 可维护性 | Host 与 Client 职责分离；`sectionText()` 为提示词唯一来源；注入提示可在面板预览 | 已实现 |
+| 可维护性 | Host 与 Client 职责分离；`sectionText()` 为提示词唯一来源；注入提示可在面板预览 | 已实现；v3.10.0 起提示段含智能模式说明与当前策略护栏行 |
 | 可维护性 | 工具分类集中在 `ALLOWED_TOOLS` / `ALLOWED_TOOL_PATTERNS` / `DENIED_TOOLS` / `DENIED_TOOL_PATTERNS`，门禁逻辑集中在 `classifyTool` / `isRootAgentCall` / `evaluateToolGate` | 已实现（v3.8.0）；新增工具名/模式需按需补充拒绝清单 |
 | 可用性 | 错误提示、操作反馈、危险操作确认、演示标注、空状态引导 | 已实现（删除自定义项无二次确认） |
 | 国际化 | 侧栏与导航标签支持中英文文案回退 | 部分实现：`zh`/`en` 仅覆盖少量导航键；面板主体为中文 |
@@ -704,7 +713,7 @@
 - [x] Host 未启用子 Agent 模型选择时，`/models` 仍返回 `ok:true` 与完整目录，`routes[].available=false`，`selection.enabled=false`；弹窗允许选择并保存为偏好，提示「尚未生效」并给出开启路径。
 - [x] Host 未启用时提示词第 4 步为「不要传 `provider/model/reasoning_effort`」，并保留并行委派约束；Host 启用且白名单非空时改为「显式传入」并要求来自允许路由（自动化 `MODEL-01/03` 验证）。
 - [x] Host 启用时仅白名单路由 `available:true`；三档映射不在白名单时显示具体问题并禁用保存（自动化 `MODEL-03` 与 `policyRouteIssues` 源码实现）。
-- [x] 自动化回归 `node --test tests/regression.test.mjs` 8/8 通过（D-01×1、D-02×2、D-06×1、MODEL-01~03、ORCH-01；v3.7.0 时点；v3.8.0 起两文件合计 19/19，v3.9.0 起 25/25，见 11.5、11.6）。
+- [x] 自动化回归 `node --test tests/regression.test.mjs` 8/8 通过（D-01×1、D-02×2、D-06×1、MODEL-01~03、ORCH-01；v3.7.0 时点；v3.8.0 起两文件合计 19/19，v3.9.0 起 25/25，v3.10.0 起 32/32，见 11.5、11.6、11.7）。
 
 ### 11.5 v3.8.0 运行时委派门禁与 `star_report` 验收清单
 
@@ -719,19 +728,31 @@
 - [x] `star_report` 复用 `applyTeamAction` 校验，未开放动作（如 `intervene`、`update_policy`、未知 action）返回失败并列出可用动作，不暴露 `intervene`（自动化 `REPORT-03`）。
 - [x] `star_report` 与 HTTP 接口读写同一份状态，保持向后兼容（自动化 `REPORT-04`）。
 - [x] `star_report` 仅根 Agent 可调用：子 Agent、无 `agent`、缺 `exec` 调用返回固定失败文本「星阵上报失败：仅主 Agent 可调用 star_report；请将结果直接回报给父 Agent，不要自行修改星阵运行状态。」且状态不变；根 Agent 可正常调用；根 Agent 与直接 `starReport()` 传 `kind:'user'` 均记为 `system`，运行日志不出现 `user` 类型（自动化 `REPORT-05`）。
-- [x] 自动化回归 `node --test tests/regression.test.mjs tests/delegation-gate.test.mjs` 19/19 通过（原有 8 项回归 + 新增 `tests/delegation-gate.test.mjs` 11 项；v3.9.0 起为 25/25，见 11.6）。
+- [x] 自动化回归 `node --test tests/regression.test.mjs tests/delegation-gate.test.mjs` 19/19 通过（原有 8 项回归 + 新增 `tests/delegation-gate.test.mjs` 11 项；v3.9.0 起为 25/25，v3.10.0 起为 32/32，见 11.6、11.7）。
 
 ### 11.6 v3.9.0 调度加固验收清单
 
 - [x] 委派就绪硬门禁：未 `start_run` 的根 Agent `subagent` / `subagent_fork` / `subagent_codex` 返回 `MyTeamsDelegationReadinessError` / `MY_TEAMS_START_RUN_REQUIRED` 且提示先 `start_run`；`start_run` 后同 session 三种子 Agent 工具放行；`finish_run` 后拒绝；`ops_edit_file` 等补入拒绝清单（自动化 `GATE-06`）。
 - [x] turn 级就绪与 TTL：不同 turn 的 `subagent` 拒绝；`pruneDelegationReadiness(now + TTL + 1)` 清除过期就绪并拒绝（自动化 `GATE-07`）。
 - [x] 0 子 Agent 运行：`star_report finish_run` 被拒并提示先创建/登记成员；`report_agent` 登记后可结束；HTTP/面板仍可中止空运行（自动化 `REPORT-04`、`GATE-06`）。
-- [x] 历史成员隔离：旧运行成员不计入本次 `roster.currentMembers` / `runs[0].agentCount`，`state` 暴露 `currentRunId`、`roster`、`runs[].isCurrent/memberScope/agentCount`、`protocolVersion:"3.9"`、`delegation`；新运行 readiness 子列表重新计数（自动化 `GATE-08`）。
+- [x] 历史成员隔离：旧运行成员不计入本次 `roster.currentMembers` / `runs[0].agentCount`，`state` 暴露 `currentRunId`、`roster`、`runs[].isCurrent/memberScope/agentCount`、`protocolVersion:"3.9"`（v3.10.0 起升级为 `"3.10"`）、`delegation`；新运行 readiness 子列表重新计数（自动化 `GATE-08`）。
 - [x] 429 感知调度：观察失败结果（`HTTP 429 Too Many Requests` 等）记录 60 秒冷却与事件；同一目标 `subagent` / `send_message` 被 `MyTeamsRateLimitCooldownError` / `MY_TEAMS_RATE_LIMIT_COOLDOWN` 拒绝，reason 含 429、不要重复唤醒、顺序重试/改派；其他目标放行；非 429（如 timeout）不冷却；`schedulingSnapshot()` 给出建议并发与提示；`state.delegation.scheduling` 暴露计数（自动化 `GATE-09`、`GATE-10`；随后的普通错误不会清除仍有效的冷却，仅成功结果或 TTL 过期后清除）。
 - [x] 面板：`client.js` 实时展示本次运行成员（`currentMembers` 优先、旧 `state` 回退 `active.agents`）、历史成员单独区块注明「不计入本次运行」、0 成员运行显示告警与引导；`PANEL-01` 源码契约验证（真实浏览器走查仍待人工执行）。
-- [x] 提示词：`sectionText()` 头部为 v3.9，含「委派前置指令（最优先，极简照做）」5 条，与 README 摘录逐字一致；「失败处理 / 429 感知调度」替换旧失败重派表述（自动化 `PROMPT-01`、`ORCH-01`）。
+- [x] 提示词：`sectionText()` 头部为 v3.9（v3.10.0 起升级为 v3.10），含「委派前置指令（最优先，极简照做）」5 条，与 README 摘录逐字一致；「失败处理 / 429 感知调度」替换旧失败重派表述（自动化 `PROMPT-01`、`ORCH-01`）。
 - [x] 自动化回归 `node --test tests/regression.test.mjs tests/delegation-gate.test.mjs` 25/25 通过（regression 8 + delegation-gate 17）。
 - [ ] 真实会话走查：重载/重启插件后由主 Agent 在真实对话中尝试亲自执行具体工作，确认被拒并改用 `subagent` 委派、`star_report` 上报（`GATE-M01`，待执行）。
+
+### 11.7 v3.10.0 智能模式方法论策略验收清单
+
+- [x] 策略字段与默认值：`state.policy.methodologyPolicy` 默认 `smart`；`bindPlaybookByDefault` 始终与策略同步为 `(methodologyPolicy==='bind')`（自动化 `POLICY-02`、`POLICY-04`）。
+- [x] 旧状态兼容：缺少 `methodologyPolicy` 时 `bindPlaybookByDefault:true` → `bind`，旧 `false` 或缺失 → `smart`；`update_policy` 只传旧布尔 `true→bind`、`false→smart`；同时传 `methodologyPolicy` 与旧布尔时以新字段为准；非法策略值保留旧值（自动化 `POLICY-04`）。
+- [x] `start_run` 三策略：`smart` 未指定且 `autoMatch!==false` 自动匹配，命中绑定并写 `playbookSource:"matched"`/置信度，未命中回退自由编队；`free` 默认不自动匹配（显式 `autoMatch:true` 才匹配）；`bind` 未指定时可自动匹配，匹配不到或 `autoMatch:false` 无显式方法论时拒绝并提示选择方法论/调整策略；显式 `playbookId` 三策略均放行且不做自动匹配（自动化 `POLICY-01`）。
+- [x] 提示段：版本锚点为 `## 星阵 · 动态编队协议（v3.10 · 自动启用）`（不含 v3.9 旧锚点）；流程第 3 步与方法论库行统一为智能模式表述（按任务目标、复杂度、跨角色协作需要先调用 `match_playbook` / `match_standard` 智能选择匹配方法论或自由编队，不得牵强套用、不得要求用户选择）；运行护栏行含「方法论策略：」及当前策略中文名与指导；`state.protocolVersion:"3.10"`（自动化 `POLICY-05`、`PROMPT-01`、`ORCH-01`）。
+- [x] 面板：`client.js` 策略弹窗「默认方法论策略」下拉渲染 `smart` / `free` / `bind` 三选项与说明文案，保存请求携带 `methodologyPolicy`（自动化 `POLICY-05`）。
+- [x] 面板 live 显示修复：运行中且有成员时不再误显示「尚未启动编队」，0 成员告警与演示/无运行路径不回归（自动化 `LIVE-01`、`LIVE-02`）。
+- [x] 自动化回归 `node --test tests/regression.test.mjs tests/delegation-gate.test.mjs` 32/32 通过（regression 15 = 原 8 + `POLICY-01~05` + `LIVE-01~02`；delegation-gate 17）；`package.json` 增加 `scripts.test` 可直接 `npm test`。
+- [ ] 真实浏览器走查：重载插件后打开策略弹窗确认三选项与说明文案、保存后提示段护栏行与 `state.policy` 同步变化；真实会话分别以 `smart` / `free` / `bind` 触发并核对行为（`POLICY-M01`，待执行）。
+- [ ] `smart` 的「智能选择」质量依赖主 Agent 对提示词的遵循；主 Agent 仍可能牵强套用或主动要求用户选择方法论（已知边界，见 D-21）。
 
 ## 12. 已修复缺陷、实现边界与风险
 
@@ -760,19 +781,22 @@
 | D-14 | `role_card` 显式 `standardIds` 时仍会附加 `goal` 自动匹配命中的标准；无法仅用指定标准 | 可能引入用户未预期的标准条目，调用方可省略 `goal` 规避 |
 | D-15 | 原型中的「恢复默认」会重置整个状态（含标准/方法论/运行），面板确认文案已说明 | 数据丢失风险，测试与使用前应备份 `~/.dsh/my-teams.json` |
 | D-16 | 真实干预链路仍依赖主 Agent 遵循协议：插件已把干预注入系统提示段并提供轮询/确认动作，但 DSH 宿主是否在运行中的下一次模型请求重新生成动态提示段、以及主 Agent 是否按协议轮询并真正调整成员/任务，未做端到端强验证 | 若主 Agent 未轮询，干预可能延迟到下一轮用户消息才生效；面板显示「待处理」不等于已改变编队。后续可考虑宿主侧主动唤醒/推送机制 |
-| D-17 | DSH 原生任务管理会保留会话中历史「可续接」子 Agent 并把它们与本次成员一起列为空闲；星阵 v3.6 在系统提示段增加强制并行委派、历史成员隔离与状态如实上报约束；v3.8.0 起增加运行时委派硬门禁（`tools/pre-execute` 拒绝根 Agent 的写文件/编辑、shell/命令、终端/桌面、联网搜索/抓取、代码执行、代码审查执行、定时任务写入等具体执行类工具，`tools.guard` 单调兜底）。但门禁只覆盖已列出的工具名/模式：未知工具默认放行，`mcp__*` 写操作未覆盖（可按需在 `DENIED_TOOL_PATTERNS` 补充）；`exec.agent` 缺失、`subagents` 服务缺失或 `rootOf` 抛错时放行；子 Agent 的具体执行工具不受限（但子 Agent 不能调用 `star_report`）；不拦截宿主展示，也不保证模型每次遵守或把任务委派完整。第二轮加固补充拒绝 `plugin_manager`、`enter_worktree`、`exit_worktree`、`job_kill`（插件管理、worktree 切换、终止后台任务属具体执行或副作用）；新增放行只读检查工具 `ops_discover_tools`、`job_output`、`job_list`、`terminal_read`、`terminal_list`、`user_terminal_read`、`user_terminal_list`、`windows_mcp_doctor`（只读诊断，不安装/不修复），`terminal_open` / `terminal_send` / `terminal_close` / `terminal_signal` 仍拒绝；`star_report` 工具入口仅根 Agent 可调用，`log_decision` 强制 `kind:'system'`（主 Agent 不能伪造用户日志）；`mcp__*` 写操作仍未覆盖，未知工具默认放行 | v3.8.0 起主 Agent 调用 `write` / `edit` / `ops_bash` / `web_search` / `codex_review_start` 等会被直接拒绝并返回委派提示（`MY_TEAMS_ROOT_DELEGATION_REQUIRED`），需重载/重启插件后生效；主 Agent 仍可只读检查结果并使用调度/验收工具，纯文本问答不受影响。已创建多个子 Agent 但只有主 Agent 干活的现象可能由两类原因叠加：本轮开始时协议/门禁尚未加载，或主 Agent 未按协议并行派发。遇到时先确认插件已重载、工具名是否在拒绝清单内，再在对话中明确要求主 Agent 立即并行派发独立子任务，或开启新一轮让最新协议生效；协议提示头版本锚点为 v3.9。v3.9.0 追加：委派就绪门禁只信任当前 root + session（及可用 turn）的 `start_run`，且只清理对应运行；但 `exec` 无法取到 turn 标识时退化为 root+session 级；就绪 TTL 30 分钟，长运行需重新 `start_run`（或新一轮）；`subagent` 之外的调度工具（`send_message` 等）仅在 429 冷却时被拦；`finish_run` 0 成员保护只在 `star_report` 入口生效，HTTP/面板仍可中止空运行 |
+| D-17 | DSH 原生任务管理会保留会话中历史「可续接」子 Agent 并把它们与本次成员一起列为空闲；星阵 v3.6 在系统提示段增加强制并行委派、历史成员隔离与状态如实上报约束；v3.8.0 起增加运行时委派硬门禁（`tools/pre-execute` 拒绝根 Agent 的写文件/编辑、shell/命令、终端/桌面、联网搜索/抓取、代码执行、代码审查执行、定时任务写入等具体执行类工具，`tools.guard` 单调兜底）。但门禁只覆盖已列出的工具名/模式：未知工具默认放行，`mcp__*` 写操作未覆盖（可按需在 `DENIED_TOOL_PATTERNS` 补充）；`exec.agent` 缺失、`subagents` 服务缺失或 `rootOf` 抛错时放行；子 Agent 的具体执行工具不受限（但子 Agent 不能调用 `star_report`）；不拦截宿主展示，也不保证模型每次遵守或把任务委派完整。第二轮加固补充拒绝 `plugin_manager`、`enter_worktree`、`exit_worktree`、`job_kill`（插件管理、worktree 切换、终止后台任务属具体执行或副作用）；新增放行只读检查工具 `ops_discover_tools`、`job_output`、`job_list`、`terminal_read`、`terminal_list`、`user_terminal_read`、`user_terminal_list`、`windows_mcp_doctor`（只读诊断，不安装/不修复），`terminal_open` / `terminal_send` / `terminal_close` / `terminal_signal` 仍拒绝；`star_report` 工具入口仅根 Agent 可调用，`log_decision` 强制 `kind:'system'`（主 Agent 不能伪造用户日志）；`mcp__*` 写操作仍未覆盖，未知工具默认放行 | v3.8.0 起主 Agent 调用 `write` / `edit` / `ops_bash` / `web_search` / `codex_review_start` 等会被直接拒绝并返回委派提示（`MY_TEAMS_ROOT_DELEGATION_REQUIRED`），需重载/重启插件后生效；主 Agent 仍可只读检查结果并使用调度/验收工具，纯文本问答不受影响。已创建多个子 Agent 但只有主 Agent 干活的现象可能由两类原因叠加：本轮开始时协议/门禁尚未加载，或主 Agent 未按协议并行派发。遇到时先确认插件已重载、工具名是否在拒绝清单内，再在对话中明确要求主 Agent 立即并行派发独立子任务，或开启新一轮让最新协议生效；协议提示头版本锚点为 v3.10（v3.9.0 时为 v3.9）。v3.9.0 追加：委派就绪门禁只信任当前 root + session（及可用 turn）的 `start_run`，且只清理对应运行；但 `exec` 无法取到 turn 标识时退化为 root+session 级；就绪 TTL 30 分钟，长运行需重新 `start_run`（或新一轮）；`subagent` 之外的调度工具（`send_message` 等）仅在 429 冷却时被拦；`finish_run` 0 成员保护只在 `star_report` 入口生效，HTTP/面板仍可中止空运行 |
 | D-20 | v3.9.0 的 429 感知调度依赖 Host `tools/result` 回报失败结果且文本匹配 `429` / `rate limit` / `too many requests` / `quota exceeded` / `额度不足` / `请求过于频繁`；冷却记录只在插件进程内存（重启即清空），60 秒后自动失效，不拦截子 Agent 内部的模型调用/重试；`schedulingSnapshot()` 的建议并发只是提示，插件不强制限制并发数；正在运行的长任务无法中途取消 | 若宿主未回报错误文本、错误被包装为其他文案或 429 发生在子 Agent 内部模型请求而非调度工具本身，插件不会记录冷却；主 Agent 仍可能不遵守建议并发。真实会话 429 端到端验证待执行（可用 `GATE-M03` 补充）；核心规避仍依赖主 Agent 按协议不重复唤醒同一失败 Agent、顺序重试或改派 |
 | D-18 | v3.7.0 模型策略在插件中仅部分落地：已实现真实模型目录读取、三档下拉、Host 白名单校验、预算可编辑与提示词按 Host 状态生成；角色/成员偏好、模型范围、预算护栏、快捷档位干预与 `update_policy` 扩展字段仍只在 `prototype.html` 原型实现并验证 | 文档中的 FR-07-08~11、FR-08-15~16 仍属规划，不代表 v3.7.0 插件已具备；真实运行中调整档位需主 Agent 轮询并执行（同 D-16）；Host 未启用子 Agent 模型选择时（当前桌面环境实测 `selection.enabled=false`，283 条目录路由全部 `available:false`）档位只作为偏好保存，不传给子 Agent；原型 `ROUTE_CATALOG` 为模拟数据，插件已改为实时读取实际目录 |
 | D-19 | `star_report` 仅开放 16 个协议所需动作，未开放 `intervene`（仅用户面板）、`update_policy`、方法论/标准/名册管理（`save_playbook` / `delete_playbook` / `add_standard` / `reject_standard` / `delete_standard` / `create_team` / `update_team` / `delete_team` / `activate` / `deactivate` / `set_mode`）与 `import` / `reset`；返回为紧凑文本，不回传完整 `state` / `promptText`；仅根 Agent 可调用（子 Agent、无 `agent`、缺 `exec` 返回固定失败文本且状态不变）；`log_decision` 强制 `kind:'system'`，主 Agent 不能伪造用户日志 | 这些动作仍通过 HTTP 路由由面板、`client.js` 或（经主 Agent 委派的）子 Agent 调用；主 Agent 需要完整状态时可使用 `list` / `preview` / `v3` 动作或只读 `GET /plugins/my-teams/state`（由子 Agent 执行）。主 Agent 若调用未开放动作会收到失败提示与可用动作列表；子 Agent 应把结果以普通回复回报给父 Agent，而不是自行调用 `star_report` 修改运行状态 |
+
+| D-21 | v3.10.0 智能模式策略的「智能选择」只通过提示段引导主 Agent（依据任务目标、复杂度、跨角色协作需要先 `match_playbook` / `match_standard`），插件在 `start_run` 侧按策略自动匹配/回退/拒绝，但不会校验主 Agent 是否真的按所选方法论执行，也无法强制其「不牵强套用、不要求用户选择」；`free` 下主 Agent 仍可自行调用 `match_playbook` 参考；`smart` 自动匹配未命中时静默回退自由编队，用户可能不知道未绑定方法论；`bind` 拒绝提示依赖 `exec` 调用方能拿到错误回执（HTTP/`star_report` 均返回 `ok:false`）；`bind` 拒绝文案沿用了旧称「在『策略设置』中调整默认方法论策略」，而面板实际入口为「⚙ 模型与预算」弹窗（无「策略设置」标签），属文案不一致，待实现侧统一 | 真实会话中主 Agent 的行为质量需人工走查（`POLICY-M01`）；若希望强制提示未命中，可在面板或 `state.runs[].playbookSource` 查看；策略修改仍走 HTTP/面板，`star_report` 未开放 `update_policy` |
 
 ### 12.3 后续路线建议
 
 | 优先级 | 事项 |
 | --- | --- |
-| P0 | 为 `index.js` 扩充纯函数单元测试与 HTTP 集成测试（当前已有 `tests/regression.test.mjs` 8 条 + `tests/delegation-gate.test.mjs` 17 条，共 25 条，v3.9.0 全部通过），纳入 CI |
+| P0 | 为 `index.js` 扩充纯函数单元测试与 HTTP 集成测试（当前已有 `tests/regression.test.mjs` 15 条 + `tests/delegation-gate.test.mjs` 17 条，共 32 条，v3.10.0 全部通过），纳入 CI |
 | P1 | 验证并加固真实干预的端到端链路（D-16）：宿主运行中提示段刷新/主动唤醒，主 Agent 轮询执行与确认；运行中「结束本次」与多运行选择器 |
 | P1 | v3.7.0 剩余模型策略与快捷档位干预落地：`update_policy` 扩展（`rolePrefs/memberPrefs/modelScope/budgetGuard`），`client.js` 接入成员卡片/详情下拉、快捷胶囊与预算护栏，并补充 `tests/` 回归；详见 FR-07-08~11、FR-08-15~16（FR-07-06/07 的插件部分已在 v3.7.0 实现） |
 | P1 | 护栏硬化：`maxConcurrent`、`budgetK` 超限提示或阻断；上报 token 统一格式 |
+| P1 | 智能模式策略真实会话走查（`POLICY-M01`）与规则完善：如 `smart` 自动匹配未命中时是否提示用户、主 Agent 牵强套用的纠正机制；评估策略切换是否需要运行中提示或日志留痕 |
 | P1 | 门禁硬化：按需把 `mcp__*` 写操作与更多具体执行类工具名/模式补充到 `DENIED_TOOL_PATTERNS`；评估「子 Agent 失败/超时/429 必须重新委派」的运行时强制（当前仅在调度工具失败结果上做 60 秒冷却与拒绝重复唤醒，子 Agent 内部模型 429 无法感知，D-20）；补充真实会话门禁走查 `GATE-M01` 与 429 走查 `GATE-M03` |
 | P1 | 自定义方法论角色编辑 UI；静态名册创建/编辑表单；删除二次确认与国际化补全 |
 | P2 | 运行报告导出/沉淀为模板；任务板筛选与搜索；多演示脚本；埋点与指标看板 |
@@ -780,4 +804,4 @@
 
 ---
 
-*本文档基于 2026-12-30 的 v3.9.0 代码与原型实测状态编写，v1.7 记录 v3.9.0 调度加固（委派就绪硬门禁、前置委派指令、429 感知调度、面板成员隔离与 0 子 Agent 告警）；v1.6 记录 v3.8.0 运行时委派硬门禁与 `star_report` 原生上报工具（16 个动作，复用 `applyTeamAction`）；v1.5 记录 v3.7.0 模型与预算策略弹窗插件落地部分。门禁只覆盖已列出的工具名/模式，未知工具与 `mcp__*` 写操作默认放行；429 冷却依赖宿主失败文本回报，不拦截子 Agent 内部模型调用（见 D-17、D-19、D-20）。代码变更后应同步更新第 6、8、9、12 节及对应测试用例。*
+*本文档基于 2026-12-31 的 v3.10.0 代码与原型实测状态编写，v1.8 记录 v3.10.0 智能模式方法论策略（`methodologyPolicy` 三策略、旧 `bindPlaybookByDefault` 兼容映射与同步、`update_policy` / `start_run` 行为、提示段 `v3.10` 锚点与三策略说明、面板三选项下拉、`protocolVersion:"3.10"`、运行策略快照与 `LIVE-01~02` 修复）；v1.7 记录 v3.9.0 调度加固（委派就绪硬门禁、前置委派指令、429 感知调度、面板成员隔离与 0 子 Agent 告警）；v1.6 记录 v3.8.0 运行时委派硬门禁与 `star_report` 原生上报工具（16 个动作，复用 `applyTeamAction`）；v1.5 记录 v3.7.0 模型与预算策略弹窗插件落地部分。门禁只覆盖已列出的工具名/模式，未知工具与 `mcp__*` 写操作默认放行；429 冷却依赖宿主失败文本回报，不拦截子 Agent 内部模型调用；智能模式的「智能选择」依赖主 Agent 遵循提示词，见 D-17、D-19、D-20、D-21。代码变更后应同步更新第 6、8、9、12 节及对应测试用例。*
