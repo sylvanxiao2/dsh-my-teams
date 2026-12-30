@@ -1,9 +1,29 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
-  <rect x="4" y="4" width="56" height="56" rx="14" fill="#2f6fed"/>
-  <g fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
-    <circle cx="25" cy="25" r="7"/>
-    <path d="M12 46v-2a9 9 0 0 1 9-9h8a9 9 0 0 1 9 9v2"/>
-    <circle cx="44" cy="23" r="5"/>
-    <path d="M38 43v-1a7 7 0 0 1 7-7h1"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="星阵">
+  <title>星阵</title>
+  <defs>
+    <linearGradient id="xz-bg" x1="8" y1="4" x2="56" y2="60" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#1e1b4b"/>
+      <stop offset="0.52" stop-color="#4338ca"/>
+      <stop offset="1" stop-color="#7c3aed"/>
+    </linearGradient>
+    <radialGradient id="xz-glow" cx="32" cy="32" r="24" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#c4b5fd" stop-opacity="0.55"/>
+      <stop offset="0.6" stop-color="#8b5cf6" stop-opacity="0.16"/>
+      <stop offset="1" stop-color="#8b5cf6" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="xz-star" x1="32" y1="12" x2="32" y2="52" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="0.55" stop-color="#e0e7ff"/>
+      <stop offset="1" stop-color="#a5b4fc"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="56" height="56" rx="14" fill="url(#xz-bg)"/>
+  <rect x="4" y="4" width="56" height="56" rx="14" fill="url(#xz-glow)"/>
+  <rect x="5" y="5" width="54" height="54" rx="13" fill="none" stroke="#ffffff" stroke-opacity="0.22" stroke-width="1.5"/>
+  <ellipse cx="32" cy="32" rx="26.5" ry="13" transform="rotate(-32 32 32)" fill="none" stroke="#e0e7ff" stroke-width="1.75" stroke-opacity="0.34"/>
+  <path d="M32 12.5 Q34.6 29.4 49.5 32 Q34.6 34.6 32 51.5 Q29.4 34.6 14.5 32 Q29.4 29.4 32 12.5 Z" fill="url(#xz-star)"/>
+  <g fill="#ffffff">
+    <circle cx="50" cy="15" r="3.1"/>
+    <circle cx="14" cy="49" r="3.1"/>
   </g>
 </svg>
