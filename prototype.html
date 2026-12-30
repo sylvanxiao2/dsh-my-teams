@@ -273,6 +273,8 @@
   .field input[type=number]:focus,.field select:focus,.field input[type=text]:focus,.field textarea:focus{border-color:var(--blue);box-shadow:0 0 0 3px var(--blue-soft)}
   .field input[type=number]{width:68px}
   .field .hint{font-size:11px;color:var(--text-3);margin-top:5px;line-height:1.5}
+  .policy-err{margin:0 0 12px;padding:8px 10px;border:1px solid #f3c6c6;border-radius:8px;background:var(--red-soft);color:var(--red);font-size:12px;line-height:1.55}
+  .policy-err[hidden]{display:none}
   .tier-row{display:flex;align-items:center;gap:8px;margin-bottom:7px;font-size:12px}
   .tier-row .name{width:74px;color:var(--text-2);flex:none}
   .tier-row select{flex:1;min-width:0}
@@ -556,13 +558,14 @@
     <button class="close-x" data-close="policyMask" aria-label="关闭">×</button>
     <h3 id="policyTitle">模型与预算策略</h3>
     <div class="desc">主 Agent 只在实际可用路由内选择模型；档位映射保存前由 <code>list_subagent_models</code> 校验可用性。角色 / 成员偏好只指定档位，不绑定精确模型 ID；保存后即时作用于下一次派发与当前运行。</div>
+    <div class="policy-err" id="policyError" role="alert" hidden></div>
     <div class="field"><label>运行护栏</label>
       <div class="row">
         <span>最大子 Agent <input type="number" id="cfgMax" value="8" min="1" max="32"></span>
         <span>最大并发 <input type="number" id="cfgConcurrent" value="4" min="1" max="8"></span>
-        <span>预算上限 <input type="number" id="cfgBudget" value="100" min="5" max="1000"> k token</span>
+        <span>预算上限 <input type="number" id="cfgBudget" value="100" min="5" max="1000" step="1" aria-label="预算上限（单位 k token，范围 5–1000 的整数）"> k token</span>
       </div>
-      <div class="hint">受 DSH 原生限制：默认最大活跃子 Agent 8、最大递归深度 1（星形编队）。</div>
+      <div class="hint" id="cfgBudgetHint">预算上限范围 5–1000，单位 k token（如 100 = 100k token = 100,000 token），须为整数，保存后立即生效。受 DSH 原生限制：默认最大活跃子 Agent 8、最大递归深度 1（星形编队）。</div>
     </div>
     <div class="field"><label>全局三档映射（保留，需通过可用性校验）</label>
       <div class="tier-row"><span class="name">强推理档</span><select id="tierReasoner"></select></div>
@@ -1924,8 +1927,21 @@ function fillMethodOptions(selectId, selected){
   sel.innerHTML = opts.join('');
   if(selected) sel.value = selected;
 }
+function budgetErrorOf(value){
+  const msg = '预算上限需为 5–1000 的整数（单位 k token，如 100 = 100k token = 100,000 token）。';
+  if(value === '' || value == null) return msg;
+  const n = typeof value === 'number' ? value : Number(String(value).trim());
+  return Number.isInteger(n) && n >= 5 && n <= 1000 ? '' : msg;
+}
+function setPolicyError(msg){
+  const el = $('policyError');
+  if(!el) return;
+  el.textContent = msg || '';
+  el.hidden = !msg;
+}
 function openPolicy(){
   policyDraft = clone(policy);
+  setPolicyError('');
   policyDraft.modelScope = policyDraft.modelScope || { mode:'all', models:[] };
   policyDraft.budgetGuard = policyDraft.budgetGuard || { warnAt:80, action:'pause' };
   policyDraft.tiers = policyDraft.tiers || {
@@ -1962,6 +1978,13 @@ document.querySelectorAll('[data-scope-mode]').forEach(btn => {
 });
 $('btnSavePolicy').onclick = () => {
   if(!policyDraft) return;
+  const budgetErr = budgetErrorOf($('cfgBudget').value);
+  if(budgetErr){
+    setPolicyError(budgetErr);
+    $('cfgBudget').focus();
+    return;
+  }
+  setPolicyError('');
   routeCheckedAt = nowTime();
   const issues = refreshRouteCheck(false);
   if(issues.length){
@@ -1970,7 +1993,7 @@ $('btnSavePolicy').onclick = () => {
   }
   const maxAgents = Math.max(1, Math.min(32, parseInt($('cfgMax').value, 10) || 8));
   const maxConcurrent = Math.max(1, Math.min(8, parseInt($('cfgConcurrent').value, 10) || 4));
-  const budget = Math.max(5, Math.min(1000, parseInt($('cfgBudget').value, 10) || 100));
+  const budget = Number($('cfgBudget').value);
   const warnAt = Math.max(10, Math.min(100, parseInt($('cfgWarnAt').value, 10) || 80));
   const budgetAction = $('cfgBudgetAction').value;
   const methodologyPolicy = policyMethodology({ methodologyPolicy: $('cfgDefaultMethod').value });
