@@ -24,6 +24,23 @@ window.__ModuleLoader__.load({
       '</svg>'
     const ICON_URI = 'data:image/svg+xml,' + encodeURIComponent(ICON_SVG)
 
+    /** 演示/自动演示的 view 优先；真实运行（view 为空）时回落到当前运行 active。 */
+    function deriveLiveView (view, active) {
+      return view ? null : (active || null)
+    }
+
+    /** 视图状态：演示视图用 view.status；真实运行用 active.status；都没有则 idle。 */
+    function deriveViewStatus (view, liveRun) {
+      return view ? (view.status || 'idle') : (liveRun ? (liveRun.status || 'idle') : 'idle')
+    }
+
+    /** 默认方法论策略：从 methodologyPolicy 推导，缺失时 bind→bind，否则 smart。 */
+    function policyValueOf (d) {
+      const v = d && d.methodologyPolicy
+      if (v === 'smart' || v === 'free' || v === 'bind') return v
+      return d && d.bindPlaybookByDefault === true ? 'bind' : 'smart'
+    }
+
     function Icon (props) {
       const edge = typeof props.size === 'number' && props.size > 0 ? props.size : 18
       return h('img', {
@@ -770,10 +787,11 @@ window.__ModuleLoader__.load({
       const currentPb = playbooks.find((x) => x.id === pbId) || playbooks[0]
       const viewIsDemo = !!demo || (!runs.length && !demoTouchedRef.current)
       const view = demo || (runs.length ? null : autoDemoRef.current)
+      const liveRun = deriveLiveView(view, active)
       const agentList = view ? (viewIsDemo ? Object.values(view.agents || {}) : (view.agents || [])) : []
       const taskList = view ? (view.tasks || []) : []
       const logList = view ? (view.logs || []) : []
-      const viewStatus = view ? view.status : 'idle'
+      const viewStatus = deriveViewStatus(view, liveRun)
       const doneTasks = taskList.filter((x) => x.status === 'done').length
       const totalK = agentList.reduce((s, a) => s + parseTokenK(a && a.tokens), 0)
       const budgetK = Math.max(1, Number(p.budgetK) || 100)
@@ -862,7 +880,7 @@ window.__ModuleLoader__.load({
       }
 
       function openPolicy () {
-        setPolicy(Object.assign({}, p, { modelTiers: Object.assign({}, p.modelTiers || {}) }))
+        setPolicy(Object.assign({}, p, { methodologyPolicy: policyValueOf(p), modelTiers: Object.assign({}, p.modelTiers || {}) }))
         policyOpenRef.current = true
         setPolicyOpen(true)
         setModels(null)
@@ -876,12 +894,14 @@ window.__ModuleLoader__.load({
 
       function savePolicy () {
         const d = policy || p
+        const policyValue = policyValueOf(d)
         const catalogReady = !!(models && models.ok && Array.isArray(models.routes) && models.routes.length)
         api('update_policy', {
           maxAgents: Number(d.maxAgents),
           maxConcurrent: Number(d.maxConcurrent),
           budgetK: Number(d.budgetK),
-          bindPlaybookByDefault: d.bindPlaybookByDefault === true,
+          methodologyPolicy: policyValue,
+          bindPlaybookByDefault: policyValue === 'bind',
           modelTiers: catalogReady
             ? {
                 strong: resolveTierValue((d.modelTiers || {}).strong, models),
@@ -1020,11 +1040,13 @@ window.__ModuleLoader__.load({
             h('div', { className: 'mtp-goal-top' },
               h('div', { className: 'mtp-goal-icon' }, '◈'),
               h('div', { style: { flex: 1, minWidth: 0 } },
-                h('div', { className: 'mtp-goal-title' }, view ? '目标：' + view.goal : '尚未启动编队'),
+                h('div', { className: 'mtp-goal-title' }, view ? '目标：' + view.goal : liveRun ? '目标：' + (liveRun.goal || '') : '尚未启动编队'),
                 h('div', { className: 'mtp-goal-desc' },
                   view
                     ? richText(view.desc || view.decision || '主 Agent 正在规划…')
-                    : '点击「＋ 新建团队」描述目标，主 Agent 会实时拆解任务、创建子 Agent 并分配模型；也可以先播放编队演示了解完整流程。'
+                    : liveRun
+                      ? richText(liveRun.desc || liveRun.decision || '主 Agent 正在规划…')
+                      : '点击「＋ 新建团队」描述目标，主 Agent 会实时拆解任务、创建子 Agent 并分配模型；也可以先播放编队演示了解完整流程。'
                 )
               ),
               h('span', { className: 'mtp-pill ' + runInfo.cls },
@@ -1070,7 +1092,9 @@ window.__ModuleLoader__.load({
               h('b', null, (view ? (view.decisionLabel || '当前决策') : '当前决策') + '：'),
               view
                 ? richText(view.decision || '等待主 Agent 决策…')
-                : '尚未启动编队。点击「＋ 新建团队」开始，或播放编队演示。'
+                : liveRun
+                  ? richText(liveRun.decision || '主 Agent 正在规划…')
+                  : '尚未启动编队。点击「＋ 新建团队」开始，或播放编队演示。'
             )
           ),
           h('div', { className: 'mtp-sec' },
@@ -1403,9 +1427,10 @@ window.__ModuleLoader__.load({
             h('div', { className: 'mtp-field' },
               h('label', null, '默认方法论策略'),
               h('select', {
-                className: 'mt3-select', value: d.bindPlaybookByDefault ? 'bind' : 'free',
-                onChange: (e) => setPolicy(Object.assign({}, d, { bindPlaybookByDefault: e.target.value === 'bind' }))
+                className: 'mt3-select', value: policyValueOf(d),
+                onChange: (e) => setPolicy(Object.assign({}, d, { methodologyPolicy: e.target.value, bindPlaybookByDefault: e.target.value === 'bind' }))
               },
+                h('option', { value: 'smart' }, '智能模式（根据任务情况智能选择）'),
                 h('option', { value: 'free' }, '自由编队（不强制绑定，宪法生效）'),
                 h('option', { value: 'bind' }, '每次运行必须选一套方法论')
               )

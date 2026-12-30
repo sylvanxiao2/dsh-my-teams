@@ -179,7 +179,8 @@ test('PROMPT-01: 系统提示包含运行时硬门禁规则、star_report 上报
   assert.match(text, /唯一允许的星阵状态修改通道/)
   assert.match(text, /无需 GUI 端口，也无需 curl/)
   assert.doesNotMatch(text, /用 bash 调 curl POST/)
-  assert.match(text, /## 星阵 · 动态编队协议（v3\.9 · 自动启用）/)
+  assert.match(text, /## 星阵 · 动态编队协议（v3\.10 · 自动启用）/)
+  assert.doesNotMatch(text, /v3\.9/)
   assert.doesNotMatch(text, /v3\.8/)
   assert.doesNotMatch(text, /v3\.7/)
   assert.match(text, /复杂任务不得跳过编队由主 Agent 单独完成/)
@@ -466,7 +467,7 @@ test('GATE-08: 历史成员不计本次运行；state 暴露 currentRunId/roster
 
   assert.match(await rootExecute({ action: 'start_run', goal: '历史成员隔离测试 B' }), /星阵上报成功/)
   const state = mod.starReport({ action: 'list' }).state
-  assert.equal(state.protocolVersion, '3.9')
+  assert.equal(state.protocolVersion, '3.10')
   assert.equal(state.runs[0].isCurrent, true)
   assert.equal(state.runs[0].memberScope, 'current')
   assert.equal(state.runs[0].agentCount, 0)

@@ -21,7 +21,23 @@ const ROUTE_MODELS = '/plugins/my-teams/models'
 const SECTION = 'my-teams:active'
 const SCHEMA = 6
 const MAX_RUNS = 12
-const PROTOCOL_VERSION = '3.9'
+const PROTOCOL_VERSION = '3.10'
+const METHODOLOGY_POLICIES = ['smart', 'free', 'bind']
+const POLICY_LABELS = {
+  smart: '智能模式（根据任务情况智能选择）',
+  free: '自由编队（不强制绑定，宪法生效）',
+  bind: '每次运行必须选一套方法论'
+}
+const POLICY_GUIDANCE = {
+  smart: '主 Agent 依据任务目标、复杂度、跨角色协作需要，先调用 `match_playbook` / `match_standard` 智能选择匹配方法论或自由编队，不得牵强套用，也不得要求用户选择；自动匹配命中则绑定方法论，未命中回退自由编队（通用工作宪法始终生效）。',
+  free: '不绑定方法论，通用工作宪法生效；`start_run` 未指定 `playbookId` 时默认不自动匹配（除非显式传 `autoMatch:true`），直接自由编队。',
+  bind: '每次运行必须绑定一套方法论；`start_run` 未指定 `playbookId` 时可自动匹配，匹配不到（或 `autoMatch:false` 且未显式指定）则拒绝，并提示选择方法论或调整策略。'
+}
+const SMART_PLAYBOOK_GUIDE = '主 Agent 依据任务目标、复杂度、跨角色协作需要，先调用 `match_playbook` / `match_standard` 智能选择匹配方法论或自由编队，不得牵强套用，也不得要求用户选择'
+function policyOf (p) {
+  if (p && METHODOLOGY_POLICIES.includes(p.methodologyPolicy)) return p.methodologyPolicy
+  return p && p.bindPlaybookByDefault === true ? 'bind' : 'smart'
+}
 const DELEGATION_READINESS_TTL_MS = 30 * 60 * 1000 // 委派就绪记录最长有效 30 分钟
 const RATE_LIMIT_COOLDOWN_MS = 60 * 1000 // 429 冷却 60 秒（期间不重复唤醒同一失败 Agent）
 const COMPLEX_GOAL_MIN_LENGTH = 10
@@ -408,6 +424,7 @@ function seed () {
       maxAgents: 8,
       maxConcurrent: 4,
       budgetK: 100,
+      methodologyPolicy: 'smart',
       bindPlaybookByDefault: false,
       modelTiers: { ...TIER_DEFAULT }
     },
@@ -460,6 +477,7 @@ function normalizeRun (raw) {
     standardStatus: ['library', 'pending_confirmation', 'none'].includes(raw.standardStatus) ? raw.standardStatus : 'none',
     confidence: typeof raw.confidence === 'number' ? raw.confidence : null,
     playbookSource: ['user', 'matched'].includes(raw.playbookSource) ? raw.playbookSource : null,
+    methodologyPolicy: METHODOLOGY_POLICIES.includes(raw.methodologyPolicy) ? raw.methodologyPolicy : null,
     status: ['running', 'done', 'stopped'].includes(raw.status) ? raw.status : 'running',
     decision: clip(raw.decision, 500),
     agents: Array.isArray(raw.agents) ? raw.agents.slice(0, 40) : [],
@@ -556,11 +574,13 @@ function normalize (raw) {
 
   const p = raw.policy && typeof raw.policy === 'object' ? raw.policy : {}
   const tiers = p.modelTiers && typeof p.modelTiers === 'object' ? p.modelTiers : {}
+  const methodologyPolicy = policyOf(p)
   const policy = {
     maxAgents: clampInt(p.maxAgents, 1, 32, 8),
     maxConcurrent: clampInt(p.maxConcurrent, 1, 8, 4),
     budgetK: clampInt(p.budgetK, 5, 1000, 100),
-    bindPlaybookByDefault: p.bindPlaybookByDefault === true,
+    methodologyPolicy,
+    bindPlaybookByDefault: methodologyPolicy === 'bind',
     modelTiers: {
       strong: clip(tiers.strong, 120) || TIER_DEFAULT.strong,
       standard: clip(tiers.standard, 120) || TIER_DEFAULT.standard,
@@ -1303,7 +1323,7 @@ const starReportTool = {
       playbookId: { type: 'string', description: '方法论 id（可选）' },
       workspaceHint: { type: 'string', description: '工作区提示（可选）' },
       industryId: { type: 'string', description: '行业 id（可选）' },
-      autoMatch: { type: 'boolean', description: 'start_run 是否自动匹配方法论（默认 true）' },
+      autoMatch: { type: 'boolean', description: 'start_run 是否自动匹配方法论（smart / bind 默认 true；free 默认 false，仅显式 true 时匹配）' },
       runId: { type: 'string', description: '目标运行 id（默认当前运行）' },
       name: { type: 'string', description: 'report_agent 的子 Agent 名称' },
       role: { type: 'string', description: 'report_agent 的角色' },
@@ -1365,6 +1385,7 @@ const starReportTool = {
 function sectionText (current = state) {
   const teams = activeTeams(current)
   const p = current.policy
+  const methodologyPolicy = policyOf(p)
   const modelSel = modelSelectionState(pluginCtx)
   const modelSelectionUsable = modelSel.enabled && Array.isArray(modelSel.routes) && modelSel.routes.length > 0
   const delegationStep = modelSelectionUsable
@@ -1374,7 +1395,7 @@ function sectionText (current = state) {
     ? `模型档位：强推理=${p.modelTiers.strong}；标准=${p.modelTiers.standard}；经济=${p.modelTiers.economy}。规划/架构/终审用强推理，批量执行/验证用经济档。`
     : `模型档位偏好（Host 当前未启用子 Agent 模型选择，尚未生效，子 Agent 继承父 Agent 路由）：强推理=${p.modelTiers.strong}；标准=${p.modelTiers.standard}；经济=${p.modelTiers.economy}。`
   const lines = [
-    '## 星阵 · 动态编队协议（v3.9 · 自动启用）',
+    '## 星阵 · 动态编队协议（v3.10 · 自动启用）',
     '',
     '### 委派前置指令（最优先，极简照做）',
     '- 第 1 步：先调用 `star_report` 的 `start_run`（`goal` 写一句话目标，可选 `playbookId`），确认成功。',
@@ -1415,17 +1436,17 @@ function sectionText (current = state) {
     '### 主 Agent 的动态编队流程',
     '1. 理解用户目标，先拆解为有依赖关系的任务 DAG（每个任务给出验收标准与 write_scopes）。',
     '2. **行业识别与标准确认（优先于编队）**：调用 `star_report` 的 `match_standard`（参数 `goal`，可选 `industryId`）先判断行业并查标准库。库内命中则采用并核验官方条款；库内未命中则必须委派子 Agent 用 `web_search` / `web_fetch` 检索该行业的权威标准（国家标准、行业标准、监管规范），整理为草案（行业、标准名称与编号、发布机构、适用范围、关键条款、来源链接），由主 Agent 调用 `star_report` 的 `propose_standard` 提交到「星阵 → 标准库」的待确认草案区，**向用户展示并等待明确回复确认**；用户确认后才调用 `confirm_standard`（传 `draftId` 与 `confirmed: true`）入库。内置标准随插件启用（origin=builtin，非用户确认），用户确认的外部标准才是 origin=user；用户未确认前不得把库外未核实的标准当作既定约束写入角色卡。',
-    '3. 识别领域并调用 `star_report` 的 `match_playbook` 匹配方法论（也可由用户指定 playbookId）；置信度不足时采用自由编队，但通用宪法始终生效。',
+    `3. 主 Agent 依据任务目标、复杂度、跨角色协作需要，先调用 \`star_report\` 的 \`match_playbook\`（并按第 2 步 \`match_standard\`）智能选择匹配方法论或自由编队，不得牵强套用，也不得要求用户选择；用户显式指定 \`playbookId\` 时以用户指定为准。`,
     delegationStep,
     '5. 每个子 Agent 的 prompt 必须包含角色卡：通用宪法 + 所选方法论原则 + 已确认的适用标准 + 该角色职责 + 交付物 + 完成定义（DoD）；可用 `star_report` 的 `role_card` 动作生成（`standardIds` 可指定标准）。',
     '6. 以 DSH 共享任务板（team_task_create/list/get/update）为任务唯一事实来源派发与验收任务，每个成员任务绑定负责人、模型与写范围；任务状态变更后调用 `sync_tasks`（传 `team_task_list` 的快照数组）同步到「星阵」面板，插件面板只是该任务板的只读镜像，不要再手工维护第二套任务 id。',
     '7. 运行中持续监控状态，按需增补/缩编或调整模型；每完成一批子任务或到关键节点，调用 `pending_interventions` 检查用户是否通过面板插话，有则优先执行并调用 `ack_intervention` 确认；完成后汇总产出并归档运行记录。',
     '8. 同一会话可进行多次运行：目标发生实质变化时，先调用 `finish_run` 归档当前运行，再调用 `start_run` 创建新运行；同一运行内目标调整或收到用户干预时，必须重新规划并用 `report_agent` / `sync_tasks` 同步增删成员、调整模型与任务，不能只改日志。',
     '',
-    `### 运行护栏：最大子 Agent ${p.maxAgents}（服务端硬上限）· 建议最大并发 ${p.maxConcurrent} · 预算参考 ${p.budgetK}k token · 默认${p.bindPlaybookByDefault ? '绑定方法论（必选 playbookId）' : '自由编队（不强制绑定方法论）'}`,
+    `### 运行护栏：最大子 Agent ${p.maxAgents}（服务端硬上限）· 建议最大并发 ${p.maxConcurrent} · 预算参考 ${p.budgetK}k token · 方法论策略：${POLICY_LABELS[methodologyPolicy]}；${POLICY_GUIDANCE[methodologyPolicy]}`,
     tierLine,
     '',
-    '### 方法论库（自动匹配或按 id 选用）'
+    `### 方法论库（${SMART_PLAYBOOK_GUIDE}）`
   ]
   for (const pb of allPlaybooks(current)) {
     const roles = pb.roles.map((r) => `${r.name}(${r.role}/${r.tier})`).join('、')
@@ -1811,15 +1832,17 @@ function applyTeamAction (body) {
     case 'start_run': {
       const goal = clip(body.goal, LIMITS.goal)
       if (!goal) return fail('缺少目标 goal。')
+      const methodologyPolicy = policyOf(state.policy)
       let pb = body.playbookId ? findPlaybook(body.playbookId) : null
       let confidence = null
       let playbookSource = pb ? 'user' : null
-      if (!pb && body.autoMatch !== false) {
+      const shouldAutoMatch = body.autoMatch !== false && (methodologyPolicy !== 'free' || body.autoMatch === true)
+      if (!pb && shouldAutoMatch) {
         const m = matchPlaybook(goal, body.workspaceHint)
         if (m.playbook) { pb = m.playbook; confidence = m.confidence; playbookSource = 'matched' }
       }
-      if (!pb && state.policy.bindPlaybookByDefault) {
-        return fail('当前策略要求每次运行绑定方法论，请先选择 playbookId 或在「策略设置」中改为自由编队。')
+      if (!pb && methodologyPolicy === 'bind') {
+        return fail('当前策略要求每次运行绑定一套方法论（bind），但未能匹配到合适的方法论；请先通过 playbookId 选择一套方法论，或在「策略设置」中调整默认方法论策略（智能模式 / 自由编队）。')
       }
       const std = matchStandards(goal, body.workspaceHint, body.industryId)
       const draftRelated = state.pendingStandards.some((d) =>
@@ -1838,6 +1861,7 @@ function applyTeamAction (body) {
         standardStatus,
         confidence,
         playbookSource: pb ? playbookSource : null,
+        methodologyPolicy,
         status: 'running',
         decision: pb
           ? (typeof confidence === 'number'
@@ -2017,7 +2041,13 @@ function applyTeamAction (body) {
       if (body.maxAgents != null) p.maxAgents = clampInt(body.maxAgents, 1, 32, p.maxAgents)
       if (body.maxConcurrent != null) p.maxConcurrent = clampInt(body.maxConcurrent, 1, 8, p.maxConcurrent)
       if (body.budgetK != null) p.budgetK = clampInt(body.budgetK, 5, 1000, p.budgetK)
-      if (body.bindPlaybookByDefault != null) p.bindPlaybookByDefault = body.bindPlaybookByDefault === true
+      if (body.methodologyPolicy != null && METHODOLOGY_POLICIES.includes(body.methodologyPolicy)) {
+        p.methodologyPolicy = body.methodologyPolicy
+      } else if (body.bindPlaybookByDefault != null) {
+        p.methodologyPolicy = body.bindPlaybookByDefault === true ? 'bind' : 'smart'
+      }
+      if (!METHODOLOGY_POLICIES.includes(p.methodologyPolicy)) p.methodologyPolicy = policyOf(p)
+      p.bindPlaybookByDefault = p.methodologyPolicy === 'bind'
       if (body.modelTiers && typeof body.modelTiers === 'object') {
         p.modelTiers = { ...p.modelTiers }
         for (const k of ['strong', 'standard', 'economy']) {
@@ -2400,6 +2430,7 @@ export {
   resetDelegationScheduling,
   clearDelegationReadinessForRun,
   pruneDelegationReadiness,
+  normalize,
   DELEGATION_READINESS_TTL_MS,
   RATE_LIMIT_COOLDOWN_MS
 }
