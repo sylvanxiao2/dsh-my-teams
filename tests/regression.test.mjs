@@ -563,6 +563,85 @@ test('BUDGET-03: 客户端冲突仅自动重试一次并保留草稿；失败响
   assert.match(issues[0], /强推理档/)
 })
 
+test('ICON-01: 左侧菜单星阵图标为 icon.svg 同源徽章，不再使用旧双人剪影，Icon 与 sidebar.panellist 注册保持', () => {
+  const source = readFileSync(new URL('../client.js', import.meta.url), 'utf8')
+  const iconSvg = readFileSync(new URL('../icon.svg', import.meta.url), 'utf8')
+
+  // 取出 client.js 内联 ICON_SVG 拼接后的实际 SVG 文本
+  const block = source.match(/const ICON_SVG =\s*([\s\S]*?)\n\s*const ICON_URI/)
+  assert.ok(block, 'client.js 应保留 ICON_SVG 常量')
+  const inlineSvg = [...block[1].matchAll(/'((?:[^'\\]|\\.)*)'/g)].map((m) => m[1]).join('')
+
+  // data URI 仍使用 encodeURIComponent 安全转义（# 等字符不会破坏 data URI）
+  assert.match(source, /const ICON_URI = 'data:image\/svg\+xml,' \+ encodeURIComponent\(ICON_SVG\)/)
+
+  // 新星阵徽章核心特征（64×64 坐标系，与 icon.svg 一致）
+  assert.match(inlineSvg, /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" viewBox="0 0 64 64">/)
+  assert.doesNotMatch(inlineSvg, /viewBox="0 0 24 24"/)
+  // 深靛蓝→紫罗兰渐变圆角徽章 + 发光层 + 内描边
+  assert.ok(inlineSvg.includes('<linearGradient id="xz-icon-bg" x1="8" y1="4" x2="56" y2="60" gradientUnits="userSpaceOnUse">'))
+  for (const stop of ['<stop offset="0" stop-color="#1e1b4b"/>', '<stop offset="0.52" stop-color="#4338ca"/>', '<stop offset="1" stop-color="#7c3aed"/>']) {
+    assert.ok(inlineSvg.includes(stop), '渐变徽章应含色标 ' + stop)
+  }
+  assert.ok(inlineSvg.includes('<radialGradient id="xz-icon-glow" cx="32" cy="32" r="24" gradientUnits="userSpaceOnUse">'))
+  assert.ok(inlineSvg.includes('<rect x="4" y="4" width="56" height="56" rx="14" fill="url(#xz-icon-bg)"/>'))
+  assert.ok(inlineSvg.includes('<rect x="4" y="4" width="56" height="56" rx="14" fill="url(#xz-icon-glow)"/>'))
+  assert.ok(inlineSvg.includes('<rect x="5" y="5" width="54" height="54" rx="13" fill="none" stroke="#ffffff" stroke-opacity="0.22" stroke-width="1.5"/>'))
+  // 白色四芒主星（星形 path 与 icon.svg 逐字符一致）
+  const starPath = iconSvg.match(/<path d="([^"]+)"/)
+  assert.ok(starPath, 'icon.svg 应含四芒主星 path')
+  assert.ok(inlineSvg.includes('<path d="' + starPath[1] + '" fill="url(#xz-icon-star)"/>'), '四芒主星 path 应与 icon.svg 一致')
+  assert.ok(inlineSvg.includes('<linearGradient id="xz-icon-star" x1="32" y1="12" x2="32" y2="52" gradientUnits="userSpaceOnUse">'))
+  // 斜向椭圆轨道（-32°）与两颗白色卫星星点
+  assert.ok(inlineSvg.includes('<ellipse cx="32" cy="32" rx="26.5" ry="13" transform="rotate(-32 32 32)" fill="none" stroke="#e0e7ff" stroke-width="1.75" stroke-opacity="0.34"/>'))
+  assert.ok(inlineSvg.includes('<g fill="#ffffff">'))
+  assert.ok(inlineSvg.includes('<circle cx="50" cy="15" r="3.1"/>'))
+  assert.ok(inlineSvg.includes('<circle cx="14" cy="49" r="3.1"/>'))
+  assert.equal((inlineSvg.match(/<circle /g) || []).length, 2, '徽章应只有两颗卫星星点')
+
+  // 核心图形与 icon.svg 完整一致：仅渐变 id 加 xz-icon- 前缀，去掉 title/role/aria-label/width/height（装饰性由 img 负责）
+  const expected = iconSvg
+    .replace(/<title>[\s\S]*?<\/title>\s*/g, '')
+    .replace(/ width="64" height="64" role="img" aria-label="星阵"/, '')
+    .replace(/\bid="xz-bg"/g, 'id="xz-icon-bg"')
+    .replace(/\bid="xz-glow"/g, 'id="xz-icon-glow"')
+    .replace(/\bid="xz-star"/g, 'id="xz-icon-star"')
+    .replace(/url\(#xz-bg\)/g, 'url(#xz-icon-bg)')
+    .replace(/url\(#xz-glow\)/g, 'url(#xz-icon-glow)')
+    .replace(/url\(#xz-star\)/g, 'url(#xz-icon-star)')
+    .replace(/>\s+</g, '><')
+    .trim()
+  assert.equal(inlineSvg, expected, '内联 ICON_SVG 应与 icon.svg 核心图形一致（仅渐变 id 加前缀）')
+
+  // 不再含旧双人剪影（旧 viewBox/描边/path/circle 全部移除）
+  assert.doesNotMatch(inlineSvg, /M16 21v-2|M22 21v-2|M16 3\.13|cx="9" cy="7"|#60708f/)
+  assert.doesNotMatch(source, /M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2/, 'client.js 不应残留旧双人剪影 path')
+
+  // 渐变 id 唯一且不会与页面/源码其它元素冲突：每个 id 仅定义一次、所有 url(#...) 引用都能解析
+  const ids = [...inlineSvg.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1])
+  assert.deepEqual(ids, ['xz-icon-bg', 'xz-icon-glow', 'xz-icon-star'])
+  for (const id of ids) {
+    const defsInSource = (source.match(new RegExp('id="' + id + '"', 'g')) || []).length
+    assert.equal(defsInSource, 1, '渐变 id ' + id + ' 应在 client.js 中只定义一次')
+  }
+  const refs = [...inlineSvg.matchAll(/url\(#([^)]+)\)/g)].map((m) => m[1])
+  assert.ok(refs.length > 0, '徽章应使用渐变引用')
+  for (const ref of refs) assert.ok(ids.includes(ref), 'url(#' + ref + ') 应指向已定义渐变')
+
+  // Icon 组件保持：用 ICON_URI 渲染 img，默认 18px，alt="" 且 aria-hidden="true"
+  const iconFn = source.match(/function Icon \(props\) \{([\s\S]*?)\n    \}/)
+  assert.ok(iconFn, 'client.js 应保留 Icon 组件')
+  assert.match(iconFn[1], /props\.size[\s\S]*?\? props\.size : 18/, 'Icon 默认尺寸应保持 18px')
+  assert.match(iconFn[1], /h\('img', \{/)
+  assert.match(iconFn[1], /src: ICON_URI/)
+  assert.match(iconFn[1], /alt: ''/)
+  assert.match(iconFn[1], /'aria-hidden': 'true'/)
+  assert.match(iconFn[1], /width: edge,[\s\S]*?height: edge/)
+
+  // 左侧菜单 sidebar.panellist 注册仍把 Icon 作为渲染组件
+  assert.match(source, /ctx\.slots\.inject\('sidebar\.panellist',[\s\S]*?\}, Icon\)\)/)
+})
+
 test.after(() => {
   server.close()
   rmSync(tmp, { recursive: true, force: true })

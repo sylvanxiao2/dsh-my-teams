@@ -14,13 +14,41 @@ window.__ModuleLoader__.load({
     const ROUTE_MODELS = '/plugins/my-teams/models'
     const NS = 'my-teams'
 
+    /**
+     * 左侧菜单「星阵」徽章：图形与仓库 icon.svg 保持一致（viewBox 0 0 64 64、
+     * 深靛蓝→紫罗兰渐变圆角徽章 + 发光层 + 白色四芒主星 + 斜向椭圆轨道 + 两颗白色卫星星点）。
+     * 17-18px 尺寸下徽章/主星/轨道/星点经渲染确认清晰可辨。
+     * 唯一改动：渐变 id 加 xz-icon- 前缀，即使被内联到页面也不会与其它元素 id 冲突；
+     * 装饰性由 Icon 组件负责（alt="" + aria-hidden="true"），SVG 内不再重复 role/label。
+     */
     const ICON_SVG =
-      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" ' +
-      'stroke="#60708f" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">' +
-      '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/>' +
-      '<circle cx="9" cy="7" r="4"/>' +
-      '<path d="M22 21v-2a4 4 0 0 0-3-3.87"/>' +
-      '<path d="M16 3.13a4 4 0 0 1 0 7.75"/>' +
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">' +
+      '<defs>' +
+      '<linearGradient id="xz-icon-bg" x1="8" y1="4" x2="56" y2="60" gradientUnits="userSpaceOnUse">' +
+      '<stop offset="0" stop-color="#1e1b4b"/>' +
+      '<stop offset="0.52" stop-color="#4338ca"/>' +
+      '<stop offset="1" stop-color="#7c3aed"/>' +
+      '</linearGradient>' +
+      '<radialGradient id="xz-icon-glow" cx="32" cy="32" r="24" gradientUnits="userSpaceOnUse">' +
+      '<stop offset="0" stop-color="#c4b5fd" stop-opacity="0.55"/>' +
+      '<stop offset="0.6" stop-color="#8b5cf6" stop-opacity="0.16"/>' +
+      '<stop offset="1" stop-color="#8b5cf6" stop-opacity="0"/>' +
+      '</radialGradient>' +
+      '<linearGradient id="xz-icon-star" x1="32" y1="12" x2="32" y2="52" gradientUnits="userSpaceOnUse">' +
+      '<stop offset="0" stop-color="#ffffff"/>' +
+      '<stop offset="0.55" stop-color="#e0e7ff"/>' +
+      '<stop offset="1" stop-color="#a5b4fc"/>' +
+      '</linearGradient>' +
+      '</defs>' +
+      '<rect x="4" y="4" width="56" height="56" rx="14" fill="url(#xz-icon-bg)"/>' +
+      '<rect x="4" y="4" width="56" height="56" rx="14" fill="url(#xz-icon-glow)"/>' +
+      '<rect x="5" y="5" width="54" height="54" rx="13" fill="none" stroke="#ffffff" stroke-opacity="0.22" stroke-width="1.5"/>' +
+      '<ellipse cx="32" cy="32" rx="26.5" ry="13" transform="rotate(-32 32 32)" fill="none" stroke="#e0e7ff" stroke-width="1.75" stroke-opacity="0.34"/>' +
+      '<path d="M32 12.5 Q34.6 29.4 49.5 32 Q34.6 34.6 32 51.5 Q29.4 34.6 14.5 32 Q29.4 29.4 32 12.5 Z" fill="url(#xz-icon-star)"/>' +
+      '<g fill="#ffffff">' +
+      '<circle cx="50" cy="15" r="3.1"/>' +
+      '<circle cx="14" cy="49" r="3.1"/>' +
+      '</g>' +
       '</svg>'
     const ICON_URI = 'data:image/svg+xml,' + encodeURIComponent(ICON_SVG)
 
