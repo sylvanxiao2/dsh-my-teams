@@ -21,6 +21,13 @@ const ROUTE_MODELS = '/plugins/my-teams/models'
 const SECTION = 'my-teams:active'
 const SCHEMA = 6
 const MAX_RUNS = 12
+const PROTOCOL_VERSION = '3.9'
+const DELEGATION_READINESS_TTL_MS = 30 * 60 * 1000 // 委派就绪记录最长有效 30 分钟
+const RATE_LIMIT_COOLDOWN_MS = 60 * 1000 // 429 冷却 60 秒（期间不重复唤醒同一失败 Agent）
+const COMPLEX_GOAL_MIN_LENGTH = 10
+const TERMINAL_AGENT_STATUSES = new Set(['done', 'stopped'])
+const WORKBUDDY_CONCURRENCY_MAX = 2
+const WORKBUDDY_ROUTE_PATTERN = /work[\s_-]*buddy/i
 
 const COLORS = ['blue', 'violet', 'emerald', 'amber', 'rose', 'cyan']
 const LIMITS = {
@@ -856,8 +863,9 @@ const ALLOWED_TOOLS = new Set([
   'codex_review_status', 'codex_review_pr_status',
   'schedule_list', 'schedule_view'
 ])
+const SUBAGENT_TOOL_PATTERN = /^subagent(?:_|$)/ // subagent / subagent_fork / subagent_codex / …
 const ALLOWED_TOOL_PATTERNS = [
-  /^subagent(?:_|$)/, // subagent / subagent_fork / subagent_codex / …
+  SUBAGENT_TOOL_PATTERN,
   /^team_task_/,
   /^timeline_/,
   /^session_/, // session_search / session_event_* / session_trace
@@ -872,6 +880,7 @@ const ALLOWED_TOOL_PATTERNS = [
 const DENIED_TOOLS = new Set([
   // 文件写入 / 编辑
   'write', 'edit', 'apply_patch', 'multi_edit', 'write_file', 'edit_file', 'create_file', 'delete_file', 'move_file', 'copy_file', 'patch',
+  'ops_edit_file', 'ops_write_file', 'ops_apply_patch', 'ops_delete_file', 'ops_move_file', 'ops_copy_file', 'ops_create_file',
   // shell / 命令执行
   'ops_bash', 'bash', 'shell', 'exec', 'run_command', 'execute_command', 'powershell', 'cmd',
   // 终端 / 桌面控制
@@ -895,13 +904,17 @@ const DENIED_TOOL_PATTERNS = [
   /^web_/,
   /^(?:http|https|curl|fetch)(?:_|$)/,
   /^(?:write|edit|create|delete|remove|move|copy)_/,
+  /^ops_(?:write|edit|apply_patch|delete|move|copy|create|rename)(?:_|$)/,
   /^(?:ops_bash|bash|shell|exec|powershell|cmd)(?:_|$)/,
   /^(?:run|execute)_(?:code|command|script|shell|terminal|program)(?:_|$)/,
   /^(?:python|node|repl)(?:_|$)/,
   /^schedule_(?:create|edit|delete|pause|resume)$/
 ]
 
-const DELEGATION_DENY_GUIDANCE = '星阵要求主 Agent 只做调度、拆解、委派和验收，不得亲自执行具体工作。请调用 subagent / subagent_fork 把具体工作交给子 Agent，并把「具体任务 / 验收标准」写进委派；状态上报请使用 star_report 工具（它是主 Agent 唯一允许的星阵状态上报通道）。'
+const DELEGATION_DENY_GUIDANCE = '星阵要求主 Agent 只做调度、拆解、委派和验收，不得亲自执行具体工作。请先调用 star_report 的 start_run 启动本次运行，再在同一条助手消息中调用 subagent / subagent_fork 把具体工作交给本次子 Agent，并把「具体任务 / 验收标准」写进委派；状态上报请使用 star_report 工具（它是主 Agent 唯一允许的星阵状态上报通道）。'
+const DELEGATION_READY_GUIDANCE = '请先调用 star_report 的 {"action":"start_run","goal":"..."} 启动本次运行（确认成功后），再在同一条助手消息中并行调用 subagent / subagent_fork 创建本次子 Agent；历史可续接成员不算本次团队。'
+const RATE_LIMIT_TOOL_PATTERN = /^(?:subagent(?:_|$)|spawn(?:_|$)|send(?:_|$)|send_message$)/i
+const RATE_LIMIT_COOLDOWN_GUIDANCE = '请降低并发，等待冷却结束后再顺序重试，或改派其他 Agent / 路由；不要重复唤醒同一个已触发 429 的 Agent。'
 
 /**
  * 工具分类：'allow'（主 Agent 可调用）/ 'deny'（主 Agent 禁用）/ 'unknown'（默认放行）。
@@ -935,17 +948,284 @@ function isRootAgentCall (ctx, agent) {
   }
 }
 
-/** tools/pre-execute 与 tools.guard 共用的判定逻辑：仅拦截根 Agent 的具体执行类工具。 */
-function evaluateToolGate (ctx, exec) {
-  if (!exec || typeof exec !== 'object') return { kind: 'allow' }
-  const name = String(exec.name ?? '').trim()
-  if (classifyTool(name) !== 'deny') return { kind: 'allow' }
-  if (!isRootAgentCall(ctx, exec.agent)) return { kind: 'allow' }
+/**
+ * 委派就绪状态（v3.9）：按 root + session 追踪；若 exec/agent 上下文能取到 turnId，
+ * 则同时要求 start_run 与 subagent* 处于同一个 turn（取不到 turnId 时退化为 session 级 best-effort）。
+ * 仅保存在插件进程内存中；finish_run、TTL 过期或运行不再 running 时即失效。
+ */
+const delegationReadiness = new Map() // key(rootKey::sessionId) -> { key, rootKey, sessionId, turnId, runId, startedAt, children: [] }
+const rootObjectKeys = new WeakMap()
+let rootObjectSeq = 0
+
+function rootObjectKey (ctx, agent) {
+  let root = agent
+  try {
+    const subagents = ctx?.get?.('subagents')
+    if (subagents && typeof subagents.rootOf === 'function') root = subagents.rootOf(agent) || agent
+  } catch { root = agent }
+  if (root && typeof root === 'object') {
+    let id = typeof root.id === 'string' && root.id ? root.id : rootObjectKeys.get(root)
+    if (!id) {
+      id = `root-object-${++rootObjectSeq}`
+      rootObjectKeys.set(root, id)
+    }
+    return id
+  }
+  return 'root'
+}
+
+function execDelegationScope (ctx, exec) {
+  const agent = exec && typeof exec === 'object' ? exec.agent : undefined
+  const rootKey = rootObjectKey(ctx, agent)
+  let sessionId = ''
+  try { sessionId = String(agent?.session?.id ?? agent?.sessionId ?? exec?.sessionId ?? '').trim() } catch { sessionId = '' }
+  if (!sessionId) sessionId = rootKey
+  let turnId = ''
+  const candidates = [
+    exec?.turnId,
+    exec?.turn?.id,
+    typeof exec?.turn === 'string' || typeof exec?.turn === 'number' ? exec.turn : undefined,
+    exec?.step?.turn,
+    exec?.turnNumber,
+    agent?.turnId,
+    agent?.session?.turnId,
+    agent?.session?.currentTurnId
+  ]
+  for (const c of candidates) {
+    if ((typeof c === 'string' && c.trim()) || typeof c === 'number') { turnId = String(c).trim(); break }
+  }
+  return { key: `${rootKey}::${sessionId}`, rootKey, sessionId, turnId: turnId || null }
+}
+
+function pruneDelegationReadiness (now = Date.now()) {
+  for (const [key, rec] of delegationReadiness) {
+    const run = Array.isArray(state?.runs) ? state.runs.find((r) => r.id === rec.runId) : null
+    if (!rec || !run || run.status !== 'running' || (now - rec.startedAt) > DELEGATION_READINESS_TTL_MS) {
+      delegationReadiness.delete(key)
+    }
+  }
+}
+
+function readinessForExec (ctx, exec) {
+  const scope = execDelegationScope(ctx, exec)
+  pruneDelegationReadiness()
+  const rec = delegationReadiness.get(scope.key) || null
+  if (!rec) return { scope, rec: null, turnMismatch: false }
+  if (rec.rootKey !== scope.rootKey) return { scope, rec: null, turnMismatch: false }
+  if (rec.turnId && scope.turnId && rec.turnId !== scope.turnId) {
+    return { scope, rec: null, turnMismatch: true }
+  }
+  return { scope, rec, turnMismatch: false }
+}
+
+function recordDelegationStart (ctx, exec, runId) {
+  if (!runId) return null
+  pruneDelegationReadiness()
+  const scope = execDelegationScope(ctx, exec)
+  const rec = {
+    key: scope.key,
+    rootKey: scope.rootKey,
+    sessionId: scope.sessionId,
+    turnId: scope.turnId,
+    runId,
+    startedAt: Date.now(),
+    children: []
+  }
+  delegationReadiness.set(scope.key, rec)
+  return rec
+}
+
+function clearDelegationReadinessForRun (runId) {
+  if (!runId) return
+  for (const [key, rec] of delegationReadiness) {
+    if (rec.runId === runId) delegationReadiness.delete(key)
+  }
+}
+
+function delegationReadinessSnapshot () {
+  pruneDelegationReadiness()
+  return [...delegationReadiness.values()].map((rec) => ({
+    rootKey: rec.rootKey,
+    sessionId: rec.sessionId,
+    turnId: rec.turnId,
+    runId: rec.runId,
+    startedAt: rec.startedAt,
+    children: rec.children.map((c) => ({ ...c }))
+  }))
+}
+
+/**
+ * 429 感知调度状态（v3.9）：观察 subagent / spawn / send 类工具的最终结果，
+ * 失败且命中 429/限流时记录冷却（按 Agent 名），并在冷却期内拦截对同一失败 Agent 的重复唤醒。
+ */
+const delegationScheduling = {
+  cooldowns: new Map(), // agentKey -> { agent, tool, at, retryAt, hits }
+  events: [],
+  totalRateLimits: 0,
+  lastRateLimitAt: 0
+}
+
+function rateLimitTargetKey (name) {
+  return String(name || '').trim().toLowerCase() || '(default)'
+}
+
+function scheduleTargetFromExec (exec) {
+  const args = exec && typeof exec === 'object'
+    ? (exec.arguments && typeof exec.arguments === 'object' ? exec.arguments : (exec.args && typeof exec.args === 'object' ? exec.args : {}))
+    : {}
+  const tool = String(exec?.name ?? '').trim()
+  const raw = tool === 'send_message'
+    ? (args.agent ?? args.name ?? args.to ?? '')
+    : (args.name ?? args.agentName ?? args.agent ?? args.description ?? '')
+  const target = String(raw ?? '').trim()
+  return { target: target || '(default)', key: rateLimitTargetKey(target) }
+}
+
+function toolResultText (result) {
+  try {
+    if (typeof result === 'string') return result
+    if (!result || typeof result !== 'object') return ''
+    const parts = []
+    if (typeof result.text === 'string') parts.push(result.text)
+    if (typeof result.message === 'string') parts.push(result.message)
+    if (Array.isArray(result.content)) {
+      for (const c of result.content) {
+        if (typeof c === 'string') parts.push(c)
+        else if (c && typeof c.text === 'string') parts.push(c.text)
+      }
+    }
+    if (result.error) parts.push(typeof result.error === 'string' ? result.error : String(result.error.message || ''))
+    if (result.value !== undefined) {
+      try { parts.push(typeof result.value === 'string' ? result.value : JSON.stringify(result.value)) } catch { /* ignore */ }
+    }
+    return parts.join('\n')
+  } catch { return '' }
+}
+
+function looksLikeRateLimit (result) {
+  const failed = result && typeof result === 'object' && (result.isError === true || result.ok === false || result.error !== undefined || result.is_error === true)
+  if (!failed) return false
+  const text = toolResultText(result)
+  return /\b429\b|rate[\s_-]*limit|too many requests|quota exceeded|额度不足|请求过于频繁/i.test(text)
+}
+
+function pruneRateLimitCooldowns (now = Date.now()) {
+  for (const [key, cd] of delegationScheduling.cooldowns) {
+    if (!cd || cd.retryAt <= now) delegationScheduling.cooldowns.delete(key)
+  }
+}
+
+function schedulingSnapshot (now = Date.now(), policy = state?.policy) {
+  pruneRateLimitCooldowns(now)
+  const baseConcurrency = Math.max(1, Number(policy?.maxConcurrent) || 4)
+  const active = [...delegationScheduling.cooldowns.values()]
+  const effectiveConcurrency = Math.max(1, baseConcurrency - active.length)
+  const hint = active.length
+    ? `检测到 429 限流：${active.map((cd) => `${cd.agent}（约 ${Math.max(1, Math.ceil((cd.retryAt - now) / 1000))} 秒后可重试）`).join('、')}。建议并发降至 ${effectiveConcurrency}；${RATE_LIMIT_COOLDOWN_GUIDANCE}`
+    : ''
+  return {
+    baseConcurrency,
+    effectiveConcurrency,
+    cooldowns: active.map((cd) => ({ ...cd })),
+    events: delegationScheduling.events.slice(-20).map((ev) => ({ ...ev })),
+    totalRateLimits: delegationScheduling.totalRateLimits,
+    lastRateLimitAt: delegationScheduling.lastRateLimitAt,
+    hint
+  }
+}
+
+function resetDelegationScheduling () {
+  delegationScheduling.cooldowns.clear()
+  delegationScheduling.events.length = 0
+  delegationScheduling.totalRateLimits = 0
+  delegationScheduling.lastRateLimitAt = 0
+}
+
+function observeToolOutcome (exec, result) {
+  if (!exec || typeof exec !== 'object') return
+  const tool = String(exec.name ?? '').trim()
+  if (!RATE_LIMIT_TOOL_PATTERN.test(tool)) return
+  const { target, key } = scheduleTargetFromExec(exec)
+  const now = Date.now()
+  pruneRateLimitCooldowns(now)
+  if (looksLikeRateLimit(result)) {
+    const prev = delegationScheduling.cooldowns.get(key)
+    const retryAt = now + RATE_LIMIT_COOLDOWN_MS
+    delegationScheduling.cooldowns.set(key, {
+      agent: target,
+      tool,
+      at: now,
+      retryAt,
+      hits: (prev?.hits || 0) + 1
+    })
+    delegationScheduling.totalRateLimits += 1
+    delegationScheduling.lastRateLimitAt = now
+    delegationScheduling.events.push({ agent: target, tool, at: now, retryAt, kind: '429_cooldown' })
+    if (delegationScheduling.events.length > 50) delegationScheduling.events.shift()
+    return
+  }
+  const failed = result && typeof result === 'object' && (result.isError === true || result.ok === false || result.is_error === true)
+  if (!failed && key !== '(default)') delegationScheduling.cooldowns.delete(key)
+}
+
+function schedulingDecision (exec) {
+  const tool = String(exec?.name ?? '').trim()
+  if (!RATE_LIMIT_TOOL_PATTERN.test(tool)) return { kind: 'allow' }
+  const now = Date.now()
+  pruneRateLimitCooldowns(now)
+  const { target, key } = scheduleTargetFromExec(exec)
+  const cd = delegationScheduling.cooldowns.get(key)
+  if (!cd) return { kind: 'allow' }
+  const waitSec = Math.max(1, Math.ceil((cd.retryAt - now) / 1000))
+  const snap = schedulingSnapshot(now)
   return {
     kind: 'deny',
-    reason: `工具 "${name}" 已被星阵运行时门禁拦截：${DELEGATION_DENY_GUIDANCE}`,
-    info: { name: 'MyTeamsDelegationGateError', code: 'MY_TEAMS_ROOT_DELEGATION_REQUIRED' }
+    reason: `工具 "${tool}" 已被星阵 429 调度门禁暂时拦截：Agent "${target}" 此前请求触发 429 限流，仍在冷却中（约 ${waitSec} 秒后可重试）。${RATE_LIMIT_COOLDOWN_GUIDANCE} 当前建议并发：${snap.effectiveConcurrency}/${snap.baseConcurrency}。`,
+    info: { name: 'MyTeamsRateLimitCooldownError', code: 'MY_TEAMS_RATE_LIMIT_COOLDOWN', agent: target, retryAt: cd.retryAt }
   }
+}
+
+/** tools/pre-execute 与 tools.guard 共用的判定逻辑：拦截根 Agent 的具体执行类工具，并要求 subagent* 前已 start_run。 */
+function evaluateToolGate (ctx, exec, opts = {}) {
+  if (!exec || typeof exec !== 'object') return { kind: 'allow' }
+  const name = String(exec.name ?? '').trim()
+  if (classifyTool(name) === 'deny') {
+    if (!isRootAgentCall(ctx, exec.agent)) return { kind: 'allow' }
+    return {
+      kind: 'deny',
+      reason: `工具 "${name}" 已被星阵运行时门禁拦截：${DELEGATION_DENY_GUIDANCE}`,
+      info: { name: 'MyTeamsDelegationGateError', code: 'MY_TEAMS_ROOT_DELEGATION_REQUIRED' }
+    }
+  }
+  if (SUBAGENT_TOOL_PATTERN.test(name) && isRootAgentCall(ctx, exec.agent)) {
+    const { rec, turnMismatch } = readinessForExec(ctx, exec)
+    const run = rec ? state.runs.find((r) => r.id === rec.runId) : null
+    if (!rec || !run || run.status !== 'running') {
+      const prefix = turnMismatch
+        ? '本 turn 尚未通过 star_report 的 start_run 启动本次团队运行'
+        : (rec ? '对应的团队运行已不在进行中（已结束或已停止）' : '尚未检测到本次运行通过 star_report 的 start_run 启动团队运行')
+      return {
+        kind: 'deny',
+        reason: `工具 "${name}" 已被星阵运行时委派就绪门禁拦截：${prefix}。${DELEGATION_READY_GUIDANCE}`,
+        info: { name: 'MyTeamsDelegationReadinessError', code: 'MY_TEAMS_START_RUN_REQUIRED' }
+      }
+    }
+    const scheduling = schedulingDecision(exec)
+    if (scheduling.kind === 'deny') return scheduling
+    if (opts.record) {
+      rec.children.push({
+        tool: name,
+        callId: typeof exec.callId === 'string' ? exec.callId : '',
+        at: Date.now()
+      })
+    }
+    return { kind: 'allow' }
+  }
+  if (RATE_LIMIT_TOOL_PATTERN.test(name) && isRootAgentCall(ctx, exec.agent)) {
+    const scheduling = schedulingDecision(exec)
+    if (scheduling.kind === 'deny') return scheduling
+  }
+  return { kind: 'allow' }
 }
 
 /**
@@ -962,6 +1242,15 @@ function starReport (args) {
     }
   }
   body.action = action
+  if (action === 'finish_run') {
+    const target = body.runId ? state.runs.find((r) => r.id === body.runId) : currentRun()
+    if (target && target.status === 'running' && (!Array.isArray(target.agents) || target.agents.length === 0)) {
+      return {
+        ok: false,
+        message: '本次运行尚未委派任何子 Agent（成员 0 名），主 Agent 不能直接结束运行；请先通过 subagent 创建子 Agent 并用 report_agent 登记本次成员，再调用 finish_run。如确需中止空运行，请由用户在面板点击「结束本次」。'
+      }
+    }
+  }
   // 主 Agent 只能记录系统/Agent 决策，禁止伪造用户日志（外部传入的 kind:'user' 一律忽略）。
   if (action === 'log_decision') body.kind = 'system'
   return applyTeamAction(body)
@@ -982,8 +1271,11 @@ function starReportText (res, action) {
   }
   if (result.match) parts.push(`匹配结果：${JSON.stringify(result.match)}`)
   if (typeof result.roleCard === 'string' && result.roleCard) parts.push(result.roleCard)
-  const run = result.state && Array.isArray(result.state.runs) ? result.state.runs[0] : null
+  const run = result.state && Array.isArray(result.state.runs) ? result.state.runs.find((r) => r.id === result.state.currentRunId) || result.state.runs[0] : null
   if (run) parts.push(`当前运行：${run.id}（${run.status}），成员 ${Array.isArray(run.agents) ? run.agents.length : 0} 名，任务 ${Array.isArray(run.tasks) ? run.tasks.length : 0} 条。`)
+  const readiness = delegationReadinessSnapshot()
+  const scheduling = schedulingSnapshot()
+  parts.push(`调度状态：委派就绪：${JSON.stringify(readiness)}；429 冷却：${JSON.stringify(scheduling.cooldowns)}；建议并发 ${scheduling.effectiveConcurrency}/${scheduling.baseConcurrency}${scheduling.hint ? '；' + scheduling.hint : ''}`)
   return parts.join('\n')
 }
 
@@ -1048,7 +1340,22 @@ const starReportTool = {
     if (!isRootAgentCall(pluginCtx, exec?.agent)) {
       return '星阵上报失败：仅主 Agent 可调用 star_report；请将结果直接回报给父 Agent，不要自行修改星阵运行状态。'
     }
-    return starReportText(starReport(args), action)
+    let finishRunId = null
+    if (action === 'finish_run') {
+      const target = args && args.runId ? state.runs.find((r) => r.id === args.runId) : currentRun()
+      if (target) finishRunId = target.id
+    }
+    const res = starReport(args)
+    if (res && res.ok) {
+      if (action === 'start_run') {
+        const run = res.state && Array.isArray(res.state.runs) ? res.state.runs[0] : null
+        if (run && run.status === 'running') recordDelegationStart(pluginCtx, exec, run.id)
+      } else if (action === 'finish_run') {
+        if (finishRunId) clearDelegationReadinessForRun(finishRunId)
+        pruneDelegationReadiness()
+      }
+    }
+    return starReportText(res, action)
   }
 }
 
@@ -1065,23 +1372,30 @@ function sectionText (current = state) {
     ? `模型档位：强推理=${p.modelTiers.strong}；标准=${p.modelTiers.standard}；经济=${p.modelTiers.economy}。规划/架构/终审用强推理，批量执行/验证用经济档。`
     : `模型档位偏好（Host 当前未启用子 Agent 模型选择，尚未生效，子 Agent 继承父 Agent 路由）：强推理=${p.modelTiers.strong}；标准=${p.modelTiers.standard}；经济=${p.modelTiers.economy}。`
   const lines = [
-    '## 星阵 · 动态编队协议（v3.8 · 自动启用）',
+    '## 星阵 · 动态编队协议（v3.9 · 自动启用）',
+    '',
+    '### 委派前置指令（最优先，极简照做）',
+    '- 第 1 步：先调用 `star_report` 的 `start_run`（`goal` 写一句话目标，可选 `playbookId`），确认成功。',
+    '- 第 2 步：同一条助手消息内一次性并行发起所有可并行的 `subagent` 调用；每个 prompt 必须写清「具体任务 / 验收标准 / 写入范围 / 交付物」。',
+    '- 第 3 步：主 Agent 只做拆解、协调、集成、验收与用户沟通；具体实现、调研、文档、测试全部交给子 Agent，不亲自写文件、跑命令、搜网页。',
+    '- 未先 `start_run` 的 `subagent` 调用会被运行时拒绝（MY_TEAMS_START_RUN_REQUIRED）；0 名子 Agent 的运行不能 `finish_run`。',
+    '- 429 调度：`subagent` / `spawn` / `send` 失败并返回 429 时，不重复唤醒同一失败 Agent；记录冷却、降低并发，冷却结束后顺序重试或改派其他 Agent / 路由。',
     '',
     '### 自动启用（最高优先级，无需用户触发）',
     '- 本协议对本会话中用户的每一次请求默认自动生效。主 Agent 必须自行完成行业识别、标准匹配、方法论选择、任务拆解、成员命名与编队执行；**不得要求用户 @ 团队或成员、写出团队名称、成员名称、方法论名称，也不得要求用户先手动开启、选择或配置任何内容**。',
     '- 除非用户明确说「不需要团队 / 只要简短回答 / 不要创建子 Agent」，凡涉及开发、设计、调研、分析、写作、规划、验证等需要实际交付的任务，一律直接按下方动态编队流程执行，不需要用户先说明要用「星阵」；简单闲聊或单步事实问答可简短直接回答。复杂任务不得跳过编队由主 Agent 单独完成。',
     '- 团队名称、成员名称由主 Agent 自动生成并在运行报告中说明；用户无需知道或提供任何名字。',
-    '- **可见启用标记（必须执行）**：每次实际启动星阵编队（创建 1 名及以上子 Agent）时，主 Agent 必须在调用 `start_run` 后、创建第一个子 Agent 前的第一条用户可见回复（或首条进度更新）开头另起一行输出：`星阵已启用 · 本次编队：N 名成员（角色1 / 角色2 / …）`。成员角色按本次规划填写；实际创建后如有增减或改名，在后续进度更新中说明。该标记必须出现在用户可见回复中，**不能只写在内部思考过程里**；若最终未创建子 Agent（简单问答或用户明确跳过团队），不得输出该标记。',
-    '- **自动留痕（必须执行）**：启动编队时，在创建子 Agent 之前先调用 `star_report` 工具的 `start_run`（`{"action":"start_run","goal":"..."}`，`goal` 填本次目标，可选 `playbookId`，等价于 POST ' + ROUTE_TEAM + '），随后调用 `log_decision` 写入编队决策（行业、采用的标准、方法论、任务拆分、成员角色与模型档位），使「星阵」面板同步出现本次运行与决策日志；编队结束调用 `finish_run` 并附结果摘要。',
-    '- **必须并行委派（必须执行）**：完成规划后，主 Agent 必须在同一条助手消息中一次性发起所有可并行的 `subagent` 调用（同一消息内的多个调用会并行执行），不得逐个创建、等一个完成后再创建下一个；存在依赖的任务才按依赖关系分批派发。可拆分为两个及以上独立子任务时，至少并行创建 2 名子 Agent（不超过运行护栏与并发限制）。主 Agent 只负责拆解、协调、集成、验收与用户沟通，凡可委派的实现、调研、文档、测试工作必须交给子 Agent；禁止主 Agent 独自包揽全部实现而让子 Agent 空闲。',
+    '- **可见启用标记（必须执行）**：启动编队（创建 ≥1 名子 Agent）时，在 `start_run` 后、创建第一个子 Agent 前的首条用户可见回复（或首条进度更新）开头另起一行输出：`星阵已启用 · 本次编队：N 名成员（角色1 / 角色2 / …）`。实际创建后如有增减或改名，在后续进度更新中说明；未创建子 Agent 不得输出该标记，也不能只写在内部思考里。',
+    '- **自动留痕（必须执行）**：创建子 Agent 前先调用 `star_report` 的 `start_run`（`{"action":"start_run","goal":"..."}`，可选 `playbookId`，等价于 POST ' + ROUTE_TEAM + '），随后 `log_decision` 写入编队决策（行业、采用的标准、方法论、任务拆分、成员角色与模型档位），使面板同步出现本次运行与决策日志；结束调用 `finish_run` 并附结果摘要。',
+    '- **必须并行委派（必须执行）**：同一条助手消息内一次性发起所有可并行的 `subagent` 调用；可拆为两个及以上独立子任务时至少并行 2 名子 Agent（不超过运行护栏与并发限制），存在依赖才分批派发。主 Agent 只调度、拆解、协调、验收与汇报；凡可委派的实现、调研、文档、测试工作必须交给子 Agent，不得独自包揽全部实现。',
     '- **历史成员不算本次团队**：会话中此前保留的「可续接」子 Agent 默认处于空闲，不是本次运行成员；每次 `start_run` 后必须为本次运行重新创建成员（或明确续接某历史成员并用 `report_agent` 绑定为本次运行成员），不得把历史空闲成员计入本次编队，也不得在只有主 Agent 执行时声称多人并行。',
     '- **状态如实上报**：只有实际在执行的子 Agent 才可上报 `status:"running"`；子 Agent 空闲或等待时应如实上报 `status:"idle"` / `"waiting"`，完成后上报 `status:"done"`。发现可并行的子任务仍空闲时，主 Agent 必须立即派发或如实说明串行依赖原因。',
     '',
     '### 运行时硬门禁（主 Agent 只调度，不亲自执行）',
     '- **主 Agent 职责**：需求澄清 / 拆解、启动星阵、并行委派子 Agent、跟踪进度、验收与整合结果、向用户汇报。',
-    '- **禁止主 Agent 亲自做具体工作**：文件写入/编辑（write、edit、apply_patch 等）、运行命令/测试（ops_bash、bash、shell、exec 等）、终端/桌面控制（terminal_open/send/close/signal、cua_run_code）、联网搜索/抓取（web_search、web_fetch）、执行代码审查（codex_review_start 等）、插件管理（plugin_manager）、worktree 切换（enter_worktree / exit_worktree）、终止后台任务（job_kill）都会被运行时 `tools/pre-execute` 硬门禁拒绝并返回委派提示；不要尝试绕过或改用其他工具自行执行。',
+    '- **禁止主 Agent 亲自做具体工作**：文件写入/编辑（write、edit、apply_patch、ops_edit_file 等）、运行命令/测试（ops_bash、bash、shell、exec 等）、终端/桌面控制（terminal_open/send/close/signal、cua_run_code）、联网搜索/抓取（web_search、web_fetch）、执行代码审查（codex_review_start 等）、插件管理（plugin_manager）、worktree 切换（enter_worktree / exit_worktree）、终止后台任务（job_kill）都会被运行时 `tools/pre-execute` 硬门禁拒绝并返回委派提示；不要尝试绕过或改用其他工具自行执行。',
     '- **必须委派**：所有具体工作必须用 `subagent` / `subagent_fork` 交给子 Agent，委派 prompt 必须写明「具体任务 / 验收标准 / 写入范围 / 交付物」；子 Agent 不受此门禁限制。',
-    '- **失败处理**：子 Agent 失败、超时、429 或额度不足时，重新委派（拆小任务、换子 Agent、或按可用路由调整模型），**不要自己接管具体工作**。',
+    '- **失败处理 / 429 感知调度**：子 Agent 失败、超时、429 或额度不足时，**不要自己接管具体工作**，也不要立刻重复唤醒同一失败 Agent；记录冷却、降低并发（建议并发见调度状态），等冷却结束后顺序重试，或拆小任务 / 改派其他 Agent / 按可用路由调整模型。',
     '- **允许主 Agent 直接使用的工具**：`subagent*`、`team_task_*`、`timeline_*`、`send_message`、`wait_agent`、`list_agents`、`list_subagent_models`、`skill`、`present`、`star_report`；只读检查：`ops_inspect_local_file`、`ops_glob`、`ops_grep`、`read_image`、`ops_status`、`ops_discover_tools`、`session_search` / `session_event_*` / `session_trace`、`codex_review_status`、`job_output`、`job_list`、`terminal_read` / `terminal_list`、`user_terminal_read` / `user_terminal_list`、`windows_mcp_doctor`；以及不调用工具的纯文本回答。',
     '- **状态上报通道**：主 Agent 修改星阵状态（start_run / report_agent / sync_tasks / log_decision / finish_run 等）只允许调用原生工具 `star_report`；`ops_bash` / curl 已被门禁拦截，不要尝试。',
     '',
@@ -1160,10 +1474,52 @@ function sectionText (current = state) {
   return lines.join('\n')
 }
 
+function runRoster (current = state) {
+  const runs = Array.isArray(current?.runs) ? current.runs : []
+  const live = runs.find((r) => r && r.status === 'running') || null
+  const currentMembers = []
+  const historyMembers = []
+  for (const r of runs) {
+    if (!r) continue
+    const agents = Array.isArray(r.agents) ? r.agents : []
+    // 只有 currentRunId 指向的当前运行算「本次」；其他运行（包括历史上未归档、
+    // 仍标记 running 的旧运行）一律归入历史成员，避免旧运行成员掩盖 0 子 Agent 告警。
+    const isLive = !!live && r.id === live.id
+    const bucket = isLive ? currentMembers : historyMembers
+    for (const a of agents) {
+      bucket.push({
+        name: a?.name || '',
+        role: a?.role || '',
+        status: a?.status || '',
+        runId: r.id,
+        goal: r.goal || '',
+        ...(isLive ? {} : { runStatus: r.status })
+      })
+    }
+  }
+  return { currentRunId: live ? live.id : null, currentMembers, historyMembers }
+}
+
 function stateView (current = state) {
+  const roster = runRoster(current)
+  const baseRuns = Array.isArray(current.runs) ? current.runs : []
+  const runs = baseRuns.map((r) => ({
+    ...r,
+    isCurrent: !!roster.currentRunId && r.id === roster.currentRunId,
+    memberScope: roster.currentRunId && r.id === roster.currentRunId ? 'current' : 'history',
+    agentCount: Array.isArray(r.agents) ? r.agents.length : 0
+  }))
   return {
     ...current,
+    runs,
     version: SCHEMA,
+    protocolVersion: PROTOCOL_VERSION,
+    currentRunId: roster.currentRunId,
+    roster,
+    delegation: {
+      readiness: delegationReadinessSnapshot(),
+      scheduling: schedulingSnapshot()
+    },
     playbooks: allPlaybooks(current),
     standards: allStandards(current),
     industries: INDUSTRIES.map(({ id, name, query }) => ({ id, name, query })),
@@ -1650,6 +2006,7 @@ function applyTeamAction (body) {
       run.decision = clip(body.summary, 500) || (run.status === 'done' ? '编队完成，运行已归档。' : '团队运行已停止。')
       appendLog(run, run.decision, 'system')
       const next = commit({ ...state, runs: state.runs.map((r) => r.id === run.id ? run : r) })
+      clearDelegationReadinessForRun(run.id)
       return ok(run.decision, stateView(next))
     }
 
@@ -1988,9 +2345,13 @@ export function apply (ctx) {
   // tools/pre-execute 给出明确的委派拒绝理由；tools.guard 作为单调兜底（防止其他插件短路放行）。
   if (typeof ctx.on === 'function') {
     ctx.on('tools/pre-execute', async (exec, next) => {
-      const decision = evaluateToolGate(ctx, exec)
+      const decision = evaluateToolGate(ctx, exec, { record: true })
       if (decision.kind === 'deny') return decision
       return typeof next === 'function' ? next() : decision
+    })
+    // 观察 subagent / spawn / send 类工具的最终结果：失败且命中 429 时记录冷却并降低建议并发。
+    ctx.on('tools/result', (exec, result) => {
+      try { observeToolOutcome(exec, result) } catch { /* non-fatal */ }
     })
   }
   if (typeof ctx.inject === 'function') {
@@ -2031,5 +2392,12 @@ export {
   evaluateToolGate,
   isRootAgentCall,
   starReport,
-  starReportTool
+  starReportTool,
+  delegationReadinessSnapshot,
+  schedulingSnapshot,
+  resetDelegationScheduling,
+  clearDelegationReadinessForRun,
+  pruneDelegationReadiness,
+  DELEGATION_READINESS_TTL_MS,
+  RATE_LIMIT_COOLDOWN_MS
 }

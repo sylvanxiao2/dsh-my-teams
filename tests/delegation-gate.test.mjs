@@ -1,6 +1,6 @@
 import test, { after } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -23,6 +23,7 @@ const services = {
 }
 
 const preExecuteHandlers = []
+const resultHandlers = []
 const guards = []
 const registeredTools = new Map()
 let promptSection = null
@@ -31,6 +32,7 @@ const fakeCtx = {
   get (name) { return services[name] },
   on (event, handler) {
     if (event === 'tools/pre-execute') preExecuteHandlers.push(handler)
+    if (event === 'tools/result') resultHandlers.push(handler)
   },
   inject (deps, cb) {
     cb({
@@ -53,10 +55,10 @@ const rootExecute = (args) => registeredTools.get('star_report').execute(args, {
 const preExecute = preExecuteHandlers[0]
 assert.equal(typeof preExecute, 'function', 'apply() 必须注册 tools/pre-execute 监听')
 
-async function decide (name, agent, args = {}) {
+async function decide (name, agent, args = {}, extra = {}) {
   let nextCalled = false
   const decision = await preExecute(
-    { name, arguments: args, agent, callId: 'call-1', rootCallId: 'call-1', toolStep: 1 },
+    { name, arguments: args, agent, callId: 'call-1', rootCallId: 'call-1', toolStep: 1, ...extra },
     async () => { nextCalled = true; return { kind: 'allow' } }
   )
   return { decision, nextCalled }
@@ -64,6 +66,7 @@ async function decide (name, agent, args = {}) {
 
 const DENIED_CASES = [
   'write', 'edit', 'apply_patch', 'multi_edit', 'write_file', 'edit_file', 'create_file', 'delete_file',
+  'ops_edit_file', 'ops_write_file', 'ops_apply_patch', 'ops_delete_file', 'ops_move_file',
   'ops_bash', 'bash', 'shell', 'exec', 'run_command', 'powershell', 'cmd',
   'terminal_open', 'terminal_send', 'terminal_close', 'terminal_signal',
   'cua_run_code', 'cua_click',
@@ -76,7 +79,6 @@ const DENIED_CASES = [
 
 const ALLOWED_CASES = [
   'star_report',
-  'subagent', 'subagent_fork', 'subagent_codex',
   'team_task_create', 'team_task_list', 'team_task_get', 'team_task_update',
   'timeline_create', 'timeline_list', 'timeline_update', 'timeline_report',
   'send_message', 'wait_agent', 'list_agents', 'list_subagent_models', 'skill', 'present',
@@ -166,12 +168,19 @@ test('PROMPT-01: 系统提示包含运行时硬门禁规则、star_report 上报
   assert.match(text, /具体任务 \/ 验收标准 \/ 写入范围 \/ 交付物/)
   assert.match(text, /不要自己接管具体工作/)
   assert.match(text, /429/)
-  assert.match(text, /重新委派/)
+  assert.match(text, /顺序重试/)
+  assert.match(text, /委派前置指令（最优先，极简照做）/)
+  assert.match(text, /同一条助手消息内一次性并行发起所有可并行的 `subagent` 调用/)
+  assert.match(text, /0 名子 Agent 的运行不能 `finish_run`/)
+  assert.match(text, /429 调度/)
+  assert.match(text, /不重复唤醒同一失败 Agent/)
+  assert.match(text, /记录冷却、降低并发/)
   assert.match(text, /原生工具 `star_report`/)
   assert.match(text, /唯一允许的星阵状态修改通道/)
   assert.match(text, /无需 GUI 端口，也无需 curl/)
   assert.doesNotMatch(text, /用 bash 调 curl POST/)
-  assert.match(text, /## 星阵 · 动态编队协议（v3\.8 · 自动启用）/)
+  assert.match(text, /## 星阵 · 动态编队协议（v3\.9 · 自动启用）/)
+  assert.doesNotMatch(text, /v3\.8/)
   assert.doesNotMatch(text, /v3\.7/)
   assert.match(text, /复杂任务不得跳过编队由主 Agent 单独完成/)
   assert.match(text, /必须并行委派（必须执行）/)
@@ -308,7 +317,12 @@ test('REPORT-04: star_report 与 HTTP 接口读写同一份状态（保持向后
   assert.equal(direct.ok, true)
   assert.equal(direct.state.runs[0].goal, '验证工具与 HTTP 状态一致')
   assert.equal(typeof direct.state.promptText, 'string')
-  await rootExecute({ action: 'finish_run', summary: '一致性验证完成' })
+  const blockedFinish = await rootExecute({ action: 'finish_run', summary: '一致性验证完成' })
+  assert.match(blockedFinish, /星阵上报失败（finish_run）/)
+  assert.match(blockedFinish, /成员 0 名/)
+  await rootExecute({ action: 'report_agent', name: 'consistency-checker', role: 'qa', status: 'done' })
+  const finished = await rootExecute({ action: 'finish_run', summary: '一致性验证完成' })
+  assert.match(finished, /星阵上报成功（finish_run）/)
   const after = mod.starReport({ action: 'v3' }).state
   assert.equal(after.runs[0].status, 'done')
 })
@@ -356,11 +370,202 @@ test('REPORT-05: star_report 仅根 Agent 可调用；log_decision 伪造 kind:u
   assert.equal(run.logs.some((l) => l.kind === 'user'), false)
 
   // 根 Agent 收尾
+  await tool.execute({ action: 'report_agent', name: 'permission-checker', role: 'qa', status: 'done' }, { agent: rootAgent })
   const finished = await tool.execute({ action: 'finish_run', summary: '权限与防伪造验证完成' }, { agent: rootAgent })
   assert.match(finished, /星阵上报成功（finish_run）/)
   state = mod.starReport({ action: 'v3' }).state
   run = state.runs.find((r) => r.goal === '验证 star_report 权限与日志防伪造')
   assert.equal(run.status, 'done')
+})
+
+test('GATE-06: 委派就绪硬门禁：无 readiness 拒绝；start_run 后同 session 放行；finish_run 后拒绝；ops_edit_file 拒绝', async () => {
+  assert.equal(typeof resultHandlers[0], 'function', 'apply() 必须注册 tools/result 监听以感知 429')
+  mod.resetDelegationScheduling()
+  mod.pruneDelegationReadiness(0)
+
+  // 无 readiness：subagent 被拒并给出可执行提示
+  const noReady = await decide('subagent', rootAgent, { name: 'worker-a' })
+  assert.equal(noReady.decision.kind, 'deny')
+  assert.equal(noReady.nextCalled, false)
+  assert.equal(noReady.decision.info.code, 'MY_TEAMS_START_RUN_REQUIRED')
+  assert.equal(noReady.decision.info.name, 'MyTeamsDelegationReadinessError')
+  assert.match(noReady.decision.reason, /start_run/)
+  assert.match(noReady.decision.reason, /同一条助手消息/)
+  assert.match(noReady.decision.reason, /历史可续接成员不算本次团队/)
+
+  // start_run 后同一 session 放行
+  const started = await rootExecute({ action: 'start_run', goal: '委派就绪硬门禁测试' })
+  assert.match(started, /星阵上报成功（start_run）/)
+  assert.match(started, /委派就绪：/)
+  assert.match(started, /429 冷却：/)
+  const allowed = await decide('subagent', rootAgent, { name: 'worker-a' })
+  assert.equal(allowed.decision.kind, 'allow')
+  assert.equal(allowed.nextCalled, true)
+  assert.equal((await decide('subagent_fork', rootAgent, { name: 'worker-b' })).decision.kind, 'allow')
+  assert.equal((await decide('subagent_codex', rootAgent, { name: 'worker-c' })).decision.kind, 'allow')
+
+  // 0 名子 Agent 不能 finish_run
+  const zeroFinish = await rootExecute({ action: 'finish_run', summary: '未委派就结束' })
+  assert.match(zeroFinish, /星阵上报失败（finish_run）/)
+  assert.match(zeroFinish, /成员 0 名/)
+  assert.match(zeroFinish, /不能直接结束运行/)
+
+  // 登记成员后可结束
+  await rootExecute({ action: 'report_agent', name: 'worker-a', role: 'coder', status: 'running' })
+  const finished = await rootExecute({ action: 'finish_run', summary: '委派就绪测试完成' })
+  assert.match(finished, /星阵上报成功（finish_run）/)
+  assert.equal(mod.delegationReadinessSnapshot().length, 0, 'finish_run 后必须清理 readiness')
+
+  // finish 后拒绝
+  const afterFinish = await decide('subagent', rootAgent, { name: 'worker-d' })
+  assert.equal(afterFinish.decision.kind, 'deny')
+  assert.equal(afterFinish.decision.info.code, 'MY_TEAMS_START_RUN_REQUIRED')
+  assert.match(afterFinish.decision.reason, /已不在进行中|尚未检测到/)
+
+  // ops_edit_file 明确进入 DENIED_TOOLS 且根 Agent 被拒
+  assert.equal(mod.DENIED_TOOLS.has('ops_edit_file'), true)
+  assert.equal(mod.classifyTool('ops_edit_file'), 'deny')
+  const editDenied = await decide('ops_edit_file', rootAgent, { path: 'index.js' })
+  assert.equal(editDenied.decision.kind, 'deny')
+  assert.equal(editDenied.decision.info.code, 'MY_TEAMS_ROOT_DELEGATION_REQUIRED')
+})
+
+test('GATE-07: turn 级就绪：跨 turn 的 subagent 被拒绝；TTL 过期后清理并拒绝', async () => {
+  mod.resetDelegationScheduling()
+  mod.pruneDelegationReadiness(0)
+  const turnRoot = { id: 'root-turn', session: { id: 'sess-turn' } }
+  const execA = { agent: turnRoot, turnId: 'turn-A' }
+  const execB = { agent: turnRoot, turnId: 'turn-B' }
+  const tool = registeredTools.get('star_report')
+  const started = await tool.execute({ action: 'start_run', goal: 'turn 级委派就绪测试' }, execA)
+  assert.match(started, /星阵上报成功（start_run）/)
+  assert.equal((await decide('subagent', turnRoot, { name: 'w' }, { turnId: 'turn-A' })).decision.kind, 'allow')
+  const crossTurn = await decide('subagent', turnRoot, { name: 'w' }, { turnId: 'turn-B' })
+  assert.equal(crossTurn.decision.kind, 'deny')
+  assert.equal(crossTurn.decision.info.code, 'MY_TEAMS_START_RUN_REQUIRED')
+  assert.match(crossTurn.decision.reason, /本 turn 尚未通过 star_report 的 start_run/)
+
+  // TTL 过期：清理后同一 turn 也被拒绝
+  mod.pruneDelegationReadiness(Date.now() + mod.DELEGATION_READINESS_TTL_MS + 1)
+  assert.equal(mod.delegationReadinessSnapshot().length, 0)
+  const expired = await decide('subagent', turnRoot, { name: 'w' }, { turnId: 'turn-A' })
+  assert.equal(expired.decision.kind, 'deny')
+
+  // 清理现场
+  await tool.execute({ action: 'report_agent', name: 'turn-worker', role: 'qa', status: 'done' }, execA)
+  const finished = await tool.execute({ action: 'finish_run', summary: 'turn 级测试完成' }, execA)
+  assert.match(finished, /星阵上报成功（finish_run）/)
+})
+
+test('GATE-08: 历史成员不计本次运行；state 暴露 currentRunId/roster；新运行就绪子列表重新计数', async () => {
+  mod.resetDelegationScheduling()
+  mod.pruneDelegationReadiness(0)
+  assert.match(await rootExecute({ action: 'start_run', goal: '历史成员隔离测试 A' }), /星阵上报成功/)
+  assert.match(await rootExecute({ action: 'report_agent', name: 'hist-member', role: 'coder', status: 'done' }), /星阵上报成功/)
+  assert.match(await rootExecute({ action: 'finish_run', summary: 'A 完成' }), /星阵上报成功/)
+
+  assert.match(await rootExecute({ action: 'start_run', goal: '历史成员隔离测试 B' }), /星阵上报成功/)
+  const state = mod.starReport({ action: 'list' }).state
+  assert.equal(state.protocolVersion, '3.9')
+  assert.equal(state.runs[0].isCurrent, true)
+  assert.equal(state.runs[0].memberScope, 'current')
+  assert.equal(state.runs[0].agentCount, 0)
+  assert.equal(state.runs[1].isCurrent, false)
+  assert.equal(state.runs[1].memberScope, 'history')
+  assert.equal(state.runs[1].agentCount, 1)
+  assert.equal(state.roster.currentRunId, state.runs[0].id)
+  assert.equal(state.roster.currentMembers.length, 0)
+  assert.ok(state.roster.historyMembers.some((m) => m.name === 'hist-member' && m.runId === state.runs[1].id && m.runStatus === 'done'))
+  assert.equal(state.delegation.readiness.length, 1)
+  assert.equal(state.delegation.readiness[0].runId, state.runs[0].id)
+  assert.equal(state.delegation.readiness[0].children.length, 0, '新运行不应继承上一运行的子 Agent 计数')
+
+  // 登记本次成员后再查询：只进本次，不一并计入历史
+  await rootExecute({ action: 'report_agent', name: 'new-member', role: 'qa', status: 'running' })
+  const state2 = mod.starReport({ action: 'list' }).state
+  assert.deepEqual(state2.roster.currentMembers.map((m) => m.name), ['new-member'])
+  assert.ok(state2.roster.historyMembers.some((m) => m.name === 'hist-member'))
+  assert.equal(state2.roster.historyMembers.some((m) => m.name === 'new-member'), false)
+
+  // 0 子 Agent 告警所需字段：当前运行成员数为 1（此前为 0）
+  assert.equal(state2.runs[0].agentCount, 1)
+
+  // 未归档的旧 running 运行（B）不计入新运行（C）的本次成员，避免掩盖 0 子 Agent 告警
+  assert.match(await rootExecute({ action: 'start_run', goal: '历史成员隔离测试 C' }), /星阵上报成功/)
+  const state3 = mod.starReport({ action: 'list' }).state
+  assert.equal(state3.roster.currentRunId, state3.runs[0].id)
+  assert.equal(state3.roster.currentRunId === state3.runs[0].id, true)
+  assert.equal(state3.roster.currentMembers.length, 0)
+  assert.ok(state3.roster.historyMembers.some((m) => m.name === 'new-member' && m.runStatus === 'running'))
+  await rootExecute({ action: 'report_agent', name: 'member-c', role: 'qa', status: 'running' })
+  const state4 = mod.starReport({ action: 'list' }).state
+  assert.deepEqual(state4.roster.currentMembers.map((m) => m.name), ['member-c'])
+  await rootExecute({ action: 'finish_run', summary: 'C 完成' })
+
+  // B 仍为 running（未归档），finish_run 归档它；之后全是已结束运行
+  await rootExecute({ action: 'finish_run', summary: 'B 完成' })
+})
+
+test('GATE-09: 429 感知调度：结果失败 429 记录冷却、不重复唤醒同一失败 Agent、降低建议并发', async () => {
+  mod.resetDelegationScheduling()
+  mod.pruneDelegationReadiness(0)
+  assert.match(await rootExecute({ action: 'start_run', goal: '429 感知调度测试' }), /星阵上报成功/)
+  const observe = resultHandlers[0]
+
+  observe(
+    { name: 'subagent', arguments: { name: 'worker-429', description: 'x' }, agent: rootAgent, callId: 'rate-1' },
+    { isError: true, content: [{ type: 'text', text: 'HTTP 429 Too Many Requests: rate limit exceeded' }] }
+  )
+  const snap = mod.schedulingSnapshot()
+  assert.equal(snap.totalRateLimits, 1)
+  assert.equal(snap.cooldowns.length, 1)
+  assert.equal(snap.cooldowns[0].agent, 'worker-429')
+  assert.ok(snap.cooldowns[0].retryAt > Date.now())
+  assert.ok(snap.effectiveConcurrency < snap.baseConcurrency)
+  assert.match(snap.hint, /降低并发|建议并发/)
+  assert.match(snap.hint, /顺序重试|改派/)
+  assert.match(snap.hint, /不要重复唤醒/)
+
+  // 冷却期内重复唤醒同一 Agent → 拒绝并提示
+  const blocked = await decide('subagent', rootAgent, { name: 'worker-429' })
+  assert.equal(blocked.decision.kind, 'deny')
+  assert.equal(blocked.decision.info.code, 'MY_TEAMS_RATE_LIMIT_COOLDOWN')
+  assert.equal(blocked.decision.info.name, 'MyTeamsRateLimitCooldownError')
+  assert.match(blocked.decision.reason, /429/)
+  assert.match(blocked.decision.reason, /不要重复唤醒/)
+  assert.match(blocked.decision.reason, /顺序重试|改派/)
+  const sendBlocked = await decide('send_message', rootAgent, { agent: 'worker-429', message: 'retry' })
+  assert.equal(sendBlocked.decision.kind, 'deny')
+  assert.equal(sendBlocked.decision.info.code, 'MY_TEAMS_RATE_LIMIT_COOLDOWN')
+
+  // 其他 Agent 不受同一冷却影响（可改派）
+  const other = await decide('subagent', rootAgent, { name: 'worker-other' })
+  assert.equal(other.decision.kind, 'allow')
+  // 非 429 的失败不触发冷却
+  observe(
+    { name: 'subagent', arguments: { name: 'worker-other' }, agent: rootAgent, callId: 'err-1' },
+    { isError: true, content: [{ type: 'text', text: 'timeout after 30s' }] }
+  )
+  assert.equal(mod.schedulingSnapshot().cooldowns.some((c) => c.agent === 'worker-other'), false)
+  // state 暴露调度 debug 字段
+  const state = mod.starReport({ action: 'list' }).state
+  assert.equal(state.delegation.scheduling.totalRateLimits, 1)
+  assert.equal(state.delegation.scheduling.cooldowns.length, 1)
+
+  // 清理现场
+  await rootExecute({ action: 'report_agent', name: 'worker-429', role: 'coder', status: 'done' })
+  await rootExecute({ action: 'finish_run', summary: '429 调度测试完成' })
+  mod.resetDelegationScheduling()
+})
+
+test('PANEL-01: 面板区分本次运行成员与历史成员并显示 0 子 Agent 告警（兼容旧 state）', () => {
+  const source = readFileSync(new URL('../client.js', import.meta.url), 'utf8')
+  assert.match(source, /本次运行成员/)
+  assert.match(source, /历史成员/)
+  assert.match(source, /不计入本次运行/)
+  assert.match(source, /尚未委派子 Agent/)
+  assert.match(source, /currentRunId|roster/)
+  assert.match(source, /Array\.isArray\(/)
 })
 
 after(() => {

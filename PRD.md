@@ -4,13 +4,13 @@
 | --- | --- |
 | 产品名称 | 星阵（my-teams） |
 | 插件包名 | `@local/dsh-my-teams` |
-| 文档版本 | v1.6（基线插件 v3.8.0，数据结构 schema v6；新增运行时委派硬门禁与 `star_report` 原生上报工具） |
+| 文档版本 | v1.7（基线插件 v3.9.0，数据结构 schema v6；新增调度加固：委派就绪硬门禁、前置委派指令、429 感知调度、面板成员隔离） |
 | 更新日期 | 2026-12-30 |
 | 文档状态 | 当前实现基线说明 + 后续规划 |
 | 适用平台 | DeepSeek Harness（DSH）桌面端 Web GUI |
 | 事实来源 | `index.js`（Host 服务端）、`client.js`（客户端面板）、`prototype.html`（交互原型）、`README.md`、`~/.dsh/my-teams.json` 实际状态 |
 
-> 阅读约定：文中「已实现 / 当前行为」均可在 v3.8.0 代码中逐条对应；「目标要求 / 规划」表示尚未实现或仅部分实现。v1.6 更新：v3.8.0 新增运行时委派硬门禁（FR-01-09：Host `tools/pre-execute` 拦截根 Agent 的具体执行类工具，`tools.guard` 单调兜底；第二轮加固新增拒绝 `plugin_manager` / `enter_worktree` / `exit_worktree` / `job_kill`，放行只读检查工具 `ops_discover_tools` / `job_output` / `job_list` / `terminal_read` / `terminal_list` / `user_terminal_read` / `user_terminal_list` / `windows_mcp_doctor`）与原生 `star_report` 状态上报工具（FR-06-15 / 9.4 节；仅根 Agent 可调用，`log_decision` 强制 `kind:'system'`，不能伪造用户日志）；主 Agent 不再用 `ops_bash`/curl 上报，也不得亲自写文件、跑命令、联网检索或执行代码审查，行业库外检索与 `codex_review_start` 改由子 Agent 执行。v1.5 更新（保留）：v3.7.0 已落地「预算可编辑 + 模型档位改为真实目录下拉 + Host 白名单校验 + 提示词按 Host 模型选择开关生成」（FR-07-06/07 的插件实现部分）；FR-07-08~11、FR-08-15~16（角色/成员偏好、模型范围、预算护栏、快捷档位干预）仍仅在 `prototype.html` 原型实现并验证。凡二者不一致处，统一收录在第 12 节「已修复缺陷、实现边界与风险」，避免把规划当成现有能力。
+> 阅读约定：文中「已实现 / 当前行为」均可在 v3.9.0 代码中逐条对应；「目标要求 / 规划」表示尚未实现或仅部分实现。v1.7 更新：v3.9.0 新增调度加固（FR-01-10：turn 级委派就绪硬门禁、`ops_edit_file` 等补入拒绝清单、0 子 Agent 运行拒绝 `star_report finish_run`、更短的前置委派指令、429 感知调度、面板区分本次/历史成员与 0 子 Agent 告警；`state` 新增 `protocolVersion` / `currentRunId` / `roster` / `delegation` 并兼容旧 state）。v1.6 更新（保留）：v3.8.0 新增运行时委派硬门禁（FR-01-09）与原生 `star_report` 状态上报工具（FR-06-15 / 9.4 节）。v1.5 更新（保留）：v3.7.0 模型与预算策略弹窗的插件实现部分；FR-07-08~11、FR-08-15~16 仍仅在原型验证。凡二者不一致处，统一收录在第 12 节「已修复缺陷、实现边界与风险」。
 
 ---
 
@@ -38,6 +38,7 @@
 | G5 | 让用户能干预编队 | 演示模式插话即时改变演示编队，并支持运行中快捷调整成员档位偏好（主 Agent 执行并上报实际路由）；真实运行的干预进入待处理队列，在下一模型请求注入系统提示并由主 Agent 轮询、确认与调整（依赖主 Agent 遵循协议，见 D-16） |
 | G6 | 不破坏 v2 使用方式 | 静态名册、单队/多队激活、@团队/@成员复制、JSON 导入导出、恢复默认继续可用 |
 | G7 | 主 Agent 只调度，不亲自执行具体工作（v3.8） | 根 Agent 调用文件写入、命令、终端/桌面、联网、代码执行、代码审查执行等工具时被运行时门禁拒绝并提示委派；子 Agent 不受限；状态上报走 `star_report` |
+| G8 | 调度加固，防止 0 子 Agent 空转与 429 风暴（v3.9） | 根 Agent 的 `subagent` 必须先由本次 `start_run` 建立委派就绪；0 成员运行不能由主 Agent 结束；429 冷却期内不重复唤醒同一失败 Agent；面板区分本次/历史成员并告警 0 成员运行 |
 
 ### 2.2 非目标
 
@@ -80,8 +81,9 @@
 
 ### 5.1 范围
 
-**基线范围（v3.8.0 已实现）**
+**基线范围（v3.9.0 已实现）**
 
+- 调度加固（v3.9.0 新增）：委派就绪硬门禁（root + session + turn，TTL 30 分钟，`finish_run`/运行结束清理）、0 子 Agent 运行拒绝 `star_report finish_run`、`ops_edit_file` 等补入拒绝清单、提示词头部「委派前置指令」、`tools/result` 429 感知调度（60 秒冷却、建议并发、拒绝重复唤醒）、`runRoster` / `stateView` 新字段与面板本次/历史成员隔离及 0 成员告警。
 - 运行时门禁与原生上报（v3.8.0 新增）：Host 侧 `tools/pre-execute` 拦截根 Agent 的具体执行类工具并以 `tools.guard` 单调兜底；原生工具 `star_report`（16 个动作）；系统提示新增「运行时硬门禁（主 Agent 只调度，不亲自执行）」章节并改写自动留痕、行业标准库外检索、方法论/角色卡、干预确认、代码审查收尾与状态上报段落。
 - Host 侧：两条本地 HTTP 路由（状态读写 + 团队动作）、系统提示段注入、数据加载/归一化/持久化、标准与方法论匹配、角色卡合成、运行与名册动作处理。
 - Client 侧：左侧栏「星阵」入口与主面板，6 个标签页（实时编队、任务板、蓝图与历史、标准库、方法论库、静态名册）、右侧决策日志与干预区、4 类弹窗（新建团队运行、模型与预算、角色卡/提示词预览、运行报告、子 Agent 详情）。
@@ -146,9 +148,10 @@
 | FR-01-06 | **可见启用标记与自动留痕**：每次实际启动编队（创建 ≥1 个子 Agent）时，主 Agent 必须在创建第一个子 Agent 前的第一条用户可见回复开头输出 `星阵已启用 · 本次编队：N 名成员（角色1 / 角色2 / …）`，不能只写在内部思考中；并先调用 `start_run` 再调用 `log_decision` 写入编队决策，使面板出现本次运行与日志；未创建子 Agent 的简单问答或用户跳过团队时不输出该标记 | P0 | 已实现于 `sectionText()`「自动启用」小节（v3.3） |
 | FR-01-07 | **编程任务收尾自动只读代码审查（v3.4）**：编程任务（新增或修改代码、脚本、配置、补丁）完成并验证后，主 Agent 检查自研插件 `dsh-plugin-codex-review` 是否已安装、已启用且 `codex_review_start` 可用。未安装时先询问是否安装并用它做只读审查，用户明确同意后才安装启用；已安装且已启用时，仅当会话权限为 `danger-full-access`（完全权限）或更高才直接调用，若为 `workspace-write`、`read-only`、其他较低权限或无法确认权限，必须先询问用户是否使用该插件做只读审查，明确同意后才调用；只调用 `codex_review_start` 并轮询 `codex_review_status`，禁止自动修复、合并、跳过、提交或推送；blocker/high 问题汇报后询问用户是否修复 | P0 | 已实现于 `sectionText()`「编程任务收尾：自动只读代码审查（v3.4 新增）」小节；桌面配置开启 `exposeChatControls: true` 后工具已注册。v3.8.0 起主 Agent 自身的 `codex_review_start` 被运行时门禁拒绝，实际审查由子 Agent 执行，主 Agent 仅以 `codex_review_status` / `codex_review_pr_status` 只读轮询 |
 | FR-01-08 | **强制并行委派与成员隔离（v3.6）**：可拆分为两个及以上独立子任务时，主 Agent 必须在同一条助手消息中一次性发起全部可并行的 `subagent` 调用（至少并行 2 名），不得串行逐个创建；主 Agent 只负责拆解、协调、集成、验收与沟通，禁止独自包揽全部实现而让子 Agent 空闲；会话中历史「可续接」子 Agent 默认空闲、不计入本次运行，每次 `start_run` 后须重新创建或明确续接并 `report_agent` 绑定；仅实际执行的成员可上报 `running`，空闲/等待须如实上报 `idle`/`waiting` | P0 | 已实现于 `sectionText()`「自动启用」小节的 v3.6 三条约束与流程第 4 步；v3.8.0 起增加运行时门禁（FR-01-09），主 Agent 亲自执行具体工作的工具会被直接拒绝；但门禁只覆盖已列出的工具名/模式，未知工具默认放行，也不能保证模型一定把任务委派完整（见 D-17） |
-| FR-01-09 | **运行时委派硬门禁（v3.8）**：主 Agent（根 Agent）只做调度、拆解、委派与验收，不得亲自执行具体工作。根 Agent 调用文件写入/编辑、shell/命令、终端/桌面控制、联网搜索/抓取、代码执行、代码审查执行、定时任务写入、插件管理（`plugin_manager`）、worktree 切换（`enter_worktree` / `exit_worktree`）、终止后台任务（`job_kill`）等具体执行或副作用类工具时，由 Host 的 `tools/pre-execute` 拒绝（`info.name = MyTeamsDelegationGateError`、`info.code = MY_TEAMS_ROOT_DELEGATION_REQUIRED`，`reason` 固定提示改用 `subagent` / `subagent_fork` 委派并写明具体任务/验收标准，状态上报走 `star_report`），并以 `tools.guard` 单调兜底；子 Agent 不受门禁限制（但子 Agent 不能调用 `star_report`，见 FR-06-15）；`exec.agent` 缺失、`subagents` 服务缺失或 `rootOf` 抛错时门禁默认放行；未知工具默认放行；纯文本问答不受影响。主 Agent 仍可调用调度/委派/只读检查工具，包括 `ops_discover_tools`、`job_output`、`job_list`、`terminal_read`、`terminal_list`、`user_terminal_read`、`user_terminal_list`、`windows_mcp_doctor`（只读诊断，不安装/不修复）；`terminal_open` / `terminal_send` / `terminal_close` / `terminal_signal` 仍拒绝。协议提示头版本锚点为 `v3.8`；代码审查收尾明确为「主 Agent 必须完成代码审查收尾（委派子 Agent 执行）」，可用性检查通过 `ops_discover_tools` / 只读工具确认或委派子 Agent 确认，主 Agent 不自己调用 `codex_review_start` | P0 | 已实现于 `index.js`（v3.8.0）：`STAR_REPORT_ACTIONS` / `ALLOWED_TOOLS` / `ALLOWED_TOOL_PATTERNS` / `DENIED_TOOLS` / `DENIED_TOOL_PATTERNS` / `classifyTool` / `isRootAgentCall` / `evaluateToolGate`；`ctx.on('tools/pre-execute', ...)` 与 `ctx.inject(['tools'], c => c.tools.guard(...))`；`sectionText()` 新增「运行时硬门禁（主 Agent 只调度，不亲自执行）」章节；自动化 `GATE-01~05`、`PROMPT-01` |
+| FR-01-09 | **运行时委派硬门禁（v3.8）**：主 Agent（根 Agent）只做调度、拆解、委派与验收，不得亲自执行具体工作。根 Agent 调用文件写入/编辑（含 `ops_edit_file` / `ops_write_file` / `ops_apply_patch` / `ops_delete_file` / `ops_move_file` 等 `ops_*` 文件编辑工具）、shell/命令、终端/桌面控制、联网搜索/抓取、代码执行、代码审查执行、定时任务写入、插件管理（`plugin_manager`）、worktree 切换（`enter_worktree` / `exit_worktree`）、终止后台任务（`job_kill`）等具体执行或副作用类工具时，由 Host 的 `tools/pre-execute` 拒绝（`info.name = MyTeamsDelegationGateError`、`info.code = MY_TEAMS_ROOT_DELEGATION_REQUIRED`，`reason` 固定提示改用 `subagent` / `subagent_fork` 委派并写明具体任务/验收标准，状态上报走 `star_report`），并以 `tools.guard` 单调兜底；子 Agent 不受门禁限制（但子 Agent 不能调用 `star_report`，见 FR-06-15）；`exec.agent` 缺失、`subagents` 服务缺失或 `rootOf` 抛错时门禁默认放行；未知工具默认放行；纯文本问答不受影响。主 Agent 仍可调用调度/委派/只读检查工具，包括 `ops_discover_tools`、`job_output`、`job_list`、`terminal_read`、`terminal_list`、`user_terminal_read`、`user_terminal_list`、`windows_mcp_doctor`（只读诊断，不安装/不修复）；`terminal_open` / `terminal_send` / `terminal_close` / `terminal_signal` 仍拒绝。协议提示头版本锚点为 `v3.9`（v3.8 起通过运行时门禁约束）；代码审查收尾明确为「主 Agent 必须完成代码审查收尾（委派子 Agent 执行）」，可用性检查通过 `ops_discover_tools` / 只读工具确认或委派子 Agent 确认，主 Agent 不自己调用 `codex_review_start` | P0 | 已实现于 `index.js`（v3.8.0 引入，v3.9.0 加固）：`STAR_REPORT_ACTIONS` / `ALLOWED_TOOLS` / `ALLOWED_TOOL_PATTERNS` / `DENIED_TOOLS` / `DENIED_TOOL_PATTERNS` / `classifyTool` / `isRootAgentCall` / `evaluateToolGate`；`ctx.on('tools/pre-execute', ...)` 与 `ctx.inject(['tools'], c => c.tools.guard(...))`；`sectionText()` 新增「运行时硬门禁（主 Agent 只调度，不亲自执行）」章节；自动化 `GATE-01~06`、`PROMPT-01`
+| FR-01-10 | **调度加固（v3.9）**：① **委派就绪硬门禁**：`star_report start_run` 成功后按 root + session（`exec` 能取到 `turnId` 时同时绑定该 turn）记录委派就绪（TTL 30 分钟）；根 Agent 的 `subagent` / `subagent_fork` / `subagent_codex` 仅在命中有效就绪且对应运行仍为 `running` 时放行，否则拒绝并返回 `info.name = MyTeamsDelegationReadinessError`、`info.code = MY_TEAMS_START_RUN_REQUIRED`，提示先 `start_run` 再同一条消息内并行派发；跨 turn、TTL 过期、`finish_run` 后、运行被停止后均拒绝；`finish_run` 只清理对应运行的 readiness；② **0 子 Agent 运行保护**：`star_report finish_run` 对仍为 `running` 且已登记成员为 0 的运行返回失败并提示先创建并登记成员（HTTP/面板仍可中止）；③ **前置委派指令**：注入提示头部新增精简「委派前置指令（最优先，极简照做）」5 条；④ **429 感知调度**：Host `tools/result` 观察到 `subagent` / `spawn` / `send` 类工具失败且匹配 `429` / `rate limit` / `too many requests` / `quota exceeded` / `额度不足` / `请求过于频繁` 时，为目标记录 60 秒冷却、降低建议并发，冷却期内拒绝重复唤醒同一目标（`send_message` / `subagent`，`MY_TEAMS_RATE_LIMIT_COOLDOWN` / `MyTeamsRateLimitCooldownError`），其他目标仍放行；⑤ **面板成员隔离**：`state` 新增 `protocolVersion:"3.9"`、`currentRunId`、`roster`（`currentMembers` / `historyMembers`）、`delegation`（`readiness` / `scheduling`），`runs[]` 带 `isCurrent` / `memberScope` / `agentCount`；`client.js` 本次运行成员计入指标、历史成员单独列出且注明「不计入本次运行」、0 子 Agent 时显示告警，并兼容旧 `state`（无 `roster` / `currentRunId` 时回退计算） | P0 | 已实现于 `index.js` / `client.js`（v3.9.0）：`delegationReadiness` / `recordDelegationStart` / `readinessForExec` / `clearDelegationReadinessForRun` / `pruneDelegationReadiness` / `delegationReadinessSnapshot`；`delegationScheduling` / `observeToolOutcome` / `schedulingSnapshot` / `schedulingDecision` / `resetDelegationScheduling`；`runRoster` / `stateView`；自动化 `GATE-06~09`、`PANEL-01`、`PROMPT-01` |
 
-**验收标准**：调用 `preview` 或查看系统提示段，可见 8 条默认宪法；删除自定义宪法（置空）后仍输出默认 8 条；自由编队运行的 `roleCard` 中同样包含宪法小节；提示段首部包含「自动启用（最高优先级，无需用户触发）」小节与「不得要求用户 @ 团队或成员」约束；并包含「可见启用标记（必须执行）」「自动留痕（必须执行）」「必须并行委派（必须执行）」「历史成员不算本次团队」「状态如实上报」约束，分别要求用户可见的 `星阵已启用 · 本次编队：…` 标记、`start_run` + `log_decision` 上报、同一助手消息内一次性发起全部可并行 `subagent`、隔离历史可续接空闲成员与如实上报状态；同时包含「编程任务收尾：自动只读代码审查（v3.4 新增）」小节，明确编程任务触发、插件检查、完全权限启动（由子 Agent 执行 `codex_review_start`，主 Agent 只读轮询）与较低/未知权限先询问、只读边界与结果汇报；v3.8 起还包含「### 运行时硬门禁（主 Agent 只调度，不亲自执行）」章节，明确主 Agent 职责、禁止亲自执行清单、允许工具清单、失败/超时/429 时重新委派而非接管、状态上报只走 `star_report`，且原有协议锚点保留（自动化 PROMPT-01 验证）。
+**验收标准**：调用 `preview` 或查看系统提示段，可见 8 条默认宪法；删除自定义宪法（置空）后仍输出默认 8 条；自由编队运行的 `roleCard` 中同样包含宪法小节；提示段首部包含「自动启用（最高优先级，无需用户触发）」小节与「不得要求用户 @ 团队或成员」约束；并包含「可见启用标记（必须执行）」「自动留痕（必须执行）」「必须并行委派（必须执行）」「历史成员不算本次团队」「状态如实上报」约束，分别要求用户可见的 `星阵已启用 · 本次编队：…` 标记、`start_run` + `log_decision` 上报、同一助手消息内一次性发起全部可并行 `subagent`、隔离历史可续接空闲成员与如实上报状态；同时包含「编程任务收尾：自动只读代码审查（v3.4 新增）」小节，明确编程任务触发、插件检查、完全权限启动（由子 Agent 执行 `codex_review_start`，主 Agent 只读轮询）与较低/未知权限先询问、只读边界与结果汇报；v3.8 起还包含「### 运行时硬门禁（主 Agent 只调度，不亲自执行）」章节，明确主 Agent 职责、禁止亲自执行清单、允许工具清单、失败/超时/429 时重新委派而非接管、状态上报只走 `star_report`，且原有协议锚点保留（自动化 PROMPT-01 验证）。v3.9 起提示段首部还包含「### 委派前置指令（最优先，极简照做）」：先 `star_report start_run`、同一条消息并行派发 `subagent`、主 Agent 只调度/拆解/验收、未先 `start_run` 的 `subagent` 被运行时拒绝（`MY_TEAMS_START_RUN_REQUIRED`）、0 名子 Agent 的运行不能 `finish_run`、429 调度（不重复唤醒同一失败 Agent，记录冷却、降低并发、顺序重试或改派）。
 
 ### FR-02 行业识别
 
@@ -595,7 +598,7 @@
 | 名册 | `import` | `teams:[...]`, `mode?`, `activeTeamIds?` | 缺 teams 数组或校验失败失败；保留其余 v3 状态，仅替换 teams 并归一化 |
 | 名册 | `reset` | `confirm:true` | 未携带 `confirm:true` 失败；成功后恢复 seed（清空 v3 数据与运行） |
 
-### 9.4 原生工具 `star_report`（v3.8.0）
+### 9.4 原生工具 `star_report`（v3.8.0 引入，v3.9.0 加固）
 
 - 工具名：`star_report`；`host: "independent"`；`parameters.required = ["action"]`；`additionalProperties: true`；输出为紧凑文本（`type: string`），不回传完整 `state` / `promptText`，失败时返回 `星阵上报失败（<action>）：<message>`（冲突时附「状态冲突：请先读取最新状态后重试」）。
 - 调用方限制（仅根 Agent）：工具入口 `execute(args, exec)` 用 `isRootAgentCall(pluginCtx, exec?.agent)` 判定；子 Agent、无 `agent` 或缺少 `exec` 时直接返回固定文本「星阵上报失败：仅主 Agent 可调用 star_report；请将结果直接回报给父 Agent，不要自行修改星阵运行状态。」，不修改状态、不抛异常（自动化 `REPORT-05`）。
@@ -603,6 +606,7 @@
 - 开放动作（16 个，`STAR_REPORT_ACTIONS`）：`list`、`preview`、`v3`、`match_playbook`、`match_standard`、`role_card`、`propose_standard`、`confirm_standard`、`start_run`、`report_agent`、`report_task`、`sync_tasks`、`log_decision`、`finish_run`、`pending_interventions`、`ack_intervention`。未开放动作返回 `ok:false` 与「star_report 不支持 action "…"；可用动作：…」。`log_decision` 经 `star_report` 强制 `kind:'system'`（直接 `starReport()` 亦然），外部传入 `kind:'user'` 会被覆盖，主 Agent 不能伪造用户日志；`kind:'user'` 日志只由用户在面板发送干预产生。
 - 未开放（仍仅 HTTP / 面板 / 子 Agent 可用）：`intervene`（仅用户面板）、`update_policy`、`save_playbook` / `delete_playbook`、`add_standard` / `reject_standard` / `delete_standard`、`create_team` / `update_team` / `delete_team` / `activate` / `deactivate` / `set_mode` / `import` / `reset` 等。
 - 与 HTTP 路由的关系：两者读写同一份 `~/.dsh/my-teams.json`；HTTP 路由 `GET/POST /plugins/my-teams/state`、`POST /plugins/my-teams/team` 继续保留供面板、client 与子 Agent 使用，行为不变（自动化 `REPORT-04` 验证兼容）。
+- v3.9.0 调度约束（仅 `star_report` 工具入口）：`start_run` 成功后在当前 root + session（及可用 `turnId`）记录委派就绪（TTL 30 分钟），供根 Agent 的 `subagent` 门禁放行；`finish_run` 对 `running` 且已登记成员为 0 的运行返回失败并提示先创建子 Agent 并 `report_agent` 登记（如确需中止空运行，请用户面板操作）；成功后只清理该运行的 readiness。`list` / `v3` 返回的状态含 `protocolVersion:"3.9"`、`currentRunId`、`roster`、`delegation`，并输出调度状态（委派就绪 / 429 冷却 / 建议并发）。HTTP 路径的 `finish_run` 仍可结束 0 成员运行（面板中止用）。
 
 | 参数 | 类型 | 适用动作 / 说明 |
 | --- | --- | --- |
@@ -632,7 +636,9 @@
 | 安全 | 仅本机回环可访问；校验 Origin / Sec-Fetch-Site / Host；拒绝跨站来源 | 已实现于 `trustedHeaders` / `trusted` / `authRule`；无额外用户鉴权，符合本机工具定位 |
 | 安全 | 前端日志富文本不得执行任意 HTML/脚本 | 已实现：`richText()` 只还原受控 `<b>`、`<code>` 标签，其余文本由 React 转义；不使用 `dangerouslySetInnerHTML` |
 | 安全 | 输入长度与数量限制，防止状态文件无限膨胀 | 已实现：见第 8 节；请求体上限 2 MiB |
-| 安全 | 运行时委派门禁只拦截根 Agent 的具体执行类工具，不改变宿主权限模型；子 Agent 与面板不受限；未覆盖工具默认放行，不作为安全沙箱；第二轮加固新增拒绝 `plugin_manager` / `enter_worktree` / `exit_worktree` / `job_kill`，新增放行只读检查工具 `ops_discover_tools` / `job_output` / `job_list` / `terminal_read` / `terminal_list` / `user_terminal_read` / `user_terminal_list` / `windows_mcp_doctor`；`star_report` 仅根 Agent 可调用，`log_decision` 强制 `system` 防伪造用户日志 | 已实现（v3.8.0，`tools/pre-execute` + `tools.guard`）；残余边界见 D-17 |
+| 安全 | 运行时委派门禁只拦截根 Agent 的具体执行类工具，不改变宿主权限模型；子 Agent 与面板不受限；未覆盖工具默认放行，不作为安全沙箱；第二轮加固新增拒绝 `plugin_manager` / `enter_worktree` / `exit_worktree` / `job_kill`，v3.9.0 补拒绝 `ops_edit_file` / `ops_write_file` / `ops_apply_patch` / `ops_delete_file` / `ops_move_file` 等文件编辑工具，新增放行只读检查工具 `ops_discover_tools` / `job_output` / `job_list` / `terminal_read` / `terminal_list` / `user_terminal_read` / `user_terminal_list` / `windows_mcp_doctor`；`star_report` 仅根 Agent 可调用，`log_decision` 强制 `system` 防伪造用户日志 | 已实现（v3.8.0 引入、v3.9.0 加固：`tools/pre-execute` + `tools.guard` + 委派就绪门禁）；残余边界见 D-17、D-20 |
+| 可靠性 | 根 Agent 的 `subagent` 仅在本次 `start_run` 就绪且运行仍 `running` 时放行；跨 turn、TTL 过期、`finish_run`/停止后拒绝并清理；0 子 Agent 运行不能由主 Agent 结束 | 已实现（v3.9.0，自动化 GATE-06/07/08） |
+| 可靠性 | 429 失败后记录冷却并降低建议并发，冷却期内不重复唤醒同一失败 Agent | 已实现（v3.9.0，`tools/result` 观察 + `tools/pre-execute` 拒绝，自动化 GATE-09）；依赖宿主回报失败文本，见 D-20 |
 | 可靠性 | 状态写入不因单次失败丢失内存视图；写入原子化；并发写串行化 | 已实现：锁 + 临时文件 + rename 回退；`storage` 暴露最近结果；锁失败时 `lastSaveError` 记录并显示警告 |
 | 可靠性 | 其他插件更早短路 `tools/pre-execute` 时门禁仍生效 | 已实现：`tools.guard` 单调兜底（自动化 GATE-05） |
 | 可靠性 | 文件损坏、旧版本、字段缺失时自动回退/迁移，不让面板崩溃 | 已实现：`load()` 回退 seed；`normalize()` 补默认值；旧版本尝试写回归一化结果 |
@@ -698,7 +704,7 @@
 - [x] Host 未启用子 Agent 模型选择时，`/models` 仍返回 `ok:true` 与完整目录，`routes[].available=false`，`selection.enabled=false`；弹窗允许选择并保存为偏好，提示「尚未生效」并给出开启路径。
 - [x] Host 未启用时提示词第 4 步为「不要传 `provider/model/reasoning_effort`」，并保留并行委派约束；Host 启用且白名单非空时改为「显式传入」并要求来自允许路由（自动化 `MODEL-01/03` 验证）。
 - [x] Host 启用时仅白名单路由 `available:true`；三档映射不在白名单时显示具体问题并禁用保存（自动化 `MODEL-03` 与 `policyRouteIssues` 源码实现）。
-- [x] 自动化回归 `node --test tests/regression.test.mjs` 8/8 通过（D-01×1、D-02×2、D-06×1、MODEL-01~03、ORCH-01；v3.7.0 时点；v3.8.0 起两文件合计 19/19，见 11.5）。
+- [x] 自动化回归 `node --test tests/regression.test.mjs` 8/8 通过（D-01×1、D-02×2、D-06×1、MODEL-01~03、ORCH-01；v3.7.0 时点；v3.8.0 起两文件合计 19/19，v3.9.0 起 24/24，见 11.5、11.6）。
 
 ### 11.5 v3.8.0 运行时委派门禁与 `star_report` 验收清单
 
@@ -713,7 +719,18 @@
 - [x] `star_report` 复用 `applyTeamAction` 校验，未开放动作（如 `intervene`、`update_policy`、未知 action）返回失败并列出可用动作，不暴露 `intervene`（自动化 `REPORT-03`）。
 - [x] `star_report` 与 HTTP 接口读写同一份状态，保持向后兼容（自动化 `REPORT-04`）。
 - [x] `star_report` 仅根 Agent 可调用：子 Agent、无 `agent`、缺 `exec` 调用返回固定失败文本「星阵上报失败：仅主 Agent 可调用 star_report；请将结果直接回报给父 Agent，不要自行修改星阵运行状态。」且状态不变；根 Agent 可正常调用；根 Agent 与直接 `starReport()` 传 `kind:'user'` 均记为 `system`，运行日志不出现 `user` 类型（自动化 `REPORT-05`）。
-- [x] 自动化回归 `node --test tests/regression.test.mjs tests/delegation-gate.test.mjs` 19/19 通过（原有 8 项回归 + 新增 `tests/delegation-gate.test.mjs` 11 项）。
+- [x] 自动化回归 `node --test tests/regression.test.mjs tests/delegation-gate.test.mjs` 19/19 通过（原有 8 项回归 + 新增 `tests/delegation-gate.test.mjs` 11 项；v3.9.0 起为 24/24，见 11.6）。
+
+### 11.6 v3.9.0 调度加固验收清单
+
+- [x] 委派就绪硬门禁：未 `start_run` 的根 Agent `subagent` / `subagent_fork` / `subagent_codex` 返回 `MyTeamsDelegationReadinessError` / `MY_TEAMS_START_RUN_REQUIRED` 且提示先 `start_run`；`start_run` 后同 session 三种子 Agent 工具放行；`finish_run` 后拒绝；`ops_edit_file` 等补入拒绝清单（自动化 `GATE-06`）。
+- [x] turn 级就绪与 TTL：不同 turn 的 `subagent` 拒绝；`pruneDelegationReadiness(now + TTL + 1)` 清除过期就绪并拒绝（自动化 `GATE-07`）。
+- [x] 0 子 Agent 运行：`star_report finish_run` 被拒并提示先创建/登记成员；`report_agent` 登记后可结束；HTTP/面板仍可中止空运行（自动化 `REPORT-04`、`GATE-06`）。
+- [x] 历史成员隔离：旧运行成员不计入本次 `roster.currentMembers` / `runs[0].agentCount`，`state` 暴露 `currentRunId`、`roster`、`runs[].isCurrent/memberScope/agentCount`、`protocolVersion:"3.9"`、`delegation`；新运行 readiness 子列表重新计数（自动化 `GATE-08`）。
+- [x] 429 感知调度：观察失败结果（`HTTP 429 Too Many Requests` 等）记录 60 秒冷却与事件；同一目标 `subagent` / `send_message` 被 `MyTeamsRateLimitCooldownError` / `MY_TEAMS_RATE_LIMIT_COOLDOWN` 拒绝，reason 含 429、不要重复唤醒、顺序重试/改派；其他目标放行；非 429（如 timeout）不冷却；`schedulingSnapshot()` 给出建议并发与提示；`state.delegation.scheduling` 暴露计数（自动化 `GATE-09`）。
+- [x] 面板：`client.js` 实时展示本次运行成员（`currentMembers` 优先、旧 `state` 回退 `active.agents`）、历史成员单独区块注明「不计入本次运行」、0 成员运行显示告警与引导；`PANEL-01` 源码契约验证（真实浏览器走查仍待人工执行）。
+- [x] 提示词：`sectionText()` 头部为 v3.9，含「委派前置指令（最优先，极简照做）」5 条，与 README 摘录逐字一致；「失败处理 / 429 感知调度」替换旧失败重派表述（自动化 `PROMPT-01`、`ORCH-01`）。
+- [x] 自动化回归 `node --test tests/regression.test.mjs tests/delegation-gate.test.mjs` 24/24 通过（regression 8 + delegation-gate 16）。
 - [ ] 真实会话走查：重载/重启插件后由主 Agent 在真实对话中尝试亲自执行具体工作，确认被拒并改用 `subagent` 委派、`star_report` 上报（`GATE-M01`，待执行）。
 
 ## 12. 已修复缺陷、实现边界与风险
@@ -743,7 +760,8 @@
 | D-14 | `role_card` 显式 `standardIds` 时仍会附加 `goal` 自动匹配命中的标准；无法仅用指定标准 | 可能引入用户未预期的标准条目，调用方可省略 `goal` 规避 |
 | D-15 | 原型中的「恢复默认」会重置整个状态（含标准/方法论/运行），面板确认文案已说明 | 数据丢失风险，测试与使用前应备份 `~/.dsh/my-teams.json` |
 | D-16 | 真实干预链路仍依赖主 Agent 遵循协议：插件已把干预注入系统提示段并提供轮询/确认动作，但 DSH 宿主是否在运行中的下一次模型请求重新生成动态提示段、以及主 Agent 是否按协议轮询并真正调整成员/任务，未做端到端强验证 | 若主 Agent 未轮询，干预可能延迟到下一轮用户消息才生效；面板显示「待处理」不等于已改变编队。后续可考虑宿主侧主动唤醒/推送机制 |
-| D-17 | DSH 原生任务管理会保留会话中历史「可续接」子 Agent 并把它们与本次成员一起列为空闲；星阵 v3.6 在系统提示段增加强制并行委派、历史成员隔离与状态如实上报约束；v3.8.0 起增加运行时委派硬门禁（`tools/pre-execute` 拒绝根 Agent 的写文件/编辑、shell/命令、终端/桌面、联网搜索/抓取、代码执行、代码审查执行、定时任务写入等具体执行类工具，`tools.guard` 单调兜底）。但门禁只覆盖已列出的工具名/模式：未知工具默认放行，`mcp__*` 写操作未覆盖（可按需在 `DENIED_TOOL_PATTERNS` 补充）；`exec.agent` 缺失、`subagents` 服务缺失或 `rootOf` 抛错时放行；子 Agent 的具体执行工具不受限（但子 Agent 不能调用 `star_report`）；不拦截宿主展示，也不保证模型每次遵守或把任务委派完整。第二轮加固补充拒绝 `plugin_manager`、`enter_worktree`、`exit_worktree`、`job_kill`（插件管理、worktree 切换、终止后台任务属具体执行或副作用）；新增放行只读检查工具 `ops_discover_tools`、`job_output`、`job_list`、`terminal_read`、`terminal_list`、`user_terminal_read`、`user_terminal_list`、`windows_mcp_doctor`（只读诊断，不安装/不修复），`terminal_open` / `terminal_send` / `terminal_close` / `terminal_signal` 仍拒绝；`star_report` 工具入口仅根 Agent 可调用，`log_decision` 强制 `kind:'system'`（主 Agent 不能伪造用户日志）；`mcp__*` 写操作仍未覆盖，未知工具默认放行 | v3.8.0 起主 Agent 调用 `write` / `edit` / `ops_bash` / `web_search` / `codex_review_start` 等会被直接拒绝并返回委派提示（`MY_TEAMS_ROOT_DELEGATION_REQUIRED`），需重载/重启插件后生效；主 Agent 仍可只读检查结果并使用调度/验收工具，纯文本问答不受影响。已创建多个子 Agent 但只有主 Agent 干活的现象可能由两类原因叠加：本轮开始时协议/门禁尚未加载，或主 Agent 未按协议并行派发。遇到时先确认插件已重载、工具名是否在拒绝清单内，再在对话中明确要求主 Agent 立即并行派发独立子任务，或开启新一轮让最新协议生效；协议提示头版本锚点为 v3.8 |
+| D-17 | DSH 原生任务管理会保留会话中历史「可续接」子 Agent 并把它们与本次成员一起列为空闲；星阵 v3.6 在系统提示段增加强制并行委派、历史成员隔离与状态如实上报约束；v3.8.0 起增加运行时委派硬门禁（`tools/pre-execute` 拒绝根 Agent 的写文件/编辑、shell/命令、终端/桌面、联网搜索/抓取、代码执行、代码审查执行、定时任务写入等具体执行类工具，`tools.guard` 单调兜底）。但门禁只覆盖已列出的工具名/模式：未知工具默认放行，`mcp__*` 写操作未覆盖（可按需在 `DENIED_TOOL_PATTERNS` 补充）；`exec.agent` 缺失、`subagents` 服务缺失或 `rootOf` 抛错时放行；子 Agent 的具体执行工具不受限（但子 Agent 不能调用 `star_report`）；不拦截宿主展示，也不保证模型每次遵守或把任务委派完整。第二轮加固补充拒绝 `plugin_manager`、`enter_worktree`、`exit_worktree`、`job_kill`（插件管理、worktree 切换、终止后台任务属具体执行或副作用）；新增放行只读检查工具 `ops_discover_tools`、`job_output`、`job_list`、`terminal_read`、`terminal_list`、`user_terminal_read`、`user_terminal_list`、`windows_mcp_doctor`（只读诊断，不安装/不修复），`terminal_open` / `terminal_send` / `terminal_close` / `terminal_signal` 仍拒绝；`star_report` 工具入口仅根 Agent 可调用，`log_decision` 强制 `kind:'system'`（主 Agent 不能伪造用户日志）；`mcp__*` 写操作仍未覆盖，未知工具默认放行 | v3.8.0 起主 Agent 调用 `write` / `edit` / `ops_bash` / `web_search` / `codex_review_start` 等会被直接拒绝并返回委派提示（`MY_TEAMS_ROOT_DELEGATION_REQUIRED`），需重载/重启插件后生效；主 Agent 仍可只读检查结果并使用调度/验收工具，纯文本问答不受影响。已创建多个子 Agent 但只有主 Agent 干活的现象可能由两类原因叠加：本轮开始时协议/门禁尚未加载，或主 Agent 未按协议并行派发。遇到时先确认插件已重载、工具名是否在拒绝清单内，再在对话中明确要求主 Agent 立即并行派发独立子任务，或开启新一轮让最新协议生效；协议提示头版本锚点为 v3.9。v3.9.0 追加：委派就绪门禁只信任当前 root + session（及可用 turn）的 `start_run`，且只清理对应运行；但 `exec` 无法取到 turn 标识时退化为 root+session 级；就绪 TTL 30 分钟，长运行需重新 `start_run`（或新一轮）；`subagent` 之外的调度工具（`send_message` 等）仅在 429 冷却时被拦；`finish_run` 0 成员保护只在 `star_report` 入口生效，HTTP/面板仍可中止空运行 |
+| D-20 | v3.9.0 的 429 感知调度依赖 Host `tools/result` 回报失败结果且文本匹配 `429` / `rate limit` / `too many requests` / `quota exceeded` / `额度不足` / `请求过于频繁`；冷却记录只在插件进程内存（重启即清空），60 秒后自动失效，不拦截子 Agent 内部的模型调用/重试；`schedulingSnapshot()` 的建议并发只是提示，插件不强制限制并发数；正在运行的长任务无法中途取消 | 若宿主未回报错误文本、错误被包装为其他文案或 429 发生在子 Agent 内部模型请求而非调度工具本身，插件不会记录冷却；主 Agent 仍可能不遵守建议并发。真实会话 429 端到端验证待执行（可用 `GATE-M03` 补充）；核心规避仍依赖主 Agent 按协议不重复唤醒同一失败 Agent、顺序重试或改派 |
 | D-18 | v3.7.0 模型策略在插件中仅部分落地：已实现真实模型目录读取、三档下拉、Host 白名单校验、预算可编辑与提示词按 Host 状态生成；角色/成员偏好、模型范围、预算护栏、快捷档位干预与 `update_policy` 扩展字段仍只在 `prototype.html` 原型实现并验证 | 文档中的 FR-07-08~11、FR-08-15~16 仍属规划，不代表 v3.7.0 插件已具备；真实运行中调整档位需主 Agent 轮询并执行（同 D-16）；Host 未启用子 Agent 模型选择时（当前桌面环境实测 `selection.enabled=false`，283 条目录路由全部 `available:false`）档位只作为偏好保存，不传给子 Agent；原型 `ROUTE_CATALOG` 为模拟数据，插件已改为实时读取实际目录 |
 | D-19 | `star_report` 仅开放 16 个协议所需动作，未开放 `intervene`（仅用户面板）、`update_policy`、方法论/标准/名册管理（`save_playbook` / `delete_playbook` / `add_standard` / `reject_standard` / `delete_standard` / `create_team` / `update_team` / `delete_team` / `activate` / `deactivate` / `set_mode`）与 `import` / `reset`；返回为紧凑文本，不回传完整 `state` / `promptText`；仅根 Agent 可调用（子 Agent、无 `agent`、缺 `exec` 返回固定失败文本且状态不变）；`log_decision` 强制 `kind:'system'`，主 Agent 不能伪造用户日志 | 这些动作仍通过 HTTP 路由由面板、`client.js` 或（经主 Agent 委派的）子 Agent 调用；主 Agent 需要完整状态时可使用 `list` / `preview` / `v3` 动作或只读 `GET /plugins/my-teams/state`（由子 Agent 执行）。主 Agent 若调用未开放动作会收到失败提示与可用动作列表；子 Agent 应把结果以普通回复回报给父 Agent，而不是自行调用 `star_report` 修改运行状态 |
 
@@ -751,15 +769,15 @@
 
 | 优先级 | 事项 |
 | --- | --- |
-| P0 | 为 `index.js` 扩充纯函数单元测试与 HTTP 集成测试（当前已有 `tests/regression.test.mjs` 8 条 + `tests/delegation-gate.test.mjs` 11 条，共 19 条），纳入 CI |
+| P0 | 为 `index.js` 扩充纯函数单元测试与 HTTP 集成测试（当前已有 `tests/regression.test.mjs` 8 条 + `tests/delegation-gate.test.mjs` 16 条，共 24 条，v3.9.0 全部通过），纳入 CI |
 | P1 | 验证并加固真实干预的端到端链路（D-16）：宿主运行中提示段刷新/主动唤醒，主 Agent 轮询执行与确认；运行中「结束本次」与多运行选择器 |
 | P1 | v3.7.0 剩余模型策略与快捷档位干预落地：`update_policy` 扩展（`rolePrefs/memberPrefs/modelScope/budgetGuard`），`client.js` 接入成员卡片/详情下拉、快捷胶囊与预算护栏，并补充 `tests/` 回归；详见 FR-07-08~11、FR-08-15~16（FR-07-06/07 的插件部分已在 v3.7.0 实现） |
 | P1 | 护栏硬化：`maxConcurrent`、`budgetK` 超限提示或阻断；上报 token 统一格式 |
-| P1 | 门禁硬化：按需把 `mcp__*` 写操作与更多具体执行类工具名/模式补充到 `DENIED_TOOL_PATTERNS`；评估「子 Agent 失败/超时/429 必须重新委派」的运行时强制（当前仅为提示词约束）；补充真实会话门禁走查 `GATE-M01` |
+| P1 | 门禁硬化：按需把 `mcp__*` 写操作与更多具体执行类工具名/模式补充到 `DENIED_TOOL_PATTERNS`；评估「子 Agent 失败/超时/429 必须重新委派」的运行时强制（当前仅在调度工具失败结果上做 60 秒冷却与拒绝重复唤醒，子 Agent 内部模型 429 无法感知，D-20）；补充真实会话门禁走查 `GATE-M01` 与 429 走查 `GATE-M03` |
 | P1 | 自定义方法论角色编辑 UI；静态名册创建/编辑表单；删除二次确认与国际化补全 |
 | P2 | 运行报告导出/沉淀为模板；任务板筛选与搜索；多演示脚本；埋点与指标看板 |
 | P2 | 标准条款版本管理、来源可信度分级与到期复核提醒 |
 
 ---
 
-*本文档基于 2026-12-30 的 v3.8.0 代码与原型实测状态编写，v1.6 记录 v3.8.0 运行时委派硬门禁（主 Agent 只调度、子 Agent 执行；`tools/pre-execute` + `tools.guard`）与 `star_report` 原生上报工具（16 个动作，复用 `applyTeamAction`），并保留 v1.5 记录的 v3.7.0 模型与预算策略弹窗插件落地部分；其余模型策略与快捷档位干预规划仍仅在原型验证。门禁只覆盖已列出的工具名/模式，未知工具与 `mcp__*` 写操作默认放行，需重载/重启插件后生效（见 D-17、D-19）。代码变更后应同步更新第 6、8、9、12 节及对应测试用例。*
+*本文档基于 2026-12-30 的 v3.9.0 代码与原型实测状态编写，v1.7 记录 v3.9.0 调度加固（委派就绪硬门禁、前置委派指令、429 感知调度、面板成员隔离与 0 子 Agent 告警）；v1.6 记录 v3.8.0 运行时委派硬门禁与 `star_report` 原生上报工具（16 个动作，复用 `applyTeamAction`）；v1.5 记录 v3.7.0 模型与预算策略弹窗插件落地部分。门禁只覆盖已列出的工具名/模式，未知工具与 `mcp__*` 写操作默认放行；429 冷却依赖宿主失败文本回报，不拦截子 Agent 内部模型调用（见 D-17、D-19、D-20）。代码变更后应同步更新第 6、8、9、12 节及对应测试用例。*

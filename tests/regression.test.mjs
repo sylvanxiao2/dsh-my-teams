@@ -188,11 +188,15 @@ test('MODEL-03: Host 启用时只标记白名单路由可用，提示词要求�
 
 test('ORCH-01: 协议要求并行委派、隔离历史空闲成员并如实上报状态', () => {
   const prompt = promptText()
-  assert.match(prompt, /## 星阵 · 动态编队协议（v3\.8 · 自动启用）/)
+  assert.match(prompt, /## 星阵 · 动态编队协议（v3\.9 · 自动启用）/)
+  assert.match(prompt, /委派前置指令（最优先，极简照做）/)
+  assert.match(prompt, /未先 `start_run` 的 `subagent` 调用会被运行时拒绝/)
   assert.match(prompt, /复杂任务不得跳过编队由主 Agent 单独完成/)
   assert.match(prompt, /必须并行委派（必须执行）/)
-  assert.match(prompt, /同一条助手消息中一次性发起所有可并行的 `subagent` 调用/)
-  assert.match(prompt, /禁止主 Agent 独自包揽全部实现而让子 Agent 空闲/)
+  assert.match(prompt, /同一条助手消息内一次性发起所有可并行的 `subagent` 调用/)
+  assert.match(prompt, /不得独自包揽全部实现/)
+  assert.match(prompt, /主 Agent 只调度、拆解、协调、验收与汇报/)
+  assert.match(prompt, /429 感知调度/)
   assert.match(prompt, /历史成员不算本次团队/)
   assert.match(prompt, /此前保留的「可续接」子 Agent 默认处于空闲，不是本次运行成员/)
   assert.match(prompt, /状态如实上报/)

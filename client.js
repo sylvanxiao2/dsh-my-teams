@@ -266,6 +266,12 @@ window.__ModuleLoader__.load({
 .mtp-link{border:0;background:transparent;color:var(--mtp-blue);font-size:11px;cursor:pointer;font-weight:600;padding:0;margin-left:auto}
 .mtp-empty{grid-column:1/-1;text-align:center;padding:30px 16px;border:1px dashed var(--mtp-line);border-radius:12px;color:var(--mtp-text2);font-size:12px}
 .mtp-empty .big{font-size:24px;margin-bottom:6px}
+.mtp-alert{display:flex;align-items:flex-start;gap:10px;background:rgba(245,158,11,.1);border:1px solid rgba(245,158,11,.45);color:var(--mtp-text);border-radius:10px;padding:11px 14px;margin-bottom:14px;font-size:12px;line-height:1.55}
+.mtp-alert b{color:var(--mtp-amber);white-space:nowrap}
+.mtp-history-members{display:flex;flex-wrap:wrap;gap:8px}
+.mtp-history-member{display:flex;align-items:center;gap:8px;background:var(--mtp-bg);border:1px solid var(--mtp-line);border-radius:9px;padding:8px 11px;font-size:11.5px;color:var(--mtp-text2)}
+.mtp-history-member b{color:var(--mtp-text)}
+.mtp-history-member .meta{font-size:10.5px;color:var(--mtp-text2)}
 .mtp-panel{background:var(--mtp-bg);border:1px solid var(--mtp-line);border-radius:12px;overflow:auto}
 .mtp-table{width:100%;border-collapse:collapse;font-size:12px}
 .mtp-table th{text-align:left;font-size:11px;color:var(--mtp-text2);font-weight:600;padding:10px 14px;border-bottom:1px solid var(--mtp-line);
@@ -753,6 +759,13 @@ window.__ModuleLoader__.load({
       const constitution = (data && data.constitution) || []
       const runs = (data && data.runs) || []
       const active = runs.find((r) => r.status === 'running') || runs[0] || null
+      const roster = (data && data.roster) || null
+      const currentRunId = (data && data.currentRunId) || (active && active.status === 'running' ? active.id : null)
+      const liveActive = !!(active && active.status === 'running')
+      const currentMembers = liveActive && Array.isArray(active.agents) ? active.agents : []
+      const historyMembers = Array.isArray(roster && roster.historyMembers)
+        ? roster.historyMembers
+        : runs.filter((r) => r && r.status !== 'running').flatMap((r) => (Array.isArray(r.agents) ? r.agents : []).map((a) => Object.assign({}, a, { runId: r.id, role: a.role, runStatus: r.status, goal: r.goal || '' })))
       const p = (data && data.policy) || policy || { maxAgents: 8, maxConcurrent: 4, budgetK: 100, modelTiers: {} }
       const currentPb = playbooks.find((x) => x.id === pbId) || playbooks[0]
       const viewIsDemo = !!demo || (!runs.length && !demoTouchedRef.current)
@@ -969,6 +982,13 @@ window.__ModuleLoader__.load({
 
       function renderLiveProto () {
         const maxAgents = Number(p.maxAgents) || 8
+        const shownAgents = view ? agentList : currentMembers
+        const protoTasks = view ? taskList : (active && Array.isArray(active.tasks) ? active.tasks : [])
+        const protoDoneTasks = protoTasks.filter((x) => x && x.status === 'done').length
+        const protoTotalK = shownAgents.reduce((s, a) => s + parseTokenK(a && a.tokens), 0)
+        const protoTierCount = new Set(shownAgents.map((a) => tierOf(a))).size
+        const showZeroAlert = !view && liveActive && currentMembers.length === 0
+        const showHistory = !view && historyMembers.length > 0
         const runInfo = viewStatus === 'done'
           ? { cls: 'green', text: '✓ 已完成', pulse: false }
           : viewStatus === 'stopped'
@@ -1014,10 +1034,10 @@ window.__ModuleLoader__.load({
             )
           ),
           h('div', { className: 'mtp-metrics' },
-            metric('存活子 Agent', agentList.length, '/ ' + maxAgents, agentList.length / maxAgents * 100, 'var(--mtp-blue)'),
-            metric('任务进度', doneTasks, '/ ' + taskList.length, taskList.length ? doneTasks / taskList.length * 100 : 0, 'var(--mtp-blue)'),
-            metric('模型档位', tierCount, '档', undefined, undefined),
-            metric('累计 Token', totalK.toFixed(1), 'k tok', undefined, undefined),
+            metric('本次运行成员', shownAgents.length, '/ ' + maxAgents, shownAgents.length / maxAgents * 100, 'var(--mtp-blue)'),
+            metric('任务进度', protoDoneTasks, '/ ' + protoTasks.length, protoTasks.length ? protoDoneTasks / protoTasks.length * 100 : 0, 'var(--mtp-blue)'),
+            metric('模型档位', protoTierCount, '档', undefined, undefined),
+            metric('累计 Token', protoTotalK.toFixed(1), 'k tok', undefined, undefined),
             metric('预算消耗', budgetPct, '%', budgetPct, 'var(--mtp-amber)')
           ),
           h('div', { className: 'mtp-sec' },
@@ -1057,18 +1077,33 @@ window.__ModuleLoader__.load({
             h('h2', null, '子 Agent 实时状态'),
             h('span', { className: 'mtp-note' }, '状态 · 分配任务 · 模型与推理强度 · 用量（数据由宿主投影实时推送，无需刷新）')
           ),
+          showZeroAlert && h('div', { className: 'mtp-alert', role: 'alert' },
+            h('b', null, '⚠ 本次运行尚未委派子 Agent（0 名）'),
+            h('span', null, '主 Agent 需先 star_report start_run，再在一条消息内并行派发 subagent；0 名子 Agent 的运行不能由主 Agent 直接 finish_run，历史成员不计入本次运行。')
+          ),
           h('div', { className: 'mtp-grid' },
-            agentList.length
-              ? agentList.map((a, i) => renderAgentCard(a, i))
+            shownAgents.length
+              ? shownAgents.map((a, i) => renderAgentCard(a, i))
               : h('div', { className: 'mtp-empty' },
                 h('div', { className: 'big' }, '◈'),
-                h('b', null, '尚未创建子 Agent'),
-                h('div', { style: { marginTop: 6 } }, '主 Agent 将在拆解目标后实时创建所需成员，并为其分配分工与模型。'),
-                h('div', { style: { marginTop: 12, display: 'flex', gap: 8, justifyContent: 'center', flexWrap: 'wrap' } },
+                h('b', null, view ? '尚未创建子 Agent' : '本次运行尚未委派子 Agent'),
+                h('div', { style: { marginTop: 6 } }, view ? '主 Agent 将在拆解目标后实时创建所需成员，并为其分配分工与模型。' : '主 Agent 先 star_report start_run，再在同一会话内并行创建子 Agent；历史成员单独列示，不计入本次运行。'),
+                (view || !liveActive) && h('div', { style: { marginTop: 12, display: 'flex', gap: 8, justifyContent: 'center', flexWrap: 'wrap' } },
                   h('button', { className: 'mt3-btn sm primary', onClick: playDemo }, '▶ 播放编队演示'),
                   h('button', { className: 'mt3-btn sm', onClick: () => openNewTeam('auto') }, '＋ 新建团队')
                 )
               )
+          ),
+          showHistory && h('div', { className: 'mtp-sec', style: { marginTop: 22 } },
+            h('h2', null, '历史成员'),
+            h('span', { className: 'mtp-note' }, '历史成员（不计入本次运行）')
+          ),
+          showHistory && h('div', { className: 'mtp-history-members' },
+            historyMembers.map((a, i) => h('div', { className: 'mtp-history-member', key: (a.runId || 'history') + ':' + (a.name || i) + ':' + i },
+              h('b', null, a.name || 'agent'),
+              h('span', null, (a.role || '子 Agent') + ' · ' + (a.runStatus === 'done' ? '已完成' : a.runStatus === 'stopped' ? '已停止' : '历史运行')),
+              a.goal && h('span', { className: 'meta' }, '· ' + a.goal)
+            ))
           )
         )
       }
