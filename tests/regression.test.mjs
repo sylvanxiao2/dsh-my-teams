@@ -563,6 +563,328 @@ test('BUDGET-03: 客户端冲突仅自动重试一次并保留草稿；失败响
   assert.match(issues[0], /强推理档/)
 })
 
+test('BUDGET-04: 服务端 update_policy 严格校验预算/护栏，非法输入明确失败且状态与磁盘不变，合法值写入', async () => {
+  const init = await team({ action: 'update_policy', budgetK: 137, maxAgents: 8, maxConcurrent: 4, methodologyPolicy: 'smart' })
+  assert.equal(init.ok, true)
+  const dataPath = join(tmp, '.dsh', 'my-teams.json')
+  const disk = () => readFileSync(dataPath, 'utf8')
+  const beforeDisk = disk()
+  const before = await team({ action: 'list' })
+
+  // 非法输入：明确失败、返回既有 state，状态/updatedAt/磁盘均不变（不再静默回退旧值 100/137）
+  for (const bad of [2000, 0, 150.5, '', 100000, 'abc', 4, 1001, -5, true, null]) {
+    const res = await team({ action: 'update_policy', budgetK: bad })
+    assert.equal(res.ok, false, 'budgetK=' + JSON.stringify(bad))
+    assert.equal(res.message, '预算上限需为 5–1000 的整数（单位 k token）。')
+    assert.equal(res.state.policy.budgetK, 137)
+    const reread = await team({ action: 'list' })
+    assert.equal(reread.state.policy.budgetK, 137)
+    assert.equal(reread.state.updatedAt, before.state.updatedAt)
+    assert.equal(disk(), beforeDisk)
+  }
+
+  // 护栏字段非法同样明确失败，且与合法字段同传时不会部分落库
+  const badAgents = await team({ action: 'update_policy', budgetK: 200, maxAgents: 0 })
+  assert.equal(badAgents.ok, false)
+  assert.equal(badAgents.message, '最大子 Agent 需为 1–32 的整数。')
+  const badConcurrent = await team({ action: 'update_policy', maxConcurrent: 9 })
+  assert.equal(badConcurrent.ok, false)
+  assert.equal(badConcurrent.message, '最大并发需为 1–8 的整数。')
+  const untouched = await team({ action: 'list' })
+  assert.equal(untouched.state.policy.budgetK, 137)
+  assert.equal(untouched.state.updatedAt, before.state.updatedAt)
+  assert.equal(disk(), beforeDisk)
+
+  // 合法整数 137 真实写入内存/磁盘并同步提示词
+  const saved = await team({ action: 'update_policy', budgetK: 137 })
+  assert.equal(saved.ok, true)
+  assert.equal(saved.message, '策略已更新。')
+  assert.equal(saved.state.policy.budgetK, 137)
+  assert.equal((await team({ action: 'list' })).state.policy.budgetK, 137)
+  assert.equal(JSON.parse(disk()).policy.budgetK, 137)
+  assert.match(promptText(), /预算参考 137k token/)
+
+  // 边界值 5 / 1000 合法
+  assert.equal((await team({ action: 'update_policy', budgetK: 5 })).state.policy.budgetK, 5)
+  assert.equal((await team({ action: 'update_policy', budgetK: 1000 })).state.policy.budgetK, 1000)
+  assert.equal((await team({ action: 'update_policy', budgetK: 100 })).state.policy.budgetK, 100)
+})
+
+/**
+ * 轻量 React Hook 测试宿主：在 Node 中真实加载 client.js 的 Panel，
+ * 用测试 HTTP 服务做 fetch 代理，驱动打开弹窗/输入/点击保存并检查真实渲染树。
+ */
+function createPanelHarness (options) {
+  const opts = options || {}
+  const source = readFileSync(new URL('../client.js', import.meta.url), 'utf8')
+  const hooks = []
+  let hookIdx = 0
+  let pendingEffects = []
+  let scheduled = false
+  let currentTree = null
+  let Panel = null
+  let renderError = null
+  let postCount = 0
+  const posts = []
+
+  const browserFetch = async (url, init) => {
+    if (url === '/plugins/my-teams/team' && init && init.method === 'POST') {
+      postCount += 1
+      const parsed = JSON.parse(init.body)
+      posts.push(parsed)
+      if (opts.onPost) await opts.onPost(postCount, parsed)
+    }
+    return fetch(base + url, init)
+  }
+  const React = {
+    createElement (type, props, ...children) {
+      return { type, props: Object.assign({}, props || {}, { children: children.length <= 1 ? children[0] : children }) }
+    },
+    useState (init) {
+      const i = hookIdx++
+      if (!(i in hooks)) hooks[i] = typeof init === 'function' ? init() : init
+      const set = (v) => {
+        const next = typeof v === 'function' ? v(hooks[i]) : v
+        if (!Object.is(next, hooks[i])) { hooks[i] = next; schedule() }
+      }
+      return [hooks[i], set]
+    },
+    useEffect (fn, deps) {
+      const i = hookIdx++
+      const prev = hooks[i]
+      const changed = !prev || !deps || !prev.deps || deps.length !== prev.deps.length || deps.some((d, k) => !Object.is(d, prev.deps[k]))
+      if (!changed) return
+      if (prev && typeof prev.cleanup === 'function') prev.cleanup()
+      hooks[i] = { deps: deps || null, cleanup: prev ? prev.cleanup : undefined }
+      pendingEffects.push(() => {
+        const cleanup = fn()
+        hooks[i] = { deps: deps || null, cleanup }
+      })
+    },
+    useRef (init) {
+      const i = hookIdx++
+      if (!(i in hooks)) hooks[i] = { current: init }
+      return hooks[i]
+    }
+  }
+  function schedule () {
+    if (scheduled) return
+    scheduled = true
+    Promise.resolve().then(() => {
+      scheduled = false
+      try { render() } catch (e) { renderError = e }
+    })
+  }
+  function render () {
+    hookIdx = 0
+    pendingEffects = []
+    currentTree = Panel({ t: (k) => k, backToConversation: () => {} })
+    const effects = pendingEffects
+    pendingEffects = []
+    for (const run of effects) run()
+  }
+  let moduleDef = null
+  const fakeWindow = {
+    confirm: () => true,
+    __ModuleLoader__: { load (m) { moduleDef = m } }
+  }
+  const fakeDocument = { head: { appendChild () {} }, getElementById: () => null, createElement: () => ({}), querySelector: () => null }
+  new Function('window', 'document', 'navigator', 'fetch', 'setInterval', 'clearInterval', 'setTimeout', 'console', source)(
+    fakeWindow, fakeDocument, {}, browserFetch, () => 0, () => {}, () => 0, console
+  )
+  const mod = moduleDef.factory((name) => {
+    if (name === 'react') return React
+    throw new Error('unexpected require: ' + name)
+  })
+  const ctx = {
+    effect (fn) { return fn() },
+    locale: { register () {}, bind () { return (k) => k } },
+    get () { return undefined },
+    slots: {
+      inject (name, cb) { if (typeof cb === 'function') cb() },
+      register (def, comp) { if (def && def.name === 'main') Panel = comp; return () => {} }
+    }
+  }
+  mod.apply(ctx)
+  if (!Panel) throw new Error('client Panel was not registered')
+  render()
+
+  const walk = (node, fn) => {
+    if (node == null || typeof node === 'boolean') return
+    if (Array.isArray(node)) { node.forEach((n) => walk(n, fn)); return }
+    if (typeof node !== 'object') return
+    if (typeof node.type === 'function') { walk(node.type(node.props), fn); return }
+    fn(node)
+    if (node.props) walk(node.props.children, fn)
+  }
+  const textOf = (node) => {
+    if (node == null || typeof node === 'boolean') return ''
+    if (typeof node === 'string' || typeof node === 'number') return String(node)
+    if (Array.isArray(node)) return node.map(textOf).join('')
+    if (typeof node.type === 'function') return textOf(node.type(node.props))
+    return node.props ? textOf(node.props.children) : ''
+  }
+  const findAll = (pred, root) => {
+    const out = []
+    walk(root || currentTree, (n) => { if (pred(n)) out.push(n) })
+    return out
+  }
+  const findByClass = (cls, root) => findAll((n) => {
+    const c = n.props && n.props.className
+    return typeof c === 'string' && c.split(/\s+/).includes(cls)
+  }, root)
+  const modal = () => findByClass('mtp-modal')[0] || null
+  const modalInputs = () => findByClass('mtp-modal').length
+    ? findAll((n) => n.type === 'input' && n.props.type === 'number', modal())
+    : []
+  const modalButtons = () => (modal() ? findAll((n) => n.type === 'button', modal()) : [])
+  const buttonByText = (text) => modalButtons().find((b) => textOf(b).includes(text)) || null
+  const openButton = () => findAll((n) => n.type === 'button' && textOf(n).includes('模型与预算'))[0] || null
+  const flush = async (rounds) => {
+    for (let i = 0; i < (rounds || 4); i++) {
+      await new Promise((resolve) => setTimeout(resolve, 25))
+      if (renderError) throw renderError
+    }
+  }
+  return {
+    posts,
+    flush,
+    modal,
+    modalInputs,
+    buttonByText,
+    openButton,
+    findByClass,
+    textOf,
+    click (node) {
+      if (!node) throw new Error('click target not found')
+      return node.props.onClick({ stopPropagation () {}, preventDefault () {} })
+    },
+    async setBudget (value) {
+      const input = modalInputs()[2]
+      if (!input) throw new Error('budget input not found')
+      input.props.onChange({ target: { value } })
+      await flush(1)
+    }
+  }
+}
+
+test('BUDGET-05: 客户端保存前校验预算，非法输入不发 POST/不关弹窗/显示范围错误并保留草稿；合法 137 正确请求并回读', async () => {
+  const baseInit = await team({ action: 'update_policy', budgetK: 100, maxAgents: 8, maxConcurrent: 4, methodologyPolicy: 'smart' })
+  assert.equal(baseInit.ok, true)
+  const harness = createPanelHarness({})
+  await harness.flush(4)
+  assert.equal(harness.modal(), null)
+  harness.click(harness.openButton())
+  await harness.flush(2)
+  assert.ok(harness.modal(), '应打开模型与预算策略弹窗')
+  assert.equal(String(harness.modalInputs()[2].props.value), '100')
+
+  // 非法输入：弹窗内报错、不发请求、不关闭弹窗、草稿原样保留、保存按钮可用
+  for (const bad of ['2000', '0', '150.5', '', '100000', '5.5']) {
+    await harness.setBudget(bad)
+    const before = harness.posts.length
+    harness.click(harness.buttonByText('保存策略'))
+    await harness.flush(3)
+    assert.equal(harness.posts.length, before, '非法预算不应发 POST：' + JSON.stringify(bad))
+    assert.ok(harness.modal(), '非法预算不应关闭弹窗：' + JSON.stringify(bad))
+    const errs = harness.findByClass('mt3-err', harness.modal())
+    assert.ok(errs.length > 0, '弹窗内应显示错误区')
+    assert.match(harness.textOf(errs[0]), /5–1000/)
+    assert.match(harness.textOf(errs[0]), /k token/)
+    assert.equal(String(harness.modalInputs()[2].props.value), bad, '草稿应保留：' + JSON.stringify(bad))
+    assert.equal(harness.buttonByText('保存策略').props.disabled, false)
+  }
+
+  // 输入提示明确范围与单位换算
+  const modalText = harness.textOf(harness.modal())
+  assert.match(modalText, /范围 5–1000，单位 k token/)
+  assert.match(modalText, /100 = 100k token = 100,000 token/)
+
+  // 合法 137：发出正确请求，成功后才关闭弹窗，服务端与重新打开的弹窗均回读 137
+  await harness.setBudget('137')
+  const beforeValid = harness.posts.length
+  harness.click(harness.buttonByText('保存策略'))
+  await harness.flush(4)
+  assert.equal(harness.posts.length, beforeValid + 1)
+  const sent = harness.posts[harness.posts.length - 1]
+  assert.equal(sent.action, 'update_policy')
+  assert.equal(sent.budgetK, 137)
+  assert.equal(sent.maxAgents, 8)
+  assert.equal(sent.maxConcurrent, 4)
+  assert.equal(sent.methodologyPolicy, 'smart')
+  assert.equal(sent.bindPlaybookByDefault, false)
+  assert.equal(sent.baseUpdatedAt, baseInit.state.updatedAt)
+  assert.equal(harness.modal(), null, '保存成功后应关闭弹窗')
+  const reread = await team({ action: 'list' })
+  assert.equal(reread.state.policy.budgetK, 137)
+  harness.click(harness.openButton())
+  await harness.flush(2)
+  assert.equal(String(harness.modalInputs()[2].props.value), '137', '重新打开弹窗应回读 137')
+  harness.click(harness.buttonByText('取消'))
+  await harness.flush(1)
+  assert.equal(harness.modal(), null)
+})
+
+test('BUDGET-06: 连续 409 冲突后弹窗内错误可见、草稿保留、busy 复位并可再次保存成功', async () => {
+  const init = await team({ action: 'update_policy', budgetK: 100, maxAgents: 8, maxConcurrent: 4, methodologyPolicy: 'smart' })
+  assert.equal(init.ok, true)
+  let postSeq = 0
+  const harness = createPanelHarness({
+    onPost: async (n) => {
+      postSeq = n
+      // 在客户端用最新基线自动重试的第二次请求前，再让服务端被别处修改一次 → 连续两次 409
+      if (n === 2) await team({ action: 'update_policy', budgetK: 139 })
+    }
+  })
+  await harness.flush(4)
+  harness.click(harness.openButton())
+  await harness.flush(2)
+  await harness.setBudget('555')
+
+  // 弹窗打开后服务端被别处更新，客户端手里的 updatedAt 过期
+  const bumped = await team({ action: 'update_policy', budgetK: 138 })
+  assert.equal(bumped.ok, true)
+  const staleBase = init.state.updatedAt
+  harness.click(harness.buttonByText('保存策略'))
+  await harness.flush(5)
+
+  // 仅自动重试一次：共 2 次请求，基线从旧值更新为第一次冲突返回的最新 updatedAt
+  assert.equal(postSeq, 2)
+  assert.equal(harness.posts.length, 2)
+  assert.equal(harness.posts[0].budgetK, 555)
+  assert.equal(harness.posts[1].budgetK, 555)
+  assert.equal(harness.posts[0].baseUpdatedAt, staleBase)
+  assert.notEqual(harness.posts[1].baseUpdatedAt, staleBase)
+
+  // 失败后：弹窗不关闭、错误显示在 .mtp-modal 内、草稿仍是 555、按钮复位可再次保存
+  assert.ok(harness.modal(), '冲突失败后弹窗不应关闭')
+  const errs = harness.findByClass('mt3-err', harness.modal())
+  assert.ok(errs.length > 0, '弹窗内应显示冲突错误')
+  assert.match(harness.textOf(errs[0]), /配置已在别处更新/)
+  assert.equal(String(harness.modalInputs()[2].props.value), '555', '失败不能用旧值覆盖草稿')
+  const saveBtn = harness.buttonByText('保存策略')
+  assert.equal(saveBtn.props.disabled, false, 'busy 应复位，可再次点击保存')
+  assert.equal((await team({ action: 'list' })).state.policy.budgetK, 139, '失败请求不得写入服务端')
+
+  // 再次点保存：用最新基线重试成功，草稿 555 最终落库
+  harness.click(saveBtn)
+  await harness.flush(5)
+  assert.equal(harness.posts.length, 4)
+  assert.equal(harness.modal(), null, '再次保存成功后关闭弹窗')
+  const finalState = await team({ action: 'list' })
+  assert.equal(finalState.state.policy.budgetK, 555)
+  assert.equal(JSON.parse(readFileSync(join(tmp, '.dsh', 'my-teams.json'), 'utf8')).policy.budgetK, 555)
+
+  // 纯函数：nextConflictRetry 有界（最多重试一次），非法响应/其它 action 不重试
+  const nextConflictRetry = extractClientFn('nextConflictRetry')
+  const conflictRes = { ok: false, conflict: true, state: { updatedAt: 'T-next' } }
+  assert.equal(nextConflictRetry('update_policy', conflictRes, { retryConflict: true }, false), 'T-next')
+  assert.equal(nextConflictRetry('update_policy', conflictRes, { retryConflict: true }, true), null)
+
+  const restore = await team({ action: 'update_policy', budgetK: 100, maxAgents: 8, maxConcurrent: 4, methodologyPolicy: 'smart' })
+  assert.equal(restore.ok, true)
+})
+
 test('ICON-01: 左侧菜单星阵图标为 icon.svg 同源徽章，不再使用旧双人剪影，Icon 与 sidebar.panellist 注册保持', () => {
   const source = readFileSync(new URL('../client.js', import.meta.url), 'utf8')
   const iconSvg = readFileSync(new URL('../icon.svg', import.meta.url), 'utf8')

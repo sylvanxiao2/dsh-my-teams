@@ -624,6 +624,16 @@ function clampInt (value, min, max, fallback) {
   return Number.isInteger(n) && n >= min && n <= max ? n : fallback
 }
 
+/** 严格整数校验：仅接受范围内的整数或纯数字字符串，非法返回 null（不静默回退）。 */
+function strictInt (value, min, max) {
+  if (typeof value === 'number') return Number.isInteger(value) && value >= min && value <= max ? value : null
+  if (typeof value === 'string' && /^\s*\d+\s*$/.test(value)) {
+    const n = Number(value)
+    return n >= min && n <= max ? n : null
+  }
+  return null
+}
+
 function load () {
   try {
     const file = dataFile()
@@ -2038,9 +2048,22 @@ function applyTeamAction (body) {
 
     case 'update_policy': {
       const p = { ...state.policy }
-      if (body.maxAgents != null) p.maxAgents = clampInt(body.maxAgents, 1, 32, p.maxAgents)
-      if (body.maxConcurrent != null) p.maxConcurrent = clampInt(body.maxConcurrent, 1, 8, p.maxConcurrent)
-      if (body.budgetK != null) p.budgetK = clampInt(body.budgetK, 5, 1000, p.budgetK)
+      const has = (k) => Object.prototype.hasOwnProperty.call(body, k)
+      if (has('budgetK')) {
+        const budgetK = strictInt(body.budgetK, 5, 1000)
+        if (budgetK == null) return fail('预算上限需为 5–1000 的整数（单位 k token）。')
+        p.budgetK = budgetK
+      }
+      if (has('maxAgents')) {
+        const maxAgents = strictInt(body.maxAgents, 1, 32)
+        if (maxAgents == null) return fail('最大子 Agent 需为 1–32 的整数。')
+        p.maxAgents = maxAgents
+      }
+      if (has('maxConcurrent')) {
+        const maxConcurrent = strictInt(body.maxConcurrent, 1, 8)
+        if (maxConcurrent == null) return fail('最大并发需为 1–8 的整数。')
+        p.maxConcurrent = maxConcurrent
+      }
       if (body.methodologyPolicy != null && METHODOLOGY_POLICIES.includes(body.methodologyPolicy)) {
         p.methodologyPolicy = body.methodologyPolicy
       } else if (body.bindPlaybookByDefault != null) {

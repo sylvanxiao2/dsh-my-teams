@@ -70,6 +70,17 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * 预算上限校验：必须为 5–1000 的整数（单位 k token）。
+     * 返回 '' 表示合法，否则返回弹窗内展示的错误文案（不静默回退旧值）。
+     */
+    function budgetErrorOf (value) {
+      const msg = '预算上限需为 5–1000 的整数（单位 k token，如 100 = 100k token = 100,000 token）。'
+      if (value === '' || value == null) return msg
+      const n = typeof value === 'number' ? value : Number(String(value).trim())
+      return Number.isInteger(n) && n >= 5 && n <= 1000 ? '' : msg
+    }
+
+    /**
      * update_policy 仅在成功（res.ok===true）时用服务端 state 刷新数据与弹窗草稿；
      * 失败或并发冲突（res.ok===false）时必须保留用户正在编辑的草稿，不能用旧策略覆盖。
      * 其它 action 保持原有响应处理不变。
@@ -759,7 +770,8 @@ window.__ModuleLoader__.load({
               // 轮询只同步服务端新版本；策略弹窗打开时保留用户正在编辑的草稿，不能每 2.5 秒覆盖。
               if (!policyOpenRef.current) setPolicy(d.policy)
             }
-            setError('')
+            // 策略弹窗打开期间保留弹窗内的校验/保存错误，避免 2.5 秒轮询把错误提示清掉。
+            if (!policyOpenRef.current) setError('')
             return d
           })
           .catch((e) => setError(t('error') + ': ' + e.message))
@@ -934,6 +946,7 @@ window.__ModuleLoader__.load({
       }
 
       function openPolicy () {
+        setError('')
         setPolicy(Object.assign({}, p, { methodologyPolicy: policyValueOf(p), modelTiers: Object.assign({}, p.modelTiers || {}) }))
         policyOpenRef.current = true
         setPolicyOpen(true)
@@ -948,6 +961,8 @@ window.__ModuleLoader__.load({
 
       function savePolicy () {
         const d = policy || p
+        const budgetErr = budgetErrorOf(d.budgetK)
+        if (budgetErr) { setError(budgetErr); return }
         const policyValue = policyValueOf(d)
         const catalogReady = !!(models && models.ok && Array.isArray(models.routes) && models.routes.length)
         api('update_policy', {
@@ -1432,14 +1447,15 @@ window.__ModuleLoader__.load({
           h('div', { className: 'mtp-modal', onClick: (e) => e.stopPropagation() },
             h('h3', null, '模型与预算策略'),
             h('p', { className: 'desc' }, '主 Agent 在白名单内自主选择模型；三档映射从 DSH 实际模型目录中选择。Host 启用子 Agent 模型选择时按白名单校验，未启用时仅保存为偏好。'),
+            error && h('div', { className: 'mt3-err mtp-modal-err', role: 'alert' }, error),
             h('div', { className: 'mtp-field' },
               h('label', null, '运行护栏'),
               h('div', { className: 'mtp-row' },
                 '最大子 Agent', h('input', { type: 'number', min: 1, max: 32, value: d.maxAgents, onChange: (e) => setField('maxAgents', e.target.value) }),
                 '最大并发', h('input', { type: 'number', min: 1, max: 8, value: d.maxConcurrent, onChange: (e) => setField('maxConcurrent', e.target.value) }),
-                '预算上限', h('input', { type: 'number', min: 5, max: 1000, value: d.budgetK, onChange: (e) => setField('budgetK', e.target.value) }), 'k token'
+                '预算上限', h('input', { type: 'number', min: 5, max: 1000, step: 1, 'aria-label': '预算上限（单位 k token，范围 5–1000 的整数）', value: d.budgetK, onChange: (e) => setField('budgetK', e.target.value) }), 'k token'
               ),
-              h('div', { className: 'mtp-hint' }, '预算上限按 k token 计，保存后立即生效。受 DSH 原生限制：默认最大活跃子 Agent 8、最大递归深度 1（星形编队）。')
+              h('div', { className: 'mtp-hint' }, '预算上限范围 5–1000，单位 k token（如 100 = 100k token = 100,000 token），须为整数，保存后立即生效。受 DSH 原生限制：默认最大活跃子 Agent 8、最大递归深度 1（星形编队）。')
             ),
             h('div', { className: 'mtp-field' },
               h('div', { className: 'mtp-tier-head' },
