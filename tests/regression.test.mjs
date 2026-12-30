@@ -106,6 +106,20 @@ test('D-06: 选用此方法论打开新建弹窗并预选方法论', () => {
   assert.doesNotMatch(source, /onClick: \(\) => \{ setGoal\(''\); setChosenPb\(currentPb\.id\); setTab\('live'\) \}/)
 })
 
+test('ORCH-01: 协议要求并行委派、隔离历史空闲成员并如实上报状态', () => {
+  const prompt = promptText()
+  assert.match(prompt, /## 星阵 · 动态编队协议（v3\.6 · 自动启用）/)
+  assert.match(prompt, /复杂任务不得跳过编队由主 Agent 单独完成/)
+  assert.match(prompt, /必须并行委派（必须执行）/)
+  assert.match(prompt, /同一条助手消息中一次性发起所有可并行的 `subagent` 调用/)
+  assert.match(prompt, /禁止主 Agent 独自包揽全部实现而让子 Agent 空闲/)
+  assert.match(prompt, /历史成员不算本次团队/)
+  assert.match(prompt, /此前保留的「可续接」子 Agent 默认处于空闲，不是本次运行成员/)
+  assert.match(prompt, /状态如实上报/)
+  assert.match(prompt, /只有实际在执行的子 Agent 才可上报 `status:"running"`/)
+  assert.match(prompt, /所有可并行的独立子 Agent 必须在同一条助手消息内一次性发起，不得串行逐个创建/)
+})
+
 test.after(() => {
   server.close()
   rmSync(tmp, { recursive: true, force: true })

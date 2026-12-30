@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-my-teams",
-  "version": "3.5.0",
+  "version": "3.6.0",
   "private": true,
   "type": "module",
   "description": "星阵 (my-teams): automatic AI team orchestration in conversation without @mentions or team names; industry recognition, confirmed standards library, methodology playbooks, role-card composition and live observability.",
