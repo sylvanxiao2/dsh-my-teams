@@ -4,13 +4,13 @@
 | --- | --- |
 | 产品名称 | 星阵（my-teams） |
 | 插件包名 | `@local/dsh-my-teams` |
-| 文档版本 | v1.1（对应插件 v3.4.0，数据结构 schema v6） |
+| 文档版本 | v1.2（对应插件 v3.5.0，数据结构 schema v6） |
 | 更新日期 | 2026-12-30 |
 | 文档状态 | 当前实现基线说明 + 后续规划 |
 | 适用平台 | DeepSeek Harness（DSH）桌面端 Web GUI |
 | 事实来源 | `index.js`（Host 服务端）、`client.js`（客户端面板）、`prototype.html`（交互原型）、`README.md`、`~/.dsh/my-teams.json` 实际状态 |
 
-> 阅读约定：文中「已实现 / 当前行为」均可在 v3.4.0 代码中逐条对应；「目标要求 / 规划」表示尚未实现或仅部分实现。凡二者不一致处，统一收录在第 12 节「已知差距与风险」，避免把规划当成现有能力。
+> 阅读约定：文中「已实现 / 当前行为」均可在 v3.5.0 代码中逐条对应；「目标要求 / 规划」表示尚未实现或仅部分实现。凡二者不一致处，统一收录在第 12 节「已修复缺陷、实现边界与风险」，避免把规划当成现有能力。
 
 ---
 
@@ -35,7 +35,7 @@
 | G2 | 让编队「有方法」而非套模板 | 6 套内置方法论按目标关键词自动匹配；置信度不足时回退自由编队；用户可建自定义方法论 |
 | G3 | 让标准「先查库、再联网、后确认」 | 识别行业并命中标准库，或给出检索词；库外标准只能以草案进入待确认区，用户明确确认后才入库并写入角色卡 |
 | G4 | 让编队过程可见、可复盘 | 面板展示运行、子 Agent、任务、模型档位、token、决策日志与历史报告 |
-| G5 | 让用户能干预编队 | 运行中可记录插话干预（演示模式可真实改变演示编队）；真实干预的自动下发见第 12 节差距 |
+| G5 | 让用户能干预编队 | 演示模式插话即时改变演示编队；真实运行的干预进入待处理队列，在下一模型请求注入系统提示并由主 Agent 轮询、确认与调整（依赖主 Agent 遵循协议，见 D-16） |
 | G6 | 不破坏 v2 使用方式 | 静态名册、单队/多队激活、@团队/@成员复制、JSON 导入导出、恢复默认继续可用 |
 
 ### 2.2 非目标
@@ -77,7 +77,7 @@
 
 ### 5.1 范围
 
-**本期范围（v3.4.0 已实现）**
+**本期范围（v3.5.0 已实现）**
 
 - Host 侧：两条本地 HTTP 路由（状态读写 + 团队动作）、系统提示段注入、数据加载/归一化/持久化、标准与方法论匹配、角色卡合成、运行与名册动作处理。
 - Client 侧：左侧栏「星阵」入口与主面板，6 个标签页（实时编队、任务板、蓝图与历史、标准库、方法论库、静态名册）、右侧决策日志与干预区、4 类弹窗（新建团队运行、模型与预算、角色卡/提示词预览、运行报告、子 Agent 详情）。
@@ -101,7 +101,7 @@
    ├─ POST /plugins/my-teams/team  {action:"role_card"}       → 角色卡文本
    ├─ 原生 subagent 工具创建子 Agent（星形编队，不递归）
    ├─ 原生 team_task_* 管理任务板
-   └─ POST /plugins/my-teams/team  上报 start_run / report_agent / sync_tasks / log_decision / finish_run
+   └─ POST /plugins/my-teams/team  上报 start_run / report_agent / sync_tasks / log_decision / pending_interventions / ack_intervention / finish_run
                      │
                      ▼
           ~/.dsh/my-teams.json（schema v6，锁 + 临时文件原子替换）
@@ -210,14 +210,15 @@
 | FR-06-01 | `start_run` 必须提供目标（去除首尾空白后非空，≤600 字）；可指定 `playbookId`、`autoMatch`（默认 true）、`workspaceHint`、`industryId` | P0 | 已实现 |
 | FR-06-02 | `start_run` 未指定方法论且 `autoMatch !== false` 时自动匹配；未指定且 `bindPlaybookByDefault:true` 且自动匹配失败时拒绝；`autoMatch:false` 直接自由编队 | P0 | 已实现；显式指定方法论时不做自动匹配 |
 | FR-06-03 | 运行记录行业与标准状态：标准库命中 → `library`；未命中但存在与识别行业同名的待确认草案（或草案 `industries` 含该行业 id）→ `pending_confirmation`；否则 `none`；无识别行业时任何待确认草案都算相关。`standardIds` / `standardNames` 只记录标准库命中项，不包含待确认草案 | P0 | 已实现 |
-| FR-06-04 | 运行默认决策：绑定方法论时写匹配结论与置信度；自由编队时说明由主 Agent 实时决定并全员遵守宪法；启动时写两条系统日志（创建运行 + 行业/标准结论） | P1 | 已实现；显式指定方法论时 `confidence` 为 `null`，日志会出现「置信度 null」（已知缺陷 D-01） |
-| FR-06-05 | 新运行插入 `runs` 头部，最多保留 12 条；每次变更更新 `updatedAt` | P1 | 已实现；**不强制结束已有运行**，可同时存在多条 `running` |
+| FR-06-04 | 运行默认决策：自动匹配绑定时写匹配结论与置信度；用户显式指定方法论时写「用户指定方法论「名称」，按角色卡动态编队」且不含置信度；自由编队时说明由主 Agent 实时决定并全员遵守宪法；启动时写两条系统日志（创建运行 + 行业/标准结论） | P1 | 已实现（v3.5.0 修复 D-01）：运行记录 `playbookSource` 为 `user`/`matched`/`null`；仅 `typeof confidence === "number"` 时输出置信度，显式指定不再出现「置信度 null」 |
+| FR-06-05 | 新运行插入 `runs` 头部，最多保留 12 条；每次变更更新 `updatedAt`；同一会话可多次运行，目标实质变化时主 Agent 先 `finish_run` 再 `start_run` | P1 | 已实现；**服务端不强制结束已有运行**，仍可同时存在多条 `running`（多运行选择器未实现，见 D-07） |
 | FR-06-06 | `report_agent` 创建或更新子 Agent：按名称匹配；字段 name（必需）、role、task、model、effort、status、tokens、scopes、playbookId、runId；`decision` 可选更新当前决策 | P0 | 已实现；status 仅接受 planning/running/waiting/done/stopped，其余归 running；缺省 `runId` 取首个 `running` 运行；**不保存 `tier` 字段**，界面档位由 effort/model 推断（见 FR-08-05） |
 | FR-06-07 | 新建子 Agent 时检查数量上限 `policy.maxAgents`（硬上限，1–32，默认 8），达到上限拒绝并提示；更新已有成员不受该检查限制 | P0 | 已实现；创建/完成时写系统日志，`done` 仅在状态由非 done 变更为 done 时写完成日志 |
 | FR-06-08 | 提供 `sync_tasks` 用原生 `team_task_list` 快照整体替换任务镜像（首选），以及 `report_task` 单条新增/更新（兼容） | P0 | 已实现；`sync_tasks` 忽略无效项与重复 id，最多 80 条，`title||subject`、`blocked_by[]`→dep、`write_scopes[]`→scope；`report_task` 新增时超过 80 条失败，id 必填 |
 | FR-06-09 | 任务状态仅接受 pending/waiting/running/done，其余归 pending；字段截断：id/title 60/300，owner 60，model 120，dep 120，scope 160 | P1 | 已实现 |
-| FR-06-10 | `log_decision` 追加系统/用户日志（`kind:"user"` 仅当显式传入），可同时更新 `decision`；`intervene` 追加 `用户插话：<text>` 用户日志；日志最多保留最近 100 条，单条 ≤800 字 | P0 | 已实现；`intervene` 在无进行中运行时报错；提示语「将在下一轮注入主 Agent 上下文」当前并未实际注入（已知差距 D-02） |
-| FR-06-11 | `finish_run` 将运行标记为 `done`（默认）或 `stopped`（`status:"stopped"`），以 `summary` 或默认文案更新决策并追加日志；无运行可结束时失败 | P0 | 已实现；缺省 `runId` 取首个 `running` 运行 |
+| FR-06-10 | `log_decision` 追加系统/用户日志（`kind:"user"` 仅当显式传入），可同时更新 `decision`；`intervene` 追加 `用户插话：<text>` 用户日志并写入待处理干预队列；日志最多保留最近 100 条，单条 ≤800 字 | P0 | 已实现（v3.5.0 修复 D-02）：`intervene` 在无进行中运行时报错；成功时生成 `iv-…` 干预 id 入队（最多保留最近 20 条），返回 id 与「下一次模型请求注入」提示 |
+| FR-06-11 | `finish_run` 将运行标记为 `done`（默认）或 `stopped`（`status:"stopped"`），以 `summary` 或默认文案更新决策并追加日志，同时清空该运行的待处理干预队列；无运行可结束时失败 | P0 | 已实现；缺省 `runId` 取首个 `running` 运行 |
+| FR-06-14 | 待处理干预队列与动态调整协议：系统提示段每次生成时，若当前运行存在 `pendingInterventions`，必须追加「待处理的用户干预（最高优先级，必须执行）」清单（id、文本、提交时间）及「运行中动态调整」要求；提供只读 `pending_interventions` 查询与 `ack_intervention` 确认（按 id 或全部）；主 Agent 每完成一批子任务或到关键节点必须轮询，收到干预后重新规划并用 `report_agent`/`sync_tasks` 同步成员、模型与任务，完成后确认 | P0 | 已实现（v3.5.0）：`sectionText(current)` 动态读取当前运行队列；`pending_interventions` 属于只读动作不参与乐观并发冲突；`ack_intervention` 移除队列并追加「主 Agent 已确认处理用户干预」系统日志；`finish_run` 清理队列 |
 | FR-06-12 | `report_agent` 的 token 为自由文本（如 `3.2k`、`11.4k`、`2m` 不计 token）；面板统计时解析 k/m/纯数字 | P1 | 已实现于客户端 `parseTokenK()`：`m`×1000、无单位且 >1000 除以 1000、否则按原数；非数字按 0 |
 | FR-06-13 | 实际子 Agent 数量、并发、预算、模型路由由主 Agent 按协议遵守；插件只硬限制已上报的 `maxAgents` 与绑定策略 | P0 | 边界现状：`maxConcurrent`、`budgetK`、`modelTiers` 仅写入提示与界面，不做运行时强制（已知差距 D-03） |
 
@@ -245,7 +246,7 @@
 | FR-08-08 | 演示可播放 7 步脚本（每 1.45 秒一步）：拆解 5 任务→创建 analyst/architect/coder→验收 T1 并增补 qa→验收 T2→全部完成；过程中更新任务状态、日志与决策；结束后状态 done 并停止播放 | P0 | 已实现于 `demoAdvance()` |
 | FR-08-09 | 演示支持暂停/继续/重置；暂停保留当前步；重置在无真实运行时回到快照（paused），有真实运行时退出演示并重新加载 | P1 | 已实现 |
 | FR-08-10 | 演示模式干预可被脚本响应：「经济/便宜」→ 将 qa 模型改为 `deepseek-chat · low` 并同步 T5 模型、写响应日志；「安全」→ 首次增补 security 成员与 T6 任务（重复则提示已存在）；「暂停」→ 停止播放并暂停扩编；其他文本→记录并回复将结合当前编队处理 | P1 | 已实现于 `demoIntervene()`；仅演示本地状态，不写服务端 |
-| FR-08-11 | 真实运行干预：仅当存在 `running` 运行时可发送；调用 `intervene` 写入用户日志；无运行时报错「当前没有进行中的团队运行，无法发送干预。」 | P1 | 已实现；输入框禁用逻辑 `canIntervene = viewIsDemo || active.status==="running"`；实际仅记录日志（D-02） |
+| FR-08-11 | 真实运行干预：仅当存在 `running` 运行时可发送；调用 `intervene` 写入用户日志并进入待处理队列，返回干预 id 与注入说明；无运行时报错「当前没有进行中的团队运行，无法发送干预。」 | P1 | 已实现（v3.5.0 修复 D-02）；输入框禁用逻辑 `canIntervene = viewIsDemo || active.status==="running"`；主 Agent 是否实际调整编队取决于其遵循轮询与动态调整协议（残余边界见 D-16） |
 | FR-08-12 | 右侧常驻「编队决策日志」：按时间展示日志，用户日志高亮，自动滚动到底部；无日志显示空提示 | P0 | 已实现；`richText()` 仅将受控 `<code>`/`<b>` 转为 React 元素，其余按文本转义渲染 |
 | FR-08-13 | 状态每 2.5 秒轮询刷新；存在运行中时保持该轮询节奏（依赖运行中标志重建定时器）；请求禁用缓存 | P0 | 已实现：`fetch(ROUTE,{cache:"no-store"})`，`setInterval` 2500ms |
 | FR-08-14 | 页面顶部显示操作反馈消息（成功提示 2.2 秒左右）与错误提示条；持久化失败时显示「改动仅保存在内存」警告 | P1 | 已实现：`copied` 状态、`error`、`storage.ok === false` 提示 |
@@ -282,7 +283,7 @@
 | --- | --- | --- | --- |
 | FR-12-01 | 展示通用工作宪法（只读）与「自由编队同样适用」标签 | P0 | 已实现 |
 | FR-12-02 | 方法论列表以胶囊切换；展示当前方法论名称、描述、关键词、领域原则、验收清单、角色分工与档位、每个角色的「角色卡」按钮、整体「预览角色卡」按钮 | P0 | 已实现；默认选中 `ai-product-design`，若不存在则回退到列表第一项 |
-| FR-12-03 | 「选用此方法论」按钮目标为进入新建流程并携带当前方法论；「删除此自定义方法论」仅对非内置显示 | P1 | 部分实现：「选用此方法论」当前仅清空目标、设置 `chosenPb` 并切到实时编队，未打开新建弹窗，也无输入目标入口（已知缺陷 D-06）；删除已实现并在成功后回退选中 `software-engineering` |
+| FR-12-03 | 「选用此方法论」按钮目标为进入新建流程并携带当前方法论；「删除此自定义方法论」仅对非内置显示 | P1 | 已实现（v3.5.0 修复 D-06）：点击调用 `openNewTeam(currentPb.id)` 打开新建团队弹窗并预选该方法论，用户填写目标后启动；删除已实现并在成功后回退选中 `software-engineering` |
 | FR-12-04 | 新建自定义方法论表单：名称、id、描述、触发关键词（逗号分隔）、领域原则（每行一条）；保存后自动选中新方法论；名称为空或 id 为空时前端提示「请填写名称与 id。」 | P1 | 已实现；角色列表为空 |
 
 ### FR-13 静态名册（v2 兼容）
@@ -353,8 +354,8 @@
 3. 若库内未命中：主 Agent 用 `web_search` / `web_fetch` 检索权威标准，整理草案后 `propose_standard`，向用户展示并等待明确确认；用户确认后 `confirm_standard {draftId, confirmed:true}` 入库，才可写入角色卡。
 4. 主 Agent 调用 `match_playbook`（或由用户指定/选择自由编队），置信度不足时自由编队。
 5. 主 Agent 拆解任务 DAG，调用 `start_run` 启动本次运行并调用 `log_decision` 写入编队决策；随后在第一条用户可见回复开头输出 `星阵已启用 · 本次编队：N 名成员（角色1 / 角色2 / …）`（不能只写在内部思考里），再为每个子 Agent 调用 `role_card` 生成 prompt（宪法 + 方法论原则 + 适用标准 + 职责/交付物/DoD），通过原生 `subagent` 创建成员并显式传 `provider/model/reasoning_effort`。
-6. 通过原生 `team_task_create/list/update` 管理共享任务板，并用 `sync_tasks` 把快照同步到面板；关键节点调用 `start_run` / `report_agent` / `log_decision` / `finish_run` 上报。
-7. 用户在侧栏「星阵」实时查看编队；可在右侧输入干预（记录到日志，见 D-02），或在对话中直接向主 Agent 提出调整。
+6. 通过原生 `team_task_create/list/update` 管理共享任务板，并用 `sync_tasks` 把快照同步到面板；关键节点调用 `start_run` / `report_agent` / `log_decision` / `finish_run` 上报。每完成一批子任务或到关键节点调用 `pending_interventions` 检查用户干预；若目标调整或收到干预，重新规划并通过 `report_agent`（同名更新 / 新名增补 / `status:"stopped"` 缩编）与 `sync_tasks` 同步，随后调用 `ack_intervention` 确认。
+7. 用户在侧栏「星阵」实时查看编队；可在右侧输入干预：演示模式即时改变本地演示编队；真实运行调用 `intervene` 写入待处理队列，在下一次模型请求的系统提示中注入，并由主 Agent 轮询、执行与确认（残余边界见 D-16）。
 8. 完成后主 Agent 汇总产出并归档；用户可在「蓝图与历史 → 查看报告」复盘。
 9. 若本次为编程任务且编码与必要验证已完成，主 Agent 按「编程任务收尾」小节检查代码审查插件：未安装先询问是否安装并用它做只读审查；已安装且已启用时，仅当会话权限为完全权限（`danger-full-access`）或更高才直接调用 `codex_review_start`，权限较低或无法确认时先询问用户是否使用该插件做只读审查，明确同意后才调用。审查完成后汇报结论与 blocker/high 问题，不自动修复、提交、推送或合并。
 
@@ -540,8 +541,10 @@
 | 运行 | `sync_tasks` | `runId?`, `tasks:[{id,title\|subject,status?,owner?,model?,blocked_by?\|dep?,write_scopes?\|scope?}]` | 无运行或 tasks 非数组失败；整体替换任务镜像，最多 80 条，忽略重复/无效 id |
 | 运行 | `report_task` | `runId?`, `id`, `title?`, `status?`, `owner?`, `model?`, `dep?`, `scope?` | 缺 id 或无运行失败；新增超过 80 条失败；存在则合并更新 |
 | 运行 | `log_decision` | `runId?`, `text`, `kind?`, `decision?` | 缺 text 或无运行失败；`kind:"user"` 才记为用户日志 |
-| 运行 | `intervene` | `runId?`, `text`, `decision?` | 缺 text 失败；无进行中运行失败；写 `用户插话：text` 用户日志（当前不自动注入主 Agent） |
-| 运行 | `finish_run` | `runId?`, `summary?`, `status?` | 无运行失败；`status:"stopped"` 否则 done；更新 decision 并追加日志 |
+| 运行 | `intervene` | `runId?`, `text`, `decision?` | 缺 text 失败；无进行中运行失败；写 `用户插话：text` 用户日志并写入 `pendingInterventions`（保留最近 20 条），返回干预 id；下一次 `sectionText()` 生成时注入系统提示 |
+| 运行 | `pending_interventions` | `runId?` | 只读动作；返回 `{ok, message, runId, interventions, state}`；无进行中运行失败 |
+| 运行 | `ack_intervention` | `runId?`, `id?` | 按 id 或全部移除待处理干预，并为每条追加「主 Agent 已确认处理用户干预：text」系统日志；id 不存在失败 |
+| 运行 | `finish_run` | `runId?`, `summary?`, `status?` | 无运行失败；`status:"stopped"` 否则 done；更新 decision、追加日志并清空待处理干预队列 |
 | 策略 | `update_policy` | `maxAgents?`, `maxConcurrent?`, `budgetK?`, `bindPlaybookByDefault?`, `modelTiers?` | 非法值保留旧值；成功更新并返回状态 |
 | 方法论 | `save_playbook` | `playbook:{id,name,...}` | 缺 id/name 失败；内置 id 冲突失败；同 id 自定义覆盖；最多 20 |
 | 方法论 | `delete_playbook` | `id` | 从 `customPlaybooks` 移除；内置 id 无实际变化但返回成功 |
@@ -584,9 +587,9 @@
 | 运行归档完整率 | 有 `start_run` 且以 `finish_run` 收尾的运行 / 全部运行 | 提升 |
 | 预算偏差 | 运行上报 token / `budgetK` | 控制在约定范围 |
 
-当前实现无遥测上报，以上仅作为产品运营建议，不影响 v3.4.0 功能验收。
+当前实现无遥测上报，以上仅作为产品运营建议，不影响 v3.5.0 功能验收。
 
-### 11.2 v3.4.0 发布验收清单
+### 11.2 v3.5.0 发布验收清单
 
 - [ ] 侧栏「星阵」入口可见，点击打开面板，6 个标签与右侧日志/干预区渲染正常，样式无错乱。
 - [ ] 注入提示以「自动启用（最高优先级，无需用户触发）」开头，明确要求不得让用户 @ 或写出团队/成员/方法论名称；`panel.label`、面板标题与语言包 meta 均为「星阵」/「Star Formation」，内部包名、路由与数据文件名保持不变。
@@ -598,20 +601,23 @@
 - [ ] 草案提交、确认、驳回、删除全链路正确，内置标准不可删改，未确认草案不入库、不写入角色卡。
 - [ ] 方法论自动匹配示例结果与置信度正确；自定义方法论可保存、显示、删除；角色卡包含宪法/原则/标准/职责/交付物/DoD/档位。
 - [ ] 上报子 Agent 创建/更新、`maxAgents` 上限、`sync_tasks` 整体替换、`report_task` 兼容更新、日志截断与 `finish_run` 均正确。
+- [ ] 显式指定方法论启动运行：决策文案为「用户指定方法论「…」，按角色卡动态编队」，不含「null」；运行记录 `playbookSource:"user"`；自动匹配时 `playbookSource:"matched"` 且含置信度。
+- [ ] 真实运行干预：`intervene` 入队并返回 id；`pending_interventions` 可查询；`sectionText()` 在队列非空时包含「待处理的用户干预（最高优先级，必须执行）」与「运行中动态调整」；`ack_intervention` 后队列清空并留系统日志；`finish_run` 清空队列。
+- [ ] 方法论库点击「选用此方法论」打开新建团队弹窗并预选对应方法论，填写目标后可启动运行。
 - [ ] 静态名册激活/取消、单多队切换、导入导出、恢复默认（二次确认）正确，激活团队出现在注入提示。
 - [ ] 非本机 Origin / cross-site / 非本机 Host 被拒 403；非法 JSON 400；错误 Content-Type 415；未知 action 400；乐观并发冲突 409 且不改状态。
 - [ ] 状态文件 schema v6 正确落盘，`storage.ok` 正常；模拟写入失败时内存状态保留并显示警告。
 - [ ] `README.md` 与 `PRD.md`、`测试用例.md` 描述一致，无未标注的实现差距。
 
-## 12. 已知差距、缺陷与风险
+## 12. 已修复缺陷、实现边界与风险
 
-### 12.1 已知缺陷（建议修复）
+### 12.1 已修复缺陷（v3.5.0）
 
-| 编号 | 级别 | 描述 | 影响 | 建议 |
+| 编号 | 原级别 | 原问题 | 修复方案 | 回归验证 |
 | --- | --- | --- | --- | --- |
-| D-01 | P1 | 显式指定 `playbookId` 启动运行时 `confidence` 为 `null`，默认决策文案拼出「置信度 null」 | 运行日志/历史报告出现「null」，观感与可信度受损 | 显式指定时写「用户指定」或省略置信度描述；`normalizeRun` 允许 confidence 为 null 但决策文案需分支处理 |
-| D-02 | P0（能力差距） | 真实运行中 `intervene` 仅追加用户日志，提示语「将在下一轮注入主 Agent 上下文」并未实现；面板干预不改变真实运行 | 用户以为已调整编队，实际主 Agent 未收到 | 短期修正提示文案与 PRD/README 说明；中期把干预日志以「待处理用户指令」注入主 Agent 提示或由主 Agent 轮询消费 |
-| D-06 | P1 | 方法论库「选用此方法论」按钮只设置 `chosenPb` 并切到实时编队，不打开新建弹窗；实时编队也没有目标输入框，`startRun` 函数未被调用 | 该按钮无法完成「选用方法论启动」 | 改为打开新建团队弹窗并预选该方法论（复用 `openNewTeam(currentPb.id)`） |
+| D-01 | P1 | 显式指定 `playbookId` 启动运行时 `confidence` 为 `null`，默认决策文案拼出「置信度 null」 | `normalizeRun` 记录 `playbookSource`（`user`/`matched`）；`start_run` 区分显式指定与自动匹配，仅数值置信度才输出置信度，显式指定写「用户指定方法论「名称」，按角色卡动态编队」 | `tests/regression.test.mjs`「D-01 显式指定方法论」通过；`NEW-03`/`RUN-10` 转通过 |
+| D-02 | P0（能力差距） | 真实运行中 `intervene` 仅追加用户日志，提示语「将在下一轮注入主 Agent 上下文」并未实现；面板干预不改变真实运行 | 新增 `pendingInterventions` 队列（最多 20 条）；`intervene` 入队并返回 id；`sectionText()` 动态注入「待处理的用户干预（最高优先级，必须执行）」与「运行中动态调整」；新增只读 `pending_interventions` 与 `ack_intervention`；`finish_run` 清理队列；协议要求主 Agent 在关键节点轮询并同步成员/任务 | `tests/regression.test.mjs`「D-02 干预队列」通过（入队/提示词/查询/确认/清理）；`LIVE-14`/`RUN-06` 插件侧转通过；真实对话中的编队变化依赖主 Agent 遵循程度，端到端待复核（见 D-16） |
+| D-06 | P1 | 方法论库「选用此方法论」按钮只设置 `chosenPb` 并切到实时编队，不打开新建弹窗；实时编队也没有目标输入框，`startRun` 函数未被调用 | 「选用此方法论」改为调用 `openNewTeam(currentPb.id)`，打开新建团队弹窗并预选当前方法论，填写目标后启动 | `tests/regression.test.mjs`「D-06 选用方法论」源码契约通过（含 `openNewTeam` 写入 `newPb`、下拉 `value: newPb` 与选项列表）；真实界面走查 `PB-13` 待执行 |
 
 ### 12.2 实现边界与差距（非缺陷，但需明确告知）
 
@@ -629,14 +635,14 @@
 | D-13 | `report_agent` 的 `tokens` 为自由文本，面板按 `k/m/纯数字` 粗解析，非标准格式（如 `3,200 tokens`、`2m 05s`）可能解析为 0 或误计；`agentTime` 实际读取 `time` 或 `updatedAt`，而服务端仅写 `updatedAt` 为 `HH:MM:SS`，因此耗时通常显示 `—`；`report_agent` 不保存 `tier`，无法通过上报显式指定档位 | 统计仅供估算，不是精确计费数据；档位只能由 effort/model 推断 |
 | D-14 | `role_card` 显式 `standardIds` 时仍会附加 `goal` 自动匹配命中的标准；无法仅用指定标准 | 可能引入用户未预期的标准条目，调用方可省略 `goal` 规避 |
 | D-15 | 原型中的「恢复默认」会重置整个状态（含标准/方法论/运行），面板确认文案已说明 | 数据丢失风险，测试与使用前应备份 `~/.dsh/my-teams.json` |
+| D-16 | 真实干预链路仍依赖主 Agent 遵循协议：插件已把干预注入系统提示段并提供轮询/确认动作，但 DSH 宿主是否在运行中的下一次模型请求重新生成动态提示段、以及主 Agent 是否按协议轮询并真正调整成员/任务，未做端到端强验证 | 若主 Agent 未轮询，干预可能延迟到下一轮用户消息才生效；面板显示「待处理」不等于已改变编队。后续可考虑宿主侧主动唤醒/推送机制 |
 
 ### 12.3 后续路线建议
 
 | 优先级 | 事项 |
 | --- | --- |
-| P0 | 修复 D-01、D-02（至少先修正误导文案并明确边界）、D-06 |
-| P0 | 为 `index.js` 抽取纯函数单元测试与 HTTP 集成测试（见《测试用例.md》），纳入 CI |
-| P1 | 真实干预下发链路：干预日志 → 主 Agent 下一轮上下文/轮询协议；运行中「结束本次」与多运行选择器 |
+| P0 | 为 `index.js` 扩充纯函数单元测试与 HTTP 集成测试（当前已有 `tests/regression.test.mjs` 4 条），纳入 CI |
+| P1 | 验证并加固真实干预的端到端链路（D-16）：宿主运行中提示段刷新/主动唤醒，主 Agent 轮询执行与确认；运行中「结束本次」与多运行选择器 |
 | P1 | 护栏硬化：`maxConcurrent`、`budgetK` 超限提示或阻断；上报 token 统一格式 |
 | P1 | 自定义方法论角色编辑 UI；静态名册创建/编辑表单；删除二次确认与国际化补全 |
 | P2 | 运行报告导出/沉淀为模板；任务板筛选与搜索；多演示脚本；埋点与指标看板 |
@@ -644,4 +650,4 @@
 
 ---
 
-*本文档基于 2026-12-30 的 v3.4.0 代码与实测状态编写。代码变更后应同步更新第 6、8、9、12 节及对应测试用例。*
+*本文档基于 2026-12-30 的 v3.5.0 代码与实测状态编写。代码变更后应同步更新第 6、8、9、12 节及对应测试用例。*

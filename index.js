@@ -451,11 +451,17 @@ function normalizeRun (raw) {
     standardNames: (Array.isArray(raw.standardNames) ? raw.standardNames : []).map((x) => clip(x, 160)).filter(Boolean).slice(0, 12),
     standardStatus: ['library', 'pending_confirmation', 'none'].includes(raw.standardStatus) ? raw.standardStatus : 'none',
     confidence: typeof raw.confidence === 'number' ? raw.confidence : null,
+    playbookSource: ['user', 'matched'].includes(raw.playbookSource) ? raw.playbookSource : null,
     status: ['running', 'done', 'stopped'].includes(raw.status) ? raw.status : 'running',
     decision: clip(raw.decision, 500),
     agents: Array.isArray(raw.agents) ? raw.agents.slice(0, 40) : [],
     tasks: Array.isArray(raw.tasks) ? raw.tasks.slice(0, 120) : [],
     logs: Array.isArray(raw.logs) ? raw.logs.slice(-100) : [],
+    pendingInterventions: (Array.isArray(raw.pendingInterventions) ? raw.pendingInterventions : []).slice(-20).map((x) => ({
+      id: clip(x?.id, 80),
+      text: clip(x?.text, LIMITS.log),
+      createdAt: x?.createdAt || stamp()
+    })).filter((x) => x.id && x.text),
     createdAt: raw.createdAt || stamp(),
     updatedAt: raw.updatedAt || stamp()
   }
@@ -829,7 +835,7 @@ function sectionText (current = state) {
   const teams = activeTeams(current)
   const p = current.policy
   const lines = [
-    '## 星阵 · 动态编队协议（v3.4 · 自动启用）',
+    '## 星阵 · 动态编队协议（v3.5 · 自动启用）',
     '',
     '### 自动启用（最高优先级，无需用户触发）',
     '- 本协议对本会话中用户的每一次请求默认自动生效。主 Agent 必须自行完成行业识别、标准匹配、方法论选择、任务拆解、成员命名与编队执行；**不得要求用户 @ 团队或成员、写出团队名称、成员名称、方法论名称，也不得要求用户先手动开启、选择或配置任何内容**。',
@@ -855,7 +861,8 @@ function sectionText (current = state) {
     '4. 按任务并行度实时决定子 Agent 数量与分工，通过原生 `subagent` 工具创建，显式传入 `provider` / `model` / `reasoning_effort`；可用 `list_subagent_models` 查询当前可用路由。',
     '5. 每个子 Agent 的 prompt 必须包含角色卡：通用宪法 + 所选方法论原则 + 已确认的适用标准 + 该角色职责 + 交付物 + 完成定义（DoD）；可用 `role_card` 动作生成（`standardIds` 可指定标准）。',
     '6. 以 DSH 共享任务板（team_task_create/list/get/update）为任务唯一事实来源派发与验收任务，每个成员任务绑定负责人、模型与写范围；任务状态变更后调用 `sync_tasks`（传 `team_task_list` 的快照数组）同步到「星阵」面板，插件面板只是该任务板的只读镜像，不要再手工维护第二套任务 id。',
-    '7. 运行中持续监控状态，按需增补/缩编或调整模型；完成后汇总产出并归档运行记录。',
+    '7. 运行中持续监控状态，按需增补/缩编或调整模型；每完成一批子任务或到关键节点，调用 `pending_interventions` 检查用户是否通过面板插话，有则优先执行并调用 `ack_intervention` 确认；完成后汇总产出并归档运行记录。',
+    '8. 同一会话可进行多次运行：目标发生实质变化时，先调用 `finish_run` 归档当前运行，再调用 `start_run` 创建新运行；同一运行内目标调整或收到用户干预时，必须重新规划并用 `report_agent` / `sync_tasks` 同步增删成员、调整模型与任务，不能只改日志。',
     '',
     `### 运行护栏：最大子 Agent ${p.maxAgents}（服务端硬上限）· 建议最大并发 ${p.maxConcurrent} · 预算参考 ${p.budgetK}k token · 默认${p.bindPlaybookByDefault ? '绑定方法论（必选 playbookId）' : '自由编队（不强制绑定方法论）'}`,
     `模型档位：强推理=${p.modelTiers.strong}；标准=${p.modelTiers.standard}；经济=${p.modelTiers.economy}。规划/架构/终审用强推理，批量执行/验证用经济档。`,
@@ -873,6 +880,23 @@ function sectionText (current = state) {
   for (const s of allStandards(current)) {
     lines.push(`- ${s.id} · ${s.code ? s.code + ' ' : ''}${s.name}｜行业：${s.industry || '通用'}${s.url ? `｜来源：${s.url}` : ''}`)
   }
+  const interventionRun = currentRun(current)
+  if (interventionRun && Array.isArray(interventionRun.pendingInterventions) && interventionRun.pendingInterventions.length) {
+    lines.push(
+      '',
+      '### 待处理的用户干预（最高优先级，必须执行）',
+      `用户通过「星阵」面板对当前运行（${interventionRun.id} · ${interventionRun.goal}）提交了以下干预。你必须在下一步行动中优先执行，并在用户可见回复中说明如何调整编队、模型或任务；落实后调用 POST ${ROUTE_TEAM} 的 ack_intervention 标记完成：`
+    )
+    for (const iv of interventionRun.pendingInterventions) {
+      lines.push(`- [${iv.id}] ${iv.text}（提交时间 ${iv.createdAt}）`)
+    }
+    lines.push(
+      '',
+      '### 运行中动态调整（与干预配套）',
+      '- 收到干预或发现目标/约束变化时，立即重新规划：用 report_agent 同名更新已有成员、新名增补成员、status:"stopped" 缩编成员，并调用 log_decision 记录调整原因。',
+      '- 不得只在日志里记录而不调整实际编队；完成后必须调用 ack_intervention。'
+    )
+  }
   lines.push(
     '',
     '### 编队状态上报（让「星阵」面板实时显示每个 Agent 的状态、任务与模型）',
@@ -881,7 +905,7 @@ function sectionText (current = state) {
     '- `{"action":"report_agent","name":"...","role":"...","task":"...","model":"...","effort":"...","status":"running|waiting|done|stopped","tokens":"...","scopes":"..."}` 创建或更新子 Agent；',
     '- `{"action":"sync_tasks","tasks":[...]}` 用 `team_task_list` 的完整快照同步镜像任务板（首选；也兼容单条 `report_task` 更新）；',
     '- `{"action":"propose_standard","standard":{...}}` 把库外检索到的标准草案提交用户待确认；`{"action":"confirm_standard","draftId":"...","confirmed":true}` 用户明确确认后按草案 id 入库；',
-    '- `{"action":"log_decision","text":"..."}` 记录编队决策；`{"action":"intervene","text":"..."}` 记录用户干预；`{"action":"finish_run","summary":"..."}` 结束运行。',
+    '- `{"action":"log_decision","text":"..."}` 记录编队决策；`{"action":"intervene","text":"..."}` 记录用户干预（写入待处理队列，下一次模型请求的提示词会注入）；`{"action":"pending_interventions"}` 查询待处理干预；`{"action":"ack_intervention","id":"..."}` 确认已落实；`{"action":"finish_run","summary":"..."}` 结束运行。',
     '<GUI端口> 取本场对话已知的 GUI 地址端口；若不确定，先 curl -s http://127.0.0.1:<GUI端口>' + ROUTE + ' 探测。'
   )
   if (teams.length) {
@@ -1077,7 +1101,7 @@ function applyTeamAction (body) {
   const action = String(body.action ?? '').trim()
   const ok = (message, extra) => ({ ok: true, message, state: extra ?? stateView() })
   const fail = (message) => ({ ok: false, message, state: stateView() })
-  const READ_ACTIONS = new Set(['list', 'preview', 'v3', 'match_playbook', 'match_standard', 'role_card'])
+  const READ_ACTIONS = new Set(['list', 'preview', 'v3', 'match_playbook', 'match_standard', 'role_card', 'pending_interventions'])
   if (body.baseUpdatedAt != null && !READ_ACTIONS.has(action) && body.baseUpdatedAt !== state.updatedAt) {
     return { ok: false, conflict: true, message: '配置已在别处更新，请刷新后再操作。', state: stateView() }
   }
@@ -1189,9 +1213,10 @@ function applyTeamAction (body) {
       if (!goal) return fail('缺少目标 goal。')
       let pb = body.playbookId ? findPlaybook(body.playbookId) : null
       let confidence = null
+      let playbookSource = pb ? 'user' : null
       if (!pb && body.autoMatch !== false) {
         const m = matchPlaybook(goal, body.workspaceHint)
-        if (m.playbook) { pb = m.playbook; confidence = m.confidence }
+        if (m.playbook) { pb = m.playbook; confidence = m.confidence; playbookSource = 'matched' }
       }
       if (!pb && state.policy.bindPlaybookByDefault) {
         return fail('当前策略要求每次运行绑定方法论，请先选择 playbookId 或在「策略设置」中改为自由编队。')
@@ -1212,9 +1237,12 @@ function applyTeamAction (body) {
         standardNames: std.standards.map((s) => s.code ? `${s.code} ${s.name}` : s.name),
         standardStatus,
         confidence,
+        playbookSource: pb ? playbookSource : null,
         status: 'running',
         decision: pb
-          ? `匹配方法论「${pb.name}」（置信度 ${confidence}），按角色卡动态编队。`
+          ? (typeof confidence === 'number'
+              ? `匹配方法论「${pb.name}」（置信度 ${confidence}），按角色卡动态编队。`
+              : `用户指定方法论「${pb.name}」，按角色卡动态编队。`)
           : '自由编队：主 Agent 按目标实时决定子 Agent 数量、分工与模型，全员遵守通用工作宪法。',
         agents: [], tasks: [], logs: [],
         createdAt: stamp(), updatedAt: stamp()
@@ -1333,16 +1361,50 @@ function applyTeamAction (body) {
       const text = clip(body.text, LIMITS.log)
       if (!text) return fail('缺少干预内容 text。')
       if (!run) return fail('没有进行中的团队运行，无法记录干预。')
+      const item = {
+        id: `iv-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+        text,
+        createdAt: stamp()
+      }
+      run.pendingInterventions = [...(run.pendingInterventions || []), item].slice(-20)
       appendLog(run, `用户插话：${text}`, 'user')
       if (body.decision) run.decision = clip(body.decision, 500)
       const next = commit({ ...state, runs: state.runs.map((r) => r.id === run.id ? run : r) })
-      return ok('干预已记录，将在下一轮注入主 Agent 上下文。', stateView(next))
+      return ok(`干预已加入待处理队列（${item.id}），将在主 Agent 下一次模型请求的提示词中注入；主 Agent 落实后调用 ack_intervention 标记完成。`, stateView(next))
+    }
+
+    case 'pending_interventions': {
+      const run = body.runId ? state.runs.find((r) => r.id === body.runId) : currentRun()
+      if (!run) return { ok: true, message: '当前没有进行中的团队运行。', runId: null, interventions: [], state: stateView() }
+      const interventions = Array.isArray(run.pendingInterventions) ? run.pendingInterventions : []
+      return {
+        ok: true,
+        message: interventions.length ? `当前有 ${interventions.length} 条待处理的用户干预。` : '当前没有待处理的用户干预。',
+        runId: run.id,
+        interventions,
+        state: stateView()
+      }
+    }
+
+    case 'ack_intervention': {
+      const run = body.runId ? state.runs.find((r) => r.id === body.runId) : currentRun()
+      if (!run) return fail('没有进行中的团队运行，无法确认干预。')
+      const list = Array.isArray(run.pendingInterventions) ? run.pendingInterventions : []
+      if (!list.length) return ok('当前没有待处理的用户干预。')
+      const id = clip(body.id, 80)
+      if (id && !list.some((x) => x.id === id)) return fail(`未找到待处理的用户干预 ${id}。`)
+      const removed = id ? list.filter((x) => x.id === id) : list
+      run.pendingInterventions = id ? list.filter((x) => x.id !== id) : []
+      for (const iv of removed) appendLog(run, `主 Agent 已确认处理用户干预：${iv.text}`, 'system')
+      const next = commit({ ...state, runs: state.runs.map((r) => r.id === run.id ? run : r) })
+      return ok(`已确认处理 ${removed.length} 条用户干预。`, stateView(next))
     }
 
     case 'finish_run': {
       const run = body.runId ? state.runs.find((r) => r.id === body.runId) : currentRun()
       if (!run) return fail('没有进行中的团队运行。')
       run.status = body.status === 'stopped' ? 'stopped' : 'done'
+      run.pendingInterventions = []
       run.decision = clip(body.summary, 500) || (run.status === 'done' ? '编队完成，运行已归档。' : '团队运行已停止。')
       appendLog(run, run.decision, 'system')
       const next = commit({ ...state, runs: state.runs.map((r) => r.id === run.id ? run : r) })

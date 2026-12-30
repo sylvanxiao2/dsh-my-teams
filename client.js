@@ -1351,7 +1351,7 @@ window.__ModuleLoader__.load({
                 h('h3', { style: { fontSize: 15 } }, currentPb.name),
                 h('div', { className: 'mt3-bar' },
                   h('button', { className: 'mt3-btn sm ghost', onClick: () => openRoleCard(currentPb, currentPb.roles[0] && currentPb.roles[0].name) }, '预览角色卡'),
-                  h('button', { className: 'mt3-btn sm primary', disabled: busy, onClick: () => { setGoal(''); setChosenPb(currentPb.id); setTab('live') } }, '选用此方法论')
+                  h('button', { className: 'mt3-btn sm primary', disabled: busy, onClick: () => { setChosenPb(currentPb.id); openNewTeam(currentPb.id) } }, '选用此方法论')
                 )
               ),
               h('p', { className: 'mt3-sub', style: { margin: '6px 0 12px' } }, currentPb.description),
