@@ -1164,7 +1164,9 @@ function observeToolOutcome (exec, result) {
     if (delegationScheduling.events.length > 50) delegationScheduling.events.shift()
     return
   }
-  const failed = result && typeof result === 'object' && (result.isError === true || result.ok === false || result.is_error === true)
+  // 与 looksLikeRateLimit 使用同一失败判定：仅 result.error 的普通错误也属于失败，
+  // 不能清除仍有效的 429 冷却；只有明确成功（非失败）或冷却过期才清除。
+  const failed = result && typeof result === 'object' && (result.isError === true || result.ok === false || result.error !== undefined || result.is_error === true)
   if (!failed && key !== '(default)') delegationScheduling.cooldowns.delete(key)
 }
 

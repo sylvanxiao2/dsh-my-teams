@@ -558,6 +558,65 @@ test('GATE-09: 429 感知调度：结果失败 429 记录冷却、不重复唤�
   mod.resetDelegationScheduling()
 })
 
+test('GATE-10: 429 冷却不被普通错误（result.error）清除；成功或过期后才清除', async () => {
+  mod.resetDelegationScheduling()
+  mod.pruneDelegationReadiness(0)
+  assert.match(await rootExecute({ action: 'start_run', goal: '429 普通错误不清除冷却测试' }), /星阵上报成功/)
+  const observe = resultHandlers[0]
+  const exec = { name: 'subagent', arguments: { name: 'worker-err' }, agent: rootAgent, callId: 'rate-err-1' }
+
+  // 先以 HTTP 429 建立 60 秒冷却
+  observe(exec, { isError: true, content: [{ type: 'text', text: 'HTTP 429 Too Many Requests: rate limit exceeded' }] })
+  let snap = mod.schedulingSnapshot()
+  assert.equal(snap.cooldowns.length, 1)
+  assert.equal(snap.cooldowns[0].agent, 'worker-err')
+  const retryAt = snap.cooldowns[0].retryAt
+
+  // 同 target 随后返回普通错误（含 result.error，非 429）：不得清除仍然有效的冷却
+  observe(exec, {
+    isError: true,
+    error: { message: 'timeout after 30s' },
+    content: [{ type: 'text', text: 'timeout after 30s' }]
+  })
+  snap = mod.schedulingSnapshot()
+  assert.equal(snap.cooldowns.length, 1, '普通 error 不得清除 429 冷却')
+  assert.equal(snap.cooldowns[0].agent, 'worker-err')
+  assert.equal(snap.cooldowns[0].retryAt, retryAt)
+
+  // 仅带 result.error、无 content 的普通失败同样不清除冷却
+  observe(exec, { error: 'tool execution failed: ECONNRESET' })
+  snap = mod.schedulingSnapshot()
+  assert.equal(snap.cooldowns.length, 1, '仅 result.error 的普通失败不得清除 429 冷却')
+  assert.equal(snap.cooldowns[0].retryAt, retryAt)
+
+  // 冷却期内重复唤醒仍被拒绝
+  const blocked = await decide('subagent', rootAgent, { name: 'worker-err' })
+  assert.equal(blocked.decision.kind, 'deny')
+  assert.equal(blocked.decision.info.code, 'MY_TEAMS_RATE_LIMIT_COOLDOWN')
+
+  // 过期后清理：时间推进到冷却结束之后，snapshot 清理并放行
+  const origNow = Date.now
+  try {
+    Date.now = () => origNow() + 61_000
+    snap = mod.schedulingSnapshot()
+    assert.equal(snap.cooldowns.length, 0, '过期冷却应被清理')
+    const allowed = await decide('subagent', rootAgent, { name: 'worker-err' })
+    assert.equal(allowed.decision.kind, 'allow')
+  } finally {
+    Date.now = origNow
+  }
+
+  // 成功结果仍保持原有恢复语义：清除该 target 的有效冷却
+  observe(exec, { isError: true, error: 'HTTP 429', content: [{ type: 'text', text: '429 rate limit' }] })
+  assert.equal(mod.schedulingSnapshot().cooldowns.length, 1)
+  observe(exec, { isError: false, ok: true, content: [{ type: 'text', text: 'done' }] })
+  assert.equal(mod.schedulingSnapshot().cooldowns.length, 0, '成功结果应清除冷却')
+
+  await rootExecute({ action: 'report_agent', name: 'worker-err', role: 'coder', status: 'done' })
+  await rootExecute({ action: 'finish_run', summary: '429 普通错误测试完成' })
+  mod.resetDelegationScheduling()
+})
+
 test('PANEL-01: 面板区分本次运行成员与历史成员并显示 0 子 Agent 告警（兼容旧 state）', () => {
   const source = readFileSync(new URL('../client.js', import.meta.url), 'utf8')
   assert.match(source, /本次运行成员/)
