@@ -1,9 +1,12 @@
 {
-  "name": "@local/dsh-my-teams",
-  "version": "3.4.0",
+  "name": "@local/dsh-xingzhen",
+  "version": "3.10.0",
   "private": true,
   "type": "module",
-  "description": "星阵 (my-teams): automatic AI team orchestration in conversation without @mentions or team names; industry recognition, confirmed standards library, methodology playbooks, role-card composition and live observability.",
+  "scripts": {
+    "test": "node --test tests/regression.test.mjs tests/delegation-gate.test.mjs"
+  },
+  "description": "星阵 (xingzhen): automatic AI team orchestration in conversation without @mentions or team names; industry recognition, confirmed standards library, methodology playbooks, role-card composition and live observability.",
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",

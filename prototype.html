@@ -154,6 +154,11 @@
   .model-tag .tier{font-family:-apple-system,"PingFang SC",sans-serif;font-size:10px;color:var(--purple);background:var(--purple-soft);padding:1px 5px;border-radius:4px}
   .model-tag .tier.eco{color:#0b8062;background:var(--accent-soft)}
   .model-tag .tier.std{color:var(--blue);background:var(--blue-soft)}
+  .agent-pref-row{display:flex;align-items:center;gap:7px;margin-top:7px;font-size:11px;color:var(--text-3)}
+  .agent-pref-row .pref-label{font-weight:600;color:var(--text-2)}
+  .agent-pref-row .pref-note{margin-left:auto;color:var(--text-3)}
+  .agent-pref-select{font:inherit;font-size:11px;color:var(--text);background:#fff;border:1px solid var(--line);border-radius:6px;padding:3px 6px;cursor:pointer}
+  .agent-pref-select:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 2px var(--accent-soft)}
   .stat{margin-left:auto;font-size:11px;color:var(--text-3);font-variant-numeric:tabular-nums;white-space:nowrap}
   .progress{height:4px;background:var(--gray-soft);border-radius:4px;margin-top:11px;overflow:hidden}
   .progress i{display:block;height:100%;border-radius:4px;background:var(--accent);transition:width .4s}
@@ -271,6 +276,25 @@
   .tier-row{display:flex;align-items:center;gap:8px;margin-bottom:7px;font-size:12px}
   .tier-row .name{width:74px;color:var(--text-2);flex:none}
   .tier-row select{flex:1;min-width:0}
+  .route-check{margin-top:8px;padding:8px 10px;border-radius:8px;border:1px solid var(--line);background:var(--soft);font-size:11px;line-height:1.55;color:var(--text-2)}
+  .route-check b{display:block;margin-bottom:3px;font-size:11px}
+  .route-check.ok{background:var(--accent-soft);border-color:#b8e6d8;color:#0b8062}
+  .route-check.warn{background:var(--red-soft);border-color:#f3c6c6;color:var(--red)}
+  .route-check ul{margin:2px 0 4px;padding-left:16px}
+  .route-check small{display:block;margin-top:4px;color:var(--text-3);font-size:10px}
+  .pref-row{display:flex;align-items:center;gap:10px;padding:6px 0;border-bottom:1px dashed var(--line);font-size:12px}
+  .pref-row:last-child{border-bottom:0}
+  .pref-row .who{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+  .pref-row .who small{font-size:10px;color:var(--text-3)}
+  .pref-row select{width:150px;flex:none}
+  .scope-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 10px;margin-top:8px}
+  .scope-opt{display:flex;align-items:center;gap:7px;padding:6px 8px;border:1px solid var(--line);border-radius:7px;background:#fff;font-size:11px;cursor:pointer}
+  .scope-opt.disabled{opacity:.55;cursor:not-allowed;background:var(--soft)}
+  .scope-opt b{display:block;font-weight:600;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:10.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .scope-opt small{display:block;font-size:10px;color:var(--text-3)}
+  .scope-opt input{flex:none;accent-color:var(--blue)}
+  .policy-tools{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:8px}
+  .agent-pref-select{border:1px solid var(--line-strong);border-radius:7px;padding:5px 8px;font-size:12px;background:#fff;outline:none}
   .modal-foot{display:flex;justify-content:flex-end;gap:8px;margin-top:18px;flex-wrap:wrap}
   .modal .close-x{float:right;border:0;background:none;color:var(--text-3);font-size:18px;line-height:1;padding:0 2px;margin:-2px -4px 0 0}
   .modal .close-x:hover{color:var(--text)}
@@ -514,6 +538,8 @@
           </div>
           <div class="quick">
             <button class="chip" data-quick="测试改用经济模型">测试改用经济模型</button>
+            <button class="chip" data-quick="代码改用强推理档">代码改用强推理</button>
+            <button class="chip" data-quick="架构改用标准档">架构改用标准</button>
             <button class="chip" data-quick="再加一个安全审查 Agent">加安全审查</button>
             <button class="chip" data-quick="暂停新增 Agent">暂停扩编</button>
             <button class="chip" data-quick="恢复新增 Agent">恢复扩编</button>
@@ -526,10 +552,10 @@
 
 <!-- 模型与预算策略弹窗 -->
 <div class="mask" id="policyMask">
-  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="policyTitle">
+  <div class="modal wide" role="dialog" aria-modal="true" aria-labelledby="policyTitle">
     <button class="close-x" data-close="policyMask" aria-label="关闭">×</button>
     <h3 id="policyTitle">模型与预算策略</h3>
-    <div class="desc">主 Agent 在白名单内自主选择模型；档位映射可由用户覆盖，修改即时作用于下一次运行。</div>
+    <div class="desc">主 Agent 只在实际可用路由内选择模型；档位映射保存前由 <code>list_subagent_models</code> 校验可用性。角色 / 成员偏好只指定档位，不绑定精确模型 ID；保存后即时作用于下一次派发与当前运行。</div>
     <div class="field"><label>运行护栏</label>
       <div class="row">
         <span>最大子 Agent <input type="number" id="cfgMax" value="8" min="1" max="32"></span>
@@ -538,11 +564,39 @@
       </div>
       <div class="hint">受 DSH 原生限制：默认最大活跃子 Agent 8、最大递归深度 1（星形编队）。</div>
     </div>
-    <div class="field"><label>模型档位映射（可选）</label>
-      <div class="tier-row"><span class="name">强推理档</span><select id="tierReasoner"><option>deepseek-reasoner · high</option><option>claude-sonnet · high</option><option>gpt-5 · high</option></select></div>
-      <div class="tier-row"><span class="name">标准档</span><select id="tierChat"><option>deepseek-chat · medium</option><option>gpt-4o</option><option>claude-sonnet · medium</option></select></div>
-      <div class="tier-row"><span class="name">经济档</span><select id="tierEco"><option>deepseek-chat · low</option><option>gpt-4o-mini</option><option>deepseek-chat · off</option></select></div>
-      <div class="hint">主 Agent 也可直接通过 list_subagent_models 读取当前可用路由，不受档位限制。</div>
+    <div class="field"><label>全局三档映射（保留，需通过可用性校验）</label>
+      <div class="tier-row"><span class="name">强推理档</span><select id="tierReasoner"></select></div>
+      <div class="tier-row"><span class="name">标准档</span><select id="tierChat"></select></div>
+      <div class="tier-row"><span class="name">经济档</span><select id="tierEco"></select></div>
+      <div class="policy-tools">
+        <div class="hint" style="margin:0">路由列表来自 <code>list_subagent_models</code>（原型模拟）；不可用路由会标注并禁止选择。</div>
+        <button class="btn sm" type="button" id="btnRecheckRoutes">↻ 重新校验</button>
+      </div>
+      <div class="route-check" id="routeCheck"></div>
+    </div>
+    <div class="field"><label>允许 / 禁用的模型范围</label>
+      <div class="seg" id="scopeMode">
+        <button type="button" class="seg-btn" data-scope-mode="all">不限制</button>
+        <button type="button" class="seg-btn" data-scope-mode="allow">仅允许勾选</button>
+        <button type="button" class="seg-btn" data-scope-mode="deny">禁用勾选</button>
+      </div>
+      <div class="scope-grid" id="modelScopeList"></div>
+      <div class="hint">用于成本敏感或合规场景：只允许指定模型，或禁用指定模型；保存时会校验三档映射与当前模型范围是否冲突。</div>
+    </div>
+    <div class="field"><label>按角色 / 成员的档位偏好</label>
+      <div class="hint" style="margin:0 0 6px">自动 = 沿用方法论建议档位；显式选择后只改档位，不绑定精确模型 ID。成员级偏好（在子 Agent 详情中设置）优先于角色偏好；最终由主 Agent 执行并上报实际路由。</div>
+      <div id="rolePrefsList"></div>
+    </div>
+    <div class="field"><label>预算护栏</label>
+      <div class="row">
+        <span>预警阈值 <input type="number" id="cfgWarnAt" value="80" min="10" max="100"> %</span>
+        <span>达到 100% 时 <select id="cfgBudgetAction">
+          <option value="warn">仅提示</option>
+          <option value="pause">暂停新增成员</option>
+          <option value="stop">停止运行</option>
+        </select></span>
+      </div>
+      <div class="hint">预算按已上报 token 估算。达到预警阈值记录告警；达到 100% 时按所选动作处理，并在决策日志中留痕。原型在演示中模拟，真实插件由主 Agent 执行并上报。</div>
     </div>
     <div class="field"><label for="cfgDefaultMethod">默认方法论策略</label>
       <select id="cfgDefaultMethod" style="width:100%"></select>
@@ -654,6 +708,32 @@ const MODELS = {
   chat:     { id:'deepseek-chat',     effort:'medium', tier:'标准',   label:'deepseek-chat · medium',     cls:'std' },
   eco:      { id:'deepseek-chat',     effort:'low',    tier:'经济',   label:'deepseek-chat · low',        cls:'eco' }
 };
+
+/* 模拟 list_subagent_models 返回的实际路由目录：available=false 的路由不可选 */
+const ROUTE_CATALOG = [
+  { label:'deepseek-reasoner · high', model:'deepseek-reasoner', effort:'high',   provider:'deepseek', available:true },
+  { label:'deepseek-chat · medium',   model:'deepseek-chat',     effort:'medium', provider:'deepseek', available:true },
+  { label:'deepseek-chat · low',      model:'deepseek-chat',     effort:'low',    provider:'deepseek', available:true },
+  { label:'deepseek-chat · off',      model:'deepseek-chat',     effort:'off',    provider:'deepseek', available:true },
+  { label:'claude-sonnet · high',     model:'claude-sonnet',     effort:'high',   provider:'anthropic', available:false },
+  { label:'gpt-5 · high',             model:'gpt-5',             effort:'high',   provider:'openai', available:false },
+  { label:'gpt-4o',                   model:'gpt-4o',            effort:'',       provider:'openai', available:false },
+  { label:'gpt-4o-mini',              model:'gpt-4o-mini',       effort:'',       provider:'openai', available:false }
+];
+const TIER_DEF = {
+  strong:   { label:'强推理', cls:'' },
+  standard: { label:'标准',   cls:'std' },
+  economy:  { label:'经济',   cls:'eco' }
+};
+const TIER_KEYS = ['strong', 'standard', 'economy'];
+const TIER_LABEL_TO_KEY = { '强推理':'strong', '标准':'standard', '经济':'economy' };
+const PREF_LABELS = {
+  auto:     '自动（按角色 / 方法论建议）',
+  economy:  '经济档',
+  standard: '标准档',
+  strong:   '强推理档'
+};
+let routeCheckedAt = '';
 
 /* ============================================================
    领域数据
@@ -944,7 +1024,21 @@ const METHOD_INDUSTRY = { 'AI 产品开发':'AI 产品', '互联网产品开发'
 let industryOverride = null;
 let industry = { ...SOFTWARE_INDUSTRY };
 let roster = clone(DEFAULT_ROSTER);
-let policy = { maxAgents:8, maxConcurrent:4, budget:100, defaultMethod:'auto' };
+let policy = {
+  maxAgents:8, maxConcurrent:4, budget:100, defaultMethod:'auto',
+  tiers: {
+    strong:   'deepseek-reasoner · high',
+    standard: 'deepseek-chat · medium',
+    economy:  'deepseek-chat · low'
+  },
+  rolePrefs: {},
+  memberPrefs: {},
+  modelScope: { mode:'all', models:[] },
+  budgetGuard: { warnAt:80, action:'pause' }
+};
+let policyDraft = null;
+let budgetGuardState = 'ok';
+let budgetGuardAction = 'pause';
 let confirmCb = null;
 
 const STATUS_PILL = {
@@ -1020,6 +1114,217 @@ function renderLogs(){
   el.scrollTop = el.scrollHeight;
 }
 
+/* ============================================================
+   模型策略：可用性校验 / 档位偏好 / 模型范围 / 预算护栏
+   ============================================================ */
+function prefOptions(selected){
+  return ['auto','economy','standard','strong'].map(v =>
+    `<option value="${v}" ${v === selected ? 'selected' : ''}>${PREF_LABELS[v]}</option>`
+  ).join('');
+}
+
+function tierModel(key){
+  const meta = TIER_DEF[key] || TIER_DEF.standard;
+  const label = (policy.tiers && policy.tiers[key]) || '未配置';
+  const route = ROUTE_CATALOG.find(r => r.label === label);
+  return {
+    id: route ? route.model : label,
+    effort: route ? route.effort : '',
+    tier: meta.label,
+    label,
+    cls: meta.cls
+  };
+}
+
+function effectivePref(a){
+  const member = policy.memberPrefs && policy.memberPrefs[a.name];
+  if(member && member !== 'auto') return member;
+  const role = policy.rolePrefs && policy.rolePrefs[a.role];
+  return role || 'auto';
+}
+
+function resolveAgentModel(key){
+  const a = agents[key];
+  if(!a) return null;
+  const pref = effectivePref(a);
+  const baseKey = a.baseTier || TIER_LABEL_TO_KEY[a.model.tier] || 'standard';
+  return tierModel(pref === 'auto' ? baseKey : pref);
+}
+
+function applyModelPolicy(logChanges = true){
+  const changes = [];
+  visible.forEach(k => {
+    const a = agents[k];
+    if(!a) return;
+    const desired = resolveAgentModel(k);
+    if(!desired) return;
+    if(a.model.label !== desired.label || a.model.tier !== desired.tier || a.model.cls !== desired.cls){
+      a.model = desired;
+      changes.push(`${a.name} → ${desired.tier}档（${desired.label}）`);
+    }
+    tasks.forEach(t => { if(t.owner === a.name) t.model = desired.label; });
+  });
+  if(logChanges && changes.length){
+    addLog(`主 Agent 应用模型策略并上报：<code>${changes.map(esc).join('；')}</code>；仅调整档位 / 路由，成员与任务分工不变。`, 'system');
+  }
+  return changes;
+}
+
+function budgetStats(){
+  const tok = visible.reduce((s, k) => s + (parseFloat(String(agents[k] && agents[k].tok || '0').replace('k', '')) || 0), 0);
+  const pct = Math.round(tok / Math.max(1, policy.budget) * 100);
+  const warnAt = policy.budgetGuard ? policy.budgetGuard.warnAt : 80;
+  return { tok, pct, warnAt };
+}
+
+function actionLabel(action){
+  return action === 'stop' ? '停止运行' : action === 'pause' ? '暂停新增成员' : '仅提示';
+}
+
+function checkBudgetGuard(){
+  const { pct, warnAt } = budgetStats();
+  const action = policy.budgetGuard ? policy.budgetGuard.action : 'warn';
+  const next = pct >= 100 ? 'over' : pct >= warnAt ? 'warn' : 'ok';
+  const prevAction = budgetGuardAction;
+  budgetGuardAction = action;
+  if(next === budgetGuardState && !(next === 'over' && prevAction !== action)) return;
+  const prev = budgetGuardState;
+  budgetGuardState = next;
+  if(next === 'over' && (prev !== 'over' || prevAction !== action)){
+    if(action === 'pause'){
+      pausedExpansion = true;
+      addLog(`预算护栏触发：已用 ${pct}% 达到上限，主 Agent 暂停新增成员，等待用户追加预算或收敛范围。`, 'warn');
+    } else if(action === 'stop'){
+      pausedExpansion = true;
+      if(timer){ clearInterval(timer); timer = null; }
+      playing = false;
+      paused = false;
+      $('runStatus').innerHTML = '<span class="pill red">⛔ 已停止（预算超限）</span>';
+      addLog(`预算护栏触发：已用 ${pct}% 达到上限，主 Agent 停止本次运行并保留上下文。`, 'warn');
+      updateControls();
+    } else {
+      addLog(`预算护栏触发：已用 ${pct}% 达到上限，仅提示，不阻断当前运行。`, 'warn');
+    }
+    $('leadDecision').innerHTML = `<b>当前决策：</b>预算护栏触发（已用 ${pct}%），动作：${actionLabel(action)}。`;
+  } else if(next === 'warn' && prev === 'ok'){
+    addLog(`预算预警：已用 ${pct}% 达到预警阈值 ${warnAt}%，主 Agent 应优先收敛范围、复用结果或降低非关键任务档位。`, 'warn');
+  } else if(next === 'ok' && prev !== 'ok'){
+    addLog(`预算状态恢复：当前已用 ${pct}%，低于预警阈值 ${warnAt}%。`, 'system');
+  }
+}
+
+function renderRouteOptions(){
+  const labels = ['tierReasoner','tierChat','tierEco'];
+  labels.forEach((id, i) => {
+    const key = TIER_KEYS[i];
+    const sel = $(id);
+    const current = policyDraft.tiers[key];
+    const options = ROUTE_CATALOG.map(r =>
+      `<option value="${esc(r.label)}" ${r.available ? '' : 'disabled'}>${esc(r.label)}${r.available ? '' : '（当前不可用）'}</option>`
+    );
+    if(current && !ROUTE_CATALOG.some(r => r.label === current)){
+      options.unshift(`<option value="${esc(current)}">${esc(current)}（未在可用路由中）</option>`);
+    }
+    sel.innerHTML = options.join('');
+    sel.value = current;
+  });
+}
+
+function validatePolicyRoutes(){
+  const issues = [];
+  const scope = policyDraft.modelScope || { mode:'all', models:[] };
+  TIER_KEYS.forEach(key => {
+    const label = policyDraft.tiers[key];
+    const tierLabel = TIER_DEF[key].label;
+    const route = ROUTE_CATALOG.find(r => r.label === label);
+    if(!route){ issues.push(`${tierLabel}档映射「${label}」不在 list_subagent_models 返回的路由中`); return; }
+    if(!route.available){ issues.push(`${tierLabel}档映射「${label}」当前不可用`); return; }
+    if(scope.mode === 'allow' && !(scope.models || []).includes(route.model)) issues.push(`${tierLabel}档「${label}」不在允许的模型范围内`);
+    if(scope.mode === 'deny' && (scope.models || []).includes(route.model)) issues.push(`${tierLabel}档「${label}」属于被禁用的模型`);
+  });
+  return issues;
+}
+
+function refreshRouteCheck(showToast){
+  if(!policyDraft) return [];
+  const selectIds = ['tierReasoner','tierChat','tierEco'];
+  selectIds.forEach((id, i) => { policyDraft.tiers[TIER_KEYS[i]] = $(id).value; });
+  const issues = validatePolicyRoutes();
+  const box = $('routeCheck');
+  const count = ROUTE_CATALOG.filter(r => r.available).length;
+  if(issues.length){
+    box.className = 'route-check warn';
+    box.innerHTML = `<b>校验未通过，无法保存</b><ul>${issues.map(x => `<li>${esc(x)}</li>`).join('')}</ul><small>来源：list_subagent_models（原型模拟）· ${esc(routeCheckedAt || nowTime())}</small>`;
+  } else {
+    box.className = 'route-check ok';
+    box.innerHTML = `<b>✓ 可用性校验通过</b><span>三档映射均来自实际可用路由（当前 ${count} 条），且符合当前模型范围。</span><small>来源：list_subagent_models（原型模拟）· ${esc(routeCheckedAt || nowTime())}</small>`;
+  }
+  if(showToast) toast(issues.length ? '校验未通过：请检查映射与模型范围' : '已重新读取可用路由，校验通过', issues.length ? 'warn' : 'success');
+  return issues;
+}
+
+function renderScope(){
+  const mode = policyDraft.modelScope.mode || 'all';
+  document.querySelectorAll('[data-scope-mode]').forEach(b => b.classList.toggle('active', b.dataset.scopeMode === mode));
+  const list = $('modelScopeList');
+  const models = [...new Set(ROUTE_CATALOG.map(r => r.model))];
+  const selected = policyDraft.modelScope.models || [];
+  list.innerHTML = models.map(m => {
+    const avail = ROUTE_CATALOG.some(r => r.model === m && r.available);
+    const disabled = mode === 'all' || !avail;
+    return `<label class="scope-opt ${disabled ? 'disabled' : ''}"><input type="checkbox" data-scope-model="${esc(m)}" ${selected.includes(m) ? 'checked' : ''} ${disabled ? 'disabled' : ''}><span><b>${esc(m)}</b><small>${avail ? '可用' : '当前不可用'}</small></span></label>`;
+  }).join('');
+  list.querySelectorAll('input[data-scope-model]').forEach(cb => {
+    cb.onchange = () => {
+      const arr = policyDraft.modelScope.models || [];
+      const idx = arr.indexOf(cb.dataset.scopeModel);
+      if(cb.checked && idx < 0) arr.push(cb.dataset.scopeModel);
+      if(!cb.checked && idx >= 0) arr.splice(idx, 1);
+      policyDraft.modelScope.models = arr;
+      refreshRouteCheck(false);
+    };
+  });
+  refreshRouteCheck(false);
+}
+
+function renderRolePrefs(){
+  const box = $('rolePrefsList');
+  const seen = new Set();
+  const rows = [];
+  const keys = Object.keys(agents).filter(k => visible.includes(k) || (scenario.agents && scenario.agents[k]));
+  keys.forEach(k => {
+    const a = agents[k];
+    if(!a || seen.has(a.role)) return;
+    seen.add(a.role);
+    const val = (policyDraft.rolePrefs && policyDraft.rolePrefs[a.role]) || 'auto';
+    rows.push(`<div class="pref-row"><span class="who"><b>${esc(a.role)}</b><small>${esc(a.name)} · 当前 ${esc(a.model.tier)}档 · 成员级偏好${policyDraft.memberPrefs && policyDraft.memberPrefs[a.name] ? '已覆盖' : '未设置'}</small></span><select data-role-pref="${esc(a.role)}">${prefOptions(val)}</select></div>`);
+  });
+  box.innerHTML = rows.length ? rows.join('') : '<span class="muted">当前没有可配置的角色。</span>';
+  box.querySelectorAll('select[data-role-pref]').forEach(sel => {
+    sel.onchange = () => { policyDraft.rolePrefs[sel.dataset.rolePref] = sel.value; };
+  });
+}
+
+function memberPrefOptions(selected){
+  return ['auto','economy','standard','strong'].map(v =>
+    `<option value="${v}" ${v === selected ? 'selected' : ''}>${v === 'auto' ? '自动档位' : PREF_LABELS[v]}</option>`
+  ).join('');
+}
+
+function adjustMemberPref(key, pref){
+  const a = agents[key];
+  if(!a) return;
+  policy.memberPrefs[key] = pref;
+  const label = pref === 'auto' ? '自动（沿用角色偏好 / 方法论建议）' : PREF_LABELS[pref];
+  addLog(`用户快捷调整档位：<code>${esc(a.name)}</code>（${esc(a.role)}）→ <b>${esc(label)}</b>；等待主 Agent 执行并上报。`, 'user');
+  const changes = applyModelPolicy(true);
+  if(!changes.length){
+    addLog(`主 Agent 响应：<code>${esc(a.name)}</code> 当前已是目标档位，无需调整，编队不变。`, 'system');
+  }
+  renderAll();
+  toast(`${a.name} 档位偏好已保存`, 'success');
+}
+
 function renderAgents(){
   const grid = $('agentGrid');
   if(!visible.length){
@@ -1041,13 +1346,22 @@ function renderAgents(){
       </div>
       <div class="agent-task"><div class="t-label"><span>分配任务</span><span>${taskState}</span></div><div class="t-title">${esc(a.task)}</div></div>
       <div class="agent-meta">
-        <span class="model-tag"><span class="tier ${a.model.cls}">${a.model.tier}</span>${a.model.label}</span>
+        <span class="model-tag" title="当前实际路由"><span class="tier ${a.model.cls}">${a.model.tier}</span>${a.model.label}</span>
         <span class="stat">${a.tok} tok · ${a.time}</span>
+      </div>
+      <div class="agent-pref-row">
+        <span class="pref-label">档位偏好</span>
+        <select class="agent-pref-select" data-agent-pref="${k}" aria-label="调整 ${esc(a.name)} 的档位偏好">${memberPrefOptions(policy.memberPrefs[k] || 'auto')}</select>
+        <span class="pref-note">主 Agent 执行并上报</span>
       </div>
       <div class="progress"><i class="${bar}" style="width:${a.pct}%"></i></div>
       <div class="agent-foot"><span>写范围</span><span class="scope">${esc(a.scopes)}</span><span class="spacer"></span><button class="link-btn" data-open="${k}">查看对话 ↗</button></div>
     </div>`;
   }).join('');
+  grid.querySelectorAll('select[data-agent-pref]').forEach(sel => {
+    sel.onclick = e => e.stopPropagation();
+    sel.onchange = e => { e.stopPropagation(); adjustMemberPref(sel.dataset.agentPref, sel.value); };
+  });
 }
 
 const TASK_STATUS = {
@@ -1133,10 +1447,13 @@ function loadScenario(id, snapshot, keepIndustry){
     industry = { ...(industryOverride || base) };
   }
   agents = clone(scenario.agents);
+  Object.values(agents).forEach(a => { if(a && a.model) a.baseTier = TIER_LABEL_TO_KEY[a.model.tier] || 'standard'; });
   tasks = clone(scenario.tasks);
   visible = [];
   logs = [];
   stepIdx = 0;
+  budgetGuardState = 'ok';
+  budgetGuardAction = policy.budgetGuard ? policy.budgetGuard.action : 'warn';
   $('leadDecision').innerHTML = '<b>当前决策：</b>等待主 Agent 拆解目标并创建子 Agent…';
   setRunStatus(snapshot ? 'running' : 'idle');
   setLeadStatus(snapshot ? 'running' : 'idle');
@@ -1144,14 +1461,16 @@ function loadScenario(id, snapshot, keepIndustry){
   addLog(`创建团队运行 <b>「${esc(activeGoal)}」</b>，方法论 <b>${esc(activeMethodologyLabel)}</b>，Team 模式已开启。`, 'system');
   if(snapshot){
     const n = Math.min(6, scenario.steps.length);
-    for(let i = 0; i < n; i++) applyStep();
+    for(let i = 0; i < n; i++) applyStep(true);
+    applyModelPolicy(true);
+    checkBudgetGuard();
   } else {
     renderAll();
   }
   updateControls();
 }
 
-function applyStep(){
+function applyStep(silentModel){
   const s = scenario.steps[stepIdx];
   if(!s) return false;
   addLog(s.log, 'system');
@@ -1188,6 +1507,8 @@ function applyStep(){
     setRunStatus('done');
     setLeadStatus('done');
   }
+  applyModelPolicy(!silentModel);
+  checkBudgetGuard();
   stepIdx++;
   renderAll();
   return true;
@@ -1573,22 +1894,69 @@ function fillMethodOptions(selectId, selected){
   if(selected) sel.value = selected;
 }
 function openPolicy(){
+  policyDraft = clone(policy);
+  policyDraft.modelScope = policyDraft.modelScope || { mode:'all', models:[] };
+  policyDraft.budgetGuard = policyDraft.budgetGuard || { warnAt:80, action:'pause' };
+  policyDraft.tiers = policyDraft.tiers || {
+    strong:'deepseek-reasoner · high', standard:'deepseek-chat · medium', economy:'deepseek-chat · low'
+  };
+  policyDraft.rolePrefs = policyDraft.rolePrefs || {};
+  policyDraft.memberPrefs = policyDraft.memberPrefs || {};
   $('cfgMax').value = policy.maxAgents;
   $('cfgConcurrent').value = policy.maxConcurrent;
   $('cfgBudget').value = policy.budget;
+  $('cfgWarnAt').value = policyDraft.budgetGuard.warnAt;
+  $('cfgBudgetAction').value = policyDraft.budgetGuard.action;
   fillMethodOptions('cfgDefaultMethod', policy.defaultMethod === 'auto' ? 'auto' : policy.defaultMethod);
+  routeCheckedAt = nowTime();
+  renderRouteOptions();
+  renderRolePrefs();
+  renderScope();
   openModal('policyMask');
 }
 $('btnPolicy').onclick = openPolicy;
+$('btnRecheckRoutes').onclick = () => {
+  routeCheckedAt = nowTime();
+  refreshRouteCheck(true);
+};
+document.querySelectorAll('[data-scope-mode]').forEach(btn => {
+  btn.onclick = () => {
+    if(!policyDraft) return;
+    policyDraft.modelScope.mode = btn.dataset.scopeMode;
+    if(btn.dataset.scopeMode === 'all') policyDraft.modelScope.models = [];
+    renderScope();
+  };
+});
 $('btnSavePolicy').onclick = () => {
+  if(!policyDraft) return;
+  routeCheckedAt = nowTime();
+  const issues = refreshRouteCheck(false);
+  if(issues.length){
+    toast('路由校验未通过：请修正三档映射或模型范围', 'warn');
+    return;
+  }
   const maxAgents = Math.max(1, Math.min(32, parseInt($('cfgMax').value, 10) || 8));
   const maxConcurrent = Math.max(1, Math.min(8, parseInt($('cfgConcurrent').value, 10) || 4));
   const budget = Math.max(5, Math.min(1000, parseInt($('cfgBudget').value, 10) || 100));
-  policy = { maxAgents, maxConcurrent, budget, defaultMethod:$('cfgDefaultMethod').value };
+  const warnAt = Math.max(10, Math.min(100, parseInt($('cfgWarnAt').value, 10) || 80));
+  const budgetAction = $('cfgBudgetAction').value;
+  policy = {
+    maxAgents, maxConcurrent, budget, defaultMethod:$('cfgDefaultMethod').value,
+    tiers: clone(policyDraft.tiers),
+    rolePrefs: clone(policyDraft.rolePrefs || {}),
+    memberPrefs: clone(policyDraft.memberPrefs || {}),
+    modelScope: clone(policyDraft.modelScope || { mode:'all', models:[] }),
+    budgetGuard: { warnAt, action: budgetAction }
+  };
   closeModal('policyMask');
-  renderMetrics();
+  const changes = applyModelPolicy(true);
+  checkBudgetGuard();
+  renderAll();
   renderGoal();
-  addLog(`用户更新模型与预算策略：最大子 Agent <code>${maxAgents}</code>，最大并发 <code>${maxConcurrent}</code>，预算上限 <code>${budget}k tok</code>，默认方法论 <b>${esc(policy.defaultMethod === 'auto' ? '自动匹配' : policy.defaultMethod)}</b>。`, 'user');
+  const scopeLabel = policy.modelScope.mode === 'all' ? '不限制' : policy.modelScope.mode === 'allow' ? `仅允许 ${policy.modelScope.models.join(' / ') || '（未勾选）'}` : `禁用 ${policy.modelScope.models.join(' / ') || '（未勾选）'}`;
+  addLog(`用户更新模型与预算策略（已通过可用性校验）：最大子 Agent <code>${maxAgents}</code>，最大并发 <code>${maxConcurrent}</code>，预算上限 <code>${budget}k tok</code>，预警 <code>${warnAt}%</code>，超限动作 <b>${actionLabel(budgetAction)}</b>，默认方法论 <b>${esc(policy.defaultMethod === 'auto' ? '自动匹配' : policy.defaultMethod)}</b>；三档映射 ${esc(policy.tiers.strong)} / ${esc(policy.tiers.standard)} / ${esc(policy.tiers.economy)}；模型范围：<b>${esc(scopeLabel)}</b>。`, 'user');
+  if(changes.length) addLog(`主 Agent 执行并上报模型策略：<code>${changes.map(esc).join('；')}</code>。`, 'system');
+  else addLog('主 Agent 已确认模型策略；当前成员档位无需变化。', 'system');
   toast('策略已保存', 'success');
 };
 
@@ -1652,6 +2020,7 @@ function openAgent(key){
         <dt>角色</dt><dd>${esc(a.role)}</dd>
         <dt>分配任务</dt><dd>${esc(a.task)}</dd>
         <dt>模型</dt><dd><span class="model-tag"><span class="tier ${a.model.cls}">${a.model.tier}</span>${a.model.label}</span></dd>
+        <dt>档位偏好</dt><dd><select class="agent-pref-select" id="agentDetailPref" aria-label="调整 ${esc(a.name)} 的档位偏好">${memberPrefOptions(policy.memberPrefs[key] || 'auto')}</select> <span class="muted" style="font-size:11px">成员级偏好优先于角色偏好；最终由主 Agent 执行并上报实际路由</span></dd>
         <dt>用量</dt><dd>${a.tok} tok · ${a.time}</dd>
         <dt>写范围</dt><dd><code>${esc(a.scopes)}</code></dd>
         <dt>进度</dt><dd>${a.pct}%</dd>
@@ -1667,6 +2036,11 @@ function openAgent(key){
     closeModal('agentMask');
     $('interveneInput').value = `请 ${a.name} 汇报当前进展`;
     $('interveneInput').focus();
+  };
+  const prefSel = $('agentDetailPref');
+  if(prefSel) prefSel.onchange = () => {
+    adjustMemberPref(key, prefSel.value);
+    openAgent(key);
   };
   openModal('agentMask');
 }
@@ -1777,19 +2151,34 @@ function intervene(text){
     toast('已暂停扩编', 'info');
     return;
   }
+  /* 快捷「调整档位」干预：只改档位偏好，由主 Agent 执行并上报实际路由 */
+  if((raw.includes('代码') || raw.includes('编程') || raw.includes('实现')) && (raw.includes('强推理') || raw.includes('档位') || raw.includes('档'))){
+    if(agents.coder){
+      adjustMemberPref('coder', 'strong');
+      $('leadDecision').innerHTML = '<b>当前决策：</b>已按用户快捷干预将 <code>coder</code> 的档位偏好设为强推理档；主 Agent 执行并上报实际路由，分工与任务不变。';
+      return;
+    }
+  }
+  if(raw.includes('架构') && (raw.includes('标准') || raw.includes('档位') || raw.includes('档'))){
+    if(agents.architect){
+      adjustMemberPref('architect', 'standard');
+      $('leadDecision').innerHTML = '<b>当前决策：</b>已按用户快捷干预将 <code>architect</code> 的档位偏好设为标准档；主 Agent 执行并上报实际路由，分工与任务不变。';
+      return;
+    }
+  }
   if(raw.includes('经济') || raw.includes('便宜') || raw.includes('低成本')){
     const targetKey = agents.qa ? 'qa' : (agents.writer ? 'writer' : null);
-    if(targetKey && visible.includes(targetKey)){
-      agents[targetKey].model = MODELS.eco;
-      tasks.forEach(t => { if(t.owner === targetKey) t.model = MODELS.eco.label; });
-      addLog(`主 Agent 响应：将 <code>${targetKey}</code> 的模型调整为 <b>deepseek-chat · low</b>（经济档），相关任务同步更新。`, 'system');
-      $('leadDecision').innerHTML = `<b>当前决策：</b>已按用户要求将 ${esc(targetKey)} 切换为经济档模型，其余编队不变。`;
-      renderAll();
-      toast(`${targetKey} 已切换为经济档`, 'success');
-    } else {
-      addLog('主 Agent 响应：当前没有可切换的测试 / 文档类成员；将在后续创建时优先使用经济档。', 'system');
-      toast('后续成员将优先使用经济档', 'info');
+    if(targetKey){
+      const wasVisible = visible.includes(targetKey);
+      adjustMemberPref(targetKey, 'economy');
+      $('leadDecision').innerHTML = wasVisible
+        ? `<b>当前决策：</b>已按用户要求将 <code>${esc(targetKey)}</code> 的档位偏好设为经济档；主 Agent 执行并上报实际路由，其余编队不变。`
+        : `<b>当前决策：</b>已记录 <code>${esc(targetKey)}</code> 的经济档偏好；成员创建时由主 Agent 按此档位派发并上报。`;
+      if(!wasVisible) addLog(`主 Agent 响应：<code>${esc(targetKey)}</code> 尚未创建；已记录其经济档偏好，将在创建时应用。`, 'system');
+      return;
     }
+    addLog('主 Agent 响应：当前没有可设置档位偏好的测试 / 文档类成员。', 'system');
+    toast('暂无可调整成员', 'info');
     return;
   }
   if(raw.includes('安全')){

@@ -3,7 +3,7 @@ import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 
 /**
- * @local/dsh-my-teams — Host side (v3.2)
+ * @local/dsh-xingzhen — Host side (v3.2)
  *
  * Dynamic AI team orchestration:
  *  - Universal working constitution applied to every subagent, always.
@@ -17,9 +17,33 @@ import { dirname, join } from 'node:path'
 
 const ROUTE = '/plugins/my-teams/state'
 const ROUTE_TEAM = '/plugins/my-teams/team'
+const ROUTE_MODELS = '/plugins/my-teams/models'
 const SECTION = 'my-teams:active'
 const SCHEMA = 6
 const MAX_RUNS = 12
+const PROTOCOL_VERSION = '3.10'
+const METHODOLOGY_POLICIES = ['smart', 'free', 'bind']
+const POLICY_LABELS = {
+  smart: '智能模式（根据任务情况智能选择）',
+  free: '自由编队（不强制绑定，宪法生效）',
+  bind: '每次运行必须选一套方法论'
+}
+const POLICY_GUIDANCE = {
+  smart: '主 Agent 依据任务目标、复杂度、跨角色协作需要，先调用 `match_playbook` / `match_standard` 智能选择匹配方法论或自由编队，不得牵强套用，也不得要求用户选择；自动匹配命中则绑定方法论，未命中回退自由编队（通用工作宪法始终生效）。',
+  free: '不绑定方法论，通用工作宪法生效；`start_run` 未指定 `playbookId` 时默认不自动匹配（除非显式传 `autoMatch:true`），直接自由编队。',
+  bind: '每次运行必须绑定一套方法论；`start_run` 未指定 `playbookId` 时可自动匹配，匹配不到（或 `autoMatch:false` 且未显式指定）则拒绝，并提示选择方法论或调整策略。'
+}
+const SMART_PLAYBOOK_GUIDE = '主 Agent 依据任务目标、复杂度、跨角色协作需要，先调用 `match_playbook` / `match_standard` 智能选择匹配方法论或自由编队，不得牵强套用，也不得要求用户选择'
+function policyOf (p) {
+  if (p && METHODOLOGY_POLICIES.includes(p.methodologyPolicy)) return p.methodologyPolicy
+  return p && p.bindPlaybookByDefault === true ? 'bind' : 'smart'
+}
+const DELEGATION_READINESS_TTL_MS = 30 * 60 * 1000 // 委派就绪记录最长有效 30 分钟
+const RATE_LIMIT_COOLDOWN_MS = 60 * 1000 // 429 冷却 60 秒（期间不重复唤醒同一失败 Agent）
+const COMPLEX_GOAL_MIN_LENGTH = 10
+const TERMINAL_AGENT_STATUSES = new Set(['done', 'stopped'])
+const WORKBUDDY_CONCURRENCY_MAX = 2
+const WORKBUDDY_ROUTE_PATTERN = /work[\s_-]*buddy/i
 
 const COLORS = ['blue', 'violet', 'emerald', 'amber', 'rose', 'cyan']
 const LIMITS = {
@@ -400,6 +424,7 @@ function seed () {
       maxAgents: 8,
       maxConcurrent: 4,
       budgetK: 100,
+      methodologyPolicy: 'smart',
       bindPlaybookByDefault: false,
       modelTiers: { ...TIER_DEFAULT }
     },
@@ -451,11 +476,18 @@ function normalizeRun (raw) {
     standardNames: (Array.isArray(raw.standardNames) ? raw.standardNames : []).map((x) => clip(x, 160)).filter(Boolean).slice(0, 12),
     standardStatus: ['library', 'pending_confirmation', 'none'].includes(raw.standardStatus) ? raw.standardStatus : 'none',
     confidence: typeof raw.confidence === 'number' ? raw.confidence : null,
+    playbookSource: ['user', 'matched'].includes(raw.playbookSource) ? raw.playbookSource : null,
+    methodologyPolicy: METHODOLOGY_POLICIES.includes(raw.methodologyPolicy) ? raw.methodologyPolicy : null,
     status: ['running', 'done', 'stopped'].includes(raw.status) ? raw.status : 'running',
     decision: clip(raw.decision, 500),
     agents: Array.isArray(raw.agents) ? raw.agents.slice(0, 40) : [],
     tasks: Array.isArray(raw.tasks) ? raw.tasks.slice(0, 120) : [],
     logs: Array.isArray(raw.logs) ? raw.logs.slice(-100) : [],
+    pendingInterventions: (Array.isArray(raw.pendingInterventions) ? raw.pendingInterventions : []).slice(-20).map((x) => ({
+      id: clip(x?.id, 80),
+      text: clip(x?.text, LIMITS.log),
+      createdAt: x?.createdAt || stamp()
+    })).filter((x) => x.id && x.text),
     createdAt: raw.createdAt || stamp(),
     updatedAt: raw.updatedAt || stamp()
   }
@@ -542,11 +574,13 @@ function normalize (raw) {
 
   const p = raw.policy && typeof raw.policy === 'object' ? raw.policy : {}
   const tiers = p.modelTiers && typeof p.modelTiers === 'object' ? p.modelTiers : {}
+  const methodologyPolicy = policyOf(p)
   const policy = {
     maxAgents: clampInt(p.maxAgents, 1, 32, 8),
     maxConcurrent: clampInt(p.maxConcurrent, 1, 8, 4),
     budgetK: clampInt(p.budgetK, 5, 1000, 100),
-    bindPlaybookByDefault: p.bindPlaybookByDefault === true,
+    methodologyPolicy,
+    bindPlaybookByDefault: methodologyPolicy === 'bind',
     modelTiers: {
       strong: clip(tiers.strong, 120) || TIER_DEFAULT.strong,
       standard: clip(tiers.standard, 120) || TIER_DEFAULT.standard,
@@ -824,25 +858,576 @@ function activeTeams (current = state) {
   return current.teams.filter((t) => ids.has(t.id))
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// 运行时委派门禁（主 Agent 只调度，不亲自执行具体工作）
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** star_report 允许的状态动作：复用 applyTeamAction 的全部校验与持久化，仅开放协议所需动作。 */
+const STAR_REPORT_ACTIONS = new Set([
+  'list', 'preview', 'v3',
+  'match_playbook', 'match_standard', 'role_card',
+  'propose_standard', 'confirm_standard',
+  'start_run', 'report_agent', 'report_task', 'sync_tasks', 'log_decision', 'finish_run',
+  'pending_interventions', 'ack_intervention'
+])
+
+/** 委派 / 调度 / 团队 / 消息 / 等待 / 只读检查类工具：主 Agent 可直接调用。 */
+const ALLOWED_TOOLS = new Set([
+  'star_report',
+  'send_message', 'wait_agent', 'list_agents', 'list_subagent_models', 'skill', 'present',
+  'ops_inspect_local_file', 'ops_glob', 'ops_grep', 'ops_status', 'read_image',
+  'ops_discover_tools', 'job_output', 'job_list',
+  'terminal_read', 'terminal_list', 'user_terminal_read', 'user_terminal_list',
+  'windows_mcp_doctor', // 只读诊断（dsh-windows-mcp 源码注释：Bounded and read-only），不安装/不修复
+  'get_goal', 'create_goal', 'update_goal',
+  'codex_review_status', 'codex_review_pr_status',
+  'schedule_list', 'schedule_view'
+])
+const SUBAGENT_TOOL_PATTERN = /^subagent(?:_|$)/ // subagent / subagent_fork / subagent_codex / …
+const ALLOWED_TOOL_PATTERNS = [
+  SUBAGENT_TOOL_PATTERN,
+  /^team_task_/,
+  /^timeline_/,
+  /^session_/, // session_search / session_event_* / session_trace
+  /^list_[a-z0-9_]+$/,
+  /^get_[a-z0-9_]+$/,
+  /^[a-z0-9_]+_(?:list|get|status|read|view)$/,
+  /^schedule_(?:list|view)$/,
+  /^codex_review_(?:status|pr_status)$/
+]
+
+/** 具体执行类工具：主 Agent 调用会被拒绝（子 Agent 不受限）。 */
+const DENIED_TOOLS = new Set([
+  // 文件写入 / 编辑
+  'write', 'edit', 'apply_patch', 'multi_edit', 'write_file', 'edit_file', 'create_file', 'delete_file', 'move_file', 'copy_file', 'patch',
+  'ops_edit_file', 'ops_write_file', 'ops_apply_patch', 'ops_delete_file', 'ops_move_file', 'ops_copy_file', 'ops_create_file',
+  // shell / 命令执行
+  'ops_bash', 'bash', 'shell', 'exec', 'run_command', 'execute_command', 'powershell', 'cmd',
+  // 终端 / 桌面控制
+  'terminal_open', 'terminal_send', 'terminal_close', 'terminal_signal',
+  'cua_run_code',
+  // 联网抓取 / 搜索
+  'web_fetch', 'web_search', 'fetch',
+  // 代码执行 / 代码审查执行类
+  'run_code', 'execute_code', 'code_interpreter',
+  'codex_review_start', 'codex_review_merge', 'codex_review_skip', 'codex_review_cancel', 'codex_review_pr_start', 'codex_review_pr_cancel',
+  // 定时任务等副作用工具
+  'schedule_create', 'schedule_edit', 'schedule_delete',
+  // 插件管理 / worktree 切换 / 后台任务终止（具体执行或副作用）
+  'plugin_manager', 'enter_worktree', 'exit_worktree', 'job_kill'
+])
+const DENIED_TOOL_PATTERNS = [
+  /^(?:terminal|user_terminal)_/,
+  /^cua_/,
+  /^codex_review_/,
+  /^browser_/,
+  /^web_/,
+  /^(?:http|https|curl|fetch)(?:_|$)/,
+  /^(?:write|edit|create|delete|remove|move|copy)_/,
+  /^ops_(?:write|edit|apply_patch|delete|move|copy|create|rename)(?:_|$)/,
+  /^(?:ops_bash|bash|shell|exec|powershell|cmd)(?:_|$)/,
+  /^(?:run|execute)_(?:code|command|script|shell|terminal|program)(?:_|$)/,
+  /^(?:python|node|repl)(?:_|$)/,
+  /^schedule_(?:create|edit|delete|pause|resume)$/
+]
+
+const DELEGATION_DENY_GUIDANCE = '星阵要求主 Agent 只做调度、拆解、委派和验收，不得亲自执行具体工作。请先调用 star_report 的 start_run 启动本次运行，再在同一条助手消息中调用 subagent / subagent_fork 把具体工作交给本次子 Agent，并把「具体任务 / 验收标准」写进委派；状态上报请使用 star_report 工具（它是主 Agent 唯一允许的星阵状态上报通道）。'
+const DELEGATION_READY_GUIDANCE = '请先调用 star_report 的 {"action":"start_run","goal":"..."} 启动本次运行（确认成功后），再在同一条助手消息中并行调用 subagent / subagent_fork 创建本次子 Agent；历史可续接成员不算本次团队。'
+const RATE_LIMIT_TOOL_PATTERN = /^(?:subagent(?:_|$)|spawn(?:_|$)|send(?:_|$)|send_message$)/i
+const RATE_LIMIT_COOLDOWN_GUIDANCE = '请降低并发，等待冷却结束后再顺序重试，或改派其他 Agent / 路由；不要重复唤醒同一个已触发 429 的 Agent。'
+
+/**
+ * 工具分类：'allow'（主 Agent 可调用）/ 'deny'（主 Agent 禁用）/ 'unknown'（默认放行）。
+ * 先判定显式白名单与黑名单，再判定模式；无法确定的工具默认放行，避免破坏简单问答与只读检查。
+ */
+function classifyTool (name) {
+  const n = String(name ?? '').trim()
+  if (!n) return 'unknown'
+  if (ALLOWED_TOOLS.has(n)) return 'allow'
+  if (DENIED_TOOLS.has(n)) return 'deny'
+  for (const re of DENIED_TOOL_PATTERNS) if (re.test(n)) return 'deny'
+  for (const re of ALLOWED_TOOL_PATTERNS) if (re.test(n)) return 'allow'
+  return 'unknown'
+}
+
+/**
+ * 通过 Host 的 subagents 服务判断调用方是否根 Agent：
+ * subagents.rootOf(agent) === agent 即根 Agent；子 Agent 返回其根。
+ * 服务缺失、agent 缺失或 rootOf 抛错时返回 false（无法判断则放行，宁可漏拦不误伤）。
+ */
+function isRootAgentCall (ctx, agent) {
+  if (!agent || typeof agent !== 'object') return false
+  let subagents = null
+  try { subagents = ctx?.get?.('subagents') } catch { subagents = null }
+  if (!subagents || typeof subagents.rootOf !== 'function') return false
+  try {
+    const root = subagents.rootOf(agent)
+    return !!root && root === agent
+  } catch {
+    return false
+  }
+}
+
+/**
+ * 委派就绪状态（v3.9）：按 root + session 追踪；若 exec/agent 上下文能取到 turnId，
+ * 则同时要求 start_run 与 subagent* 处于同一个 turn（取不到 turnId 时退化为 session 级 best-effort）。
+ * 仅保存在插件进程内存中；finish_run、TTL 过期或运行不再 running 时即失效。
+ */
+const delegationReadiness = new Map() // key(rootKey::sessionId) -> { key, rootKey, sessionId, turnId, runId, startedAt, children: [] }
+const rootObjectKeys = new WeakMap()
+let rootObjectSeq = 0
+
+function rootObjectKey (ctx, agent) {
+  let root = agent
+  try {
+    const subagents = ctx?.get?.('subagents')
+    if (subagents && typeof subagents.rootOf === 'function') root = subagents.rootOf(agent) || agent
+  } catch { root = agent }
+  if (root && typeof root === 'object') {
+    let id = typeof root.id === 'string' && root.id ? root.id : rootObjectKeys.get(root)
+    if (!id) {
+      id = `root-object-${++rootObjectSeq}`
+      rootObjectKeys.set(root, id)
+    }
+    return id
+  }
+  return 'root'
+}
+
+function execDelegationScope (ctx, exec) {
+  const agent = exec && typeof exec === 'object' ? exec.agent : undefined
+  const rootKey = rootObjectKey(ctx, agent)
+  let sessionId = ''
+  try { sessionId = String(agent?.session?.id ?? agent?.sessionId ?? exec?.sessionId ?? '').trim() } catch { sessionId = '' }
+  if (!sessionId) sessionId = rootKey
+  let turnId = ''
+  const candidates = [
+    exec?.turnId,
+    exec?.turn?.id,
+    typeof exec?.turn === 'string' || typeof exec?.turn === 'number' ? exec.turn : undefined,
+    exec?.step?.turn,
+    exec?.turnNumber,
+    agent?.turnId,
+    agent?.session?.turnId,
+    agent?.session?.currentTurnId
+  ]
+  for (const c of candidates) {
+    if ((typeof c === 'string' && c.trim()) || typeof c === 'number') { turnId = String(c).trim(); break }
+  }
+  return { key: `${rootKey}::${sessionId}`, rootKey, sessionId, turnId: turnId || null }
+}
+
+function pruneDelegationReadiness (now = Date.now()) {
+  for (const [key, rec] of delegationReadiness) {
+    const run = Array.isArray(state?.runs) ? state.runs.find((r) => r.id === rec.runId) : null
+    if (!rec || !run || run.status !== 'running' || (now - rec.startedAt) > DELEGATION_READINESS_TTL_MS) {
+      delegationReadiness.delete(key)
+    }
+  }
+}
+
+function readinessForExec (ctx, exec) {
+  const scope = execDelegationScope(ctx, exec)
+  pruneDelegationReadiness()
+  const rec = delegationReadiness.get(scope.key) || null
+  if (!rec) return { scope, rec: null, turnMismatch: false }
+  if (rec.rootKey !== scope.rootKey) return { scope, rec: null, turnMismatch: false }
+  if (rec.turnId && scope.turnId && rec.turnId !== scope.turnId) {
+    return { scope, rec: null, turnMismatch: true }
+  }
+  return { scope, rec, turnMismatch: false }
+}
+
+function recordDelegationStart (ctx, exec, runId) {
+  if (!runId) return null
+  pruneDelegationReadiness()
+  const scope = execDelegationScope(ctx, exec)
+  const rec = {
+    key: scope.key,
+    rootKey: scope.rootKey,
+    sessionId: scope.sessionId,
+    turnId: scope.turnId,
+    runId,
+    startedAt: Date.now(),
+    children: []
+  }
+  delegationReadiness.set(scope.key, rec)
+  return rec
+}
+
+function clearDelegationReadinessForRun (runId) {
+  if (!runId) return
+  for (const [key, rec] of delegationReadiness) {
+    if (rec.runId === runId) delegationReadiness.delete(key)
+  }
+}
+
+function delegationReadinessSnapshot () {
+  pruneDelegationReadiness()
+  return [...delegationReadiness.values()].map((rec) => ({
+    rootKey: rec.rootKey,
+    sessionId: rec.sessionId,
+    turnId: rec.turnId,
+    runId: rec.runId,
+    startedAt: rec.startedAt,
+    children: rec.children.map((c) => ({ ...c }))
+  }))
+}
+
+/**
+ * 429 感知调度状态（v3.9）：观察 subagent / spawn / send 类工具的最终结果，
+ * 失败且命中 429/限流时记录冷却（按 Agent 名），并在冷却期内拦截对同一失败 Agent 的重复唤醒。
+ */
+const delegationScheduling = {
+  cooldowns: new Map(), // agentKey -> { agent, tool, at, retryAt, hits }
+  events: [],
+  totalRateLimits: 0,
+  lastRateLimitAt: 0
+}
+
+function rateLimitTargetKey (name) {
+  return String(name || '').trim().toLowerCase() || '(default)'
+}
+
+function scheduleTargetFromExec (exec) {
+  const args = exec && typeof exec === 'object'
+    ? (exec.arguments && typeof exec.arguments === 'object' ? exec.arguments : (exec.args && typeof exec.args === 'object' ? exec.args : {}))
+    : {}
+  const tool = String(exec?.name ?? '').trim()
+  const raw = tool === 'send_message'
+    ? (args.agent ?? args.name ?? args.to ?? '')
+    : (args.name ?? args.agentName ?? args.agent ?? args.description ?? '')
+  const target = String(raw ?? '').trim()
+  return { target: target || '(default)', key: rateLimitTargetKey(target) }
+}
+
+function toolResultText (result) {
+  try {
+    if (typeof result === 'string') return result
+    if (!result || typeof result !== 'object') return ''
+    const parts = []
+    if (typeof result.text === 'string') parts.push(result.text)
+    if (typeof result.message === 'string') parts.push(result.message)
+    if (Array.isArray(result.content)) {
+      for (const c of result.content) {
+        if (typeof c === 'string') parts.push(c)
+        else if (c && typeof c.text === 'string') parts.push(c.text)
+      }
+    }
+    if (result.error) parts.push(typeof result.error === 'string' ? result.error : String(result.error.message || ''))
+    if (result.value !== undefined) {
+      try { parts.push(typeof result.value === 'string' ? result.value : JSON.stringify(result.value)) } catch { /* ignore */ }
+    }
+    return parts.join('\n')
+  } catch { return '' }
+}
+
+function looksLikeRateLimit (result) {
+  const failed = result && typeof result === 'object' && (result.isError === true || result.ok === false || result.error !== undefined || result.is_error === true)
+  if (!failed) return false
+  const text = toolResultText(result)
+  return /\b429\b|rate[\s_-]*limit|too many requests|quota exceeded|额度不足|请求过于频繁/i.test(text)
+}
+
+function pruneRateLimitCooldowns (now = Date.now()) {
+  for (const [key, cd] of delegationScheduling.cooldowns) {
+    if (!cd || cd.retryAt <= now) delegationScheduling.cooldowns.delete(key)
+  }
+}
+
+function schedulingSnapshot (now = Date.now(), policy = state?.policy) {
+  pruneRateLimitCooldowns(now)
+  const baseConcurrency = Math.max(1, Number(policy?.maxConcurrent) || 4)
+  const active = [...delegationScheduling.cooldowns.values()]
+  const effectiveConcurrency = Math.max(1, baseConcurrency - active.length)
+  const hint = active.length
+    ? `检测到 429 限流：${active.map((cd) => `${cd.agent}（约 ${Math.max(1, Math.ceil((cd.retryAt - now) / 1000))} 秒后可重试）`).join('、')}。建议并发降至 ${effectiveConcurrency}；${RATE_LIMIT_COOLDOWN_GUIDANCE}`
+    : ''
+  return {
+    baseConcurrency,
+    effectiveConcurrency,
+    cooldowns: active.map((cd) => ({ ...cd })),
+    events: delegationScheduling.events.slice(-20).map((ev) => ({ ...ev })),
+    totalRateLimits: delegationScheduling.totalRateLimits,
+    lastRateLimitAt: delegationScheduling.lastRateLimitAt,
+    hint
+  }
+}
+
+function resetDelegationScheduling () {
+  delegationScheduling.cooldowns.clear()
+  delegationScheduling.events.length = 0
+  delegationScheduling.totalRateLimits = 0
+  delegationScheduling.lastRateLimitAt = 0
+}
+
+function observeToolOutcome (exec, result) {
+  if (!exec || typeof exec !== 'object') return
+  const tool = String(exec.name ?? '').trim()
+  if (!RATE_LIMIT_TOOL_PATTERN.test(tool)) return
+  const { target, key } = scheduleTargetFromExec(exec)
+  const now = Date.now()
+  pruneRateLimitCooldowns(now)
+  if (looksLikeRateLimit(result)) {
+    const prev = delegationScheduling.cooldowns.get(key)
+    const retryAt = now + RATE_LIMIT_COOLDOWN_MS
+    delegationScheduling.cooldowns.set(key, {
+      agent: target,
+      tool,
+      at: now,
+      retryAt,
+      hits: (prev?.hits || 0) + 1
+    })
+    delegationScheduling.totalRateLimits += 1
+    delegationScheduling.lastRateLimitAt = now
+    delegationScheduling.events.push({ agent: target, tool, at: now, retryAt, kind: '429_cooldown' })
+    if (delegationScheduling.events.length > 50) delegationScheduling.events.shift()
+    return
+  }
+  // 与 looksLikeRateLimit 使用同一失败判定：仅 result.error 的普通错误也属于失败，
+  // 不能清除仍有效的 429 冷却；只有明确成功（非失败）或冷却过期才清除。
+  const failed = result && typeof result === 'object' && (result.isError === true || result.ok === false || result.error !== undefined || result.is_error === true)
+  if (!failed && key !== '(default)') delegationScheduling.cooldowns.delete(key)
+}
+
+function schedulingDecision (exec) {
+  const tool = String(exec?.name ?? '').trim()
+  if (!RATE_LIMIT_TOOL_PATTERN.test(tool)) return { kind: 'allow' }
+  const now = Date.now()
+  pruneRateLimitCooldowns(now)
+  const { target, key } = scheduleTargetFromExec(exec)
+  const cd = delegationScheduling.cooldowns.get(key)
+  if (!cd) return { kind: 'allow' }
+  const waitSec = Math.max(1, Math.ceil((cd.retryAt - now) / 1000))
+  const snap = schedulingSnapshot(now)
+  return {
+    kind: 'deny',
+    reason: `工具 "${tool}" 已被星阵 429 调度门禁暂时拦截：Agent "${target}" 此前请求触发 429 限流，仍在冷却中（约 ${waitSec} 秒后可重试）。${RATE_LIMIT_COOLDOWN_GUIDANCE} 当前建议并发：${snap.effectiveConcurrency}/${snap.baseConcurrency}。`,
+    info: { name: 'MyTeamsRateLimitCooldownError', code: 'MY_TEAMS_RATE_LIMIT_COOLDOWN', agent: target, retryAt: cd.retryAt }
+  }
+}
+
+/** tools/pre-execute 与 tools.guard 共用的判定逻辑：拦截根 Agent 的具体执行类工具，并要求 subagent* 前已 start_run。 */
+function evaluateToolGate (ctx, exec, opts = {}) {
+  if (!exec || typeof exec !== 'object') return { kind: 'allow' }
+  const name = String(exec.name ?? '').trim()
+  if (classifyTool(name) === 'deny') {
+    if (!isRootAgentCall(ctx, exec.agent)) return { kind: 'allow' }
+    return {
+      kind: 'deny',
+      reason: `工具 "${name}" 已被星阵运行时门禁拦截：${DELEGATION_DENY_GUIDANCE}`,
+      info: { name: 'MyTeamsDelegationGateError', code: 'MY_TEAMS_ROOT_DELEGATION_REQUIRED' }
+    }
+  }
+  if (SUBAGENT_TOOL_PATTERN.test(name) && isRootAgentCall(ctx, exec.agent)) {
+    const { rec, turnMismatch } = readinessForExec(ctx, exec)
+    const run = rec ? state.runs.find((r) => r.id === rec.runId) : null
+    if (!rec || !run || run.status !== 'running') {
+      const prefix = turnMismatch
+        ? '本 turn 尚未通过 star_report 的 start_run 启动本次团队运行'
+        : (rec ? '对应的团队运行已不在进行中（已结束或已停止）' : '尚未检测到本次运行通过 star_report 的 start_run 启动团队运行')
+      return {
+        kind: 'deny',
+        reason: `工具 "${name}" 已被星阵运行时委派就绪门禁拦截：${prefix}。${DELEGATION_READY_GUIDANCE}`,
+        info: { name: 'MyTeamsDelegationReadinessError', code: 'MY_TEAMS_START_RUN_REQUIRED' }
+      }
+    }
+    const scheduling = schedulingDecision(exec)
+    if (scheduling.kind === 'deny') return scheduling
+    if (opts.record) {
+      rec.children.push({
+        tool: name,
+        callId: typeof exec.callId === 'string' ? exec.callId : '',
+        at: Date.now()
+      })
+    }
+    return { kind: 'allow' }
+  }
+  if (RATE_LIMIT_TOOL_PATTERN.test(name) && isRootAgentCall(ctx, exec.agent)) {
+    const scheduling = schedulingDecision(exec)
+    if (scheduling.kind === 'deny') return scheduling
+  }
+  return { kind: 'allow' }
+}
+
+/**
+ * star_report 的同步实现：参数与 POST /plugins/my-teams/team 的 payload 对齐，
+ * 直接复用 applyTeamAction 的校验、冲突检测与持久化，不绕过任何现有逻辑。
+ */
+function starReport (args) {
+  const body = args && typeof args === 'object' ? { ...args } : {}
+  const action = String(body.action ?? '').trim()
+  if (!STAR_REPORT_ACTIONS.has(action)) {
+    return {
+      ok: false,
+      message: `star_report 不支持 action "${action || '(空)'}"；可用动作：${[...STAR_REPORT_ACTIONS].join(' / ')}。`
+    }
+  }
+  body.action = action
+  if (action === 'finish_run') {
+    const target = body.runId ? state.runs.find((r) => r.id === body.runId) : currentRun()
+    if (target && target.status === 'running' && (!Array.isArray(target.agents) || target.agents.length === 0)) {
+      return {
+        ok: false,
+        message: '本次运行尚未委派任何子 Agent（成员 0 名），主 Agent 不能直接结束运行；请先通过 subagent 创建子 Agent 并用 report_agent 登记本次成员，再调用 finish_run。如确需中止空运行，请由用户在面板点击「结束本次」。'
+      }
+    }
+  }
+  // 主 Agent 只能记录系统/Agent 决策，禁止伪造用户日志（外部传入的 kind:'user' 一律忽略）。
+  if (action === 'log_decision') body.kind = 'system'
+  return applyTeamAction(body)
+}
+
+/** 把 applyTeamAction 的结果整理成适合模型阅读的紧凑文本（不返回完整 state / promptText）。 */
+function starReportText (res, action) {
+  const result = res && typeof res === 'object' ? res : { ok: false, message: '插件未返回结果。' }
+  const label = action || '未知动作'
+  if (!result.ok) {
+    return `星阵上报失败（${label}）：${result.message || '未知错误'}${result.conflict ? '（状态冲突：请先读取最新状态后重试）' : ''}`
+  }
+  const parts = [`星阵上报成功（${label}）：${result.message || ''}`]
+  if (Array.isArray(result.interventions)) {
+    parts.push(result.interventions.length
+      ? `待处理干预：${result.interventions.map((iv) => `[${iv.id}] ${iv.text}`).join('；')}`
+      : '待处理干预：无')
+  }
+  if (result.match) parts.push(`匹配结果：${JSON.stringify(result.match)}`)
+  if (typeof result.roleCard === 'string' && result.roleCard) parts.push(result.roleCard)
+  const run = result.state && Array.isArray(result.state.runs) ? result.state.runs.find((r) => r.id === result.state.currentRunId) || result.state.runs[0] : null
+  if (run) parts.push(`当前运行：${run.id}（${run.status}），成员 ${Array.isArray(run.agents) ? run.agents.length : 0} 名，任务 ${Array.isArray(run.tasks) ? run.tasks.length : 0} 条。`)
+  const readiness = delegationReadinessSnapshot()
+  const scheduling = schedulingSnapshot()
+  parts.push(`调度状态：委派就绪：${JSON.stringify(readiness)}；429 冷却：${JSON.stringify(scheduling.cooldowns)}；建议并发 ${scheduling.effectiveConcurrency}/${scheduling.baseConcurrency}${scheduling.hint ? '；' + scheduling.hint : ''}`)
+  return parts.join('\n')
+}
+
+/**
+ * 原生状态上报工具：主 Agent 唯一允许的星阵状态修改通道。
+ * 运行时门禁会拦截主 Agent 的 ops_bash / curl，因此必须通过本工具上报。
+ */
+const starReportTool = {
+  name: 'star_report',
+  host: 'independent',
+  description: [
+    '星阵状态上报工具——主 Agent 唯一允许的星阵状态修改通道；仅主 Agent（根 Agent）可调用，子 Agent 调用会被拒绝。',
+    '运行时硬门禁会拦截主 Agent 的写文件、命令执行、终端/桌面控制、联网搜索/抓取、代码审查执行等具体执行类工具，不要尝试用 ops_bash/curl 上报。',
+    '支持动作：start_run（启动运行）、report_agent（登记/更新子 Agent）、report_task（单条任务更新）、sync_tasks（同步 team_task_list 任务快照）、log_decision（记录编队决策，始终记为系统/Agent 决策，外部传入 kind:"user" 会被忽略）、finish_run（结束运行）、match_playbook / match_standard / role_card / propose_standard / confirm_standard、pending_interventions / ack_intervention、list / preview / v3。',
+    '参数与 POST /plugins/my-teams/team 的 payload 对齐（action + 对应字段），校验与持久化复用同一套逻辑。',
+    '主 Agent 只做调度、拆解、委派和验收；具体工作必须由 subagent / subagent_fork 创建的子 Agent 执行，并在委派中写清「具体任务 / 验收标准」。'
+  ].join(''),
+  parameters: {
+    type: 'object',
+    properties: {
+      action: { type: 'string', description: '星阵状态动作', enum: [...STAR_REPORT_ACTIONS] },
+      goal: { type: 'string', description: 'start_run / match_* / role_card 的目标描述' },
+      playbookId: { type: 'string', description: '方法论 id（可选）' },
+      workspaceHint: { type: 'string', description: '工作区提示（可选）' },
+      industryId: { type: 'string', description: '行业 id（可选）' },
+      autoMatch: { type: 'boolean', description: 'start_run 是否自动匹配方法论（smart / bind 默认 true；free 默认 false，仅显式 true 时匹配）' },
+      runId: { type: 'string', description: '目标运行 id（默认当前运行）' },
+      name: { type: 'string', description: 'report_agent 的子 Agent 名称' },
+      role: { type: 'string', description: 'report_agent 的角色' },
+      task: { type: 'string', description: 'report_agent 的任务' },
+      model: { type: 'string', description: 'report_agent 的模型' },
+      effort: { type: 'string', description: 'report_agent 的推理档位' },
+      status: { type: 'string', description: 'report_agent / report_task / finish_run 的状态' },
+      tokens: { type: 'string', description: 'report_agent 的 token 用量说明' },
+      scopes: { type: 'string', description: 'report_agent 的写入范围' },
+      decision: { type: 'string', description: 'report_agent / log_decision 的决策文本' },
+      tasks: { type: 'array', items: { type: 'object', additionalProperties: true }, description: 'sync_tasks 的 team_task_list 完整快照数组' },
+      text: { type: 'string', description: 'log_decision 的决策文本' },
+      summary: { type: 'string', description: 'finish_run 的结果摘要' },
+      id: { type: 'string', description: 'ack_intervention / report_task 的 id' },
+      title: { type: 'string', description: 'report_task 的标题' },
+      owner: { type: 'string', description: 'report_task 的负责人' },
+      dep: { type: 'string', description: 'report_task 的依赖' },
+      scope: { type: 'string', description: 'report_task 的写入范围' },
+      standard: { type: 'object', additionalProperties: true, description: 'propose_standard / confirm_standard 的标准草案' },
+      draftId: { type: 'string', description: 'confirm_standard 的草案 id' },
+      confirmed: { type: 'boolean', description: 'confirm_standard 必须由用户明确确认为 true' },
+      standardIds: { type: 'array', items: { type: 'string' }, description: 'role_card 指定的标准 id 列表' },
+      roleName: { type: 'string', description: 'role_card 的角色名' },
+      baseUpdatedAt: { type: 'string', description: '乐观并发基线（可选）' }
+    },
+    required: ['action'],
+    additionalProperties: true
+  },
+  output: {
+    schema: { type: 'string' },
+    render: (_args, value) => [{ type: 'text', text: String(value ?? '') }]
+  },
+  async execute (args, exec) {
+    const action = args && typeof args === 'object' ? String(args.action ?? '').trim() : ''
+    // 工具入口仅允许根 Agent 调用；子 Agent 或无法判定调用方时直接返回失败文本（不抛异常）。
+    if (!isRootAgentCall(pluginCtx, exec?.agent)) {
+      return '星阵上报失败：仅主 Agent 可调用 star_report；请将结果直接回报给父 Agent，不要自行修改星阵运行状态。'
+    }
+    let finishRunId = null
+    if (action === 'finish_run') {
+      const target = args && args.runId ? state.runs.find((r) => r.id === args.runId) : currentRun()
+      if (target) finishRunId = target.id
+    }
+    const res = starReport(args)
+    if (res && res.ok) {
+      if (action === 'start_run') {
+        const run = res.state && Array.isArray(res.state.runs) ? res.state.runs[0] : null
+        if (run && run.status === 'running') recordDelegationStart(pluginCtx, exec, run.id)
+      } else if (action === 'finish_run') {
+        if (finishRunId) clearDelegationReadinessForRun(finishRunId)
+        pruneDelegationReadiness()
+      }
+    }
+    return starReportText(res, action)
+  }
+}
+
 /** Exact text registered with ctx.systemPrompt.section. */
 function sectionText (current = state) {
   const teams = activeTeams(current)
   const p = current.policy
+  const methodologyPolicy = policyOf(p)
+  const modelSel = modelSelectionState(pluginCtx)
+  const modelSelectionUsable = modelSel.enabled && Array.isArray(modelSel.routes) && modelSel.routes.length > 0
+  const delegationStep = modelSelectionUsable
+    ? '4. 按任务并行度实时决定子 Agent 数量与分工，通过原生 `subagent` 工具创建，显式传入 `provider` / `model` / `reasoning_effort`（从下方三档映射中选择，且必须来自 Host 允许的子 Agent 路由）；可用 `list_subagent_models` 查询当前可用路由；所有可并行的独立子 Agent 必须在同一条助手消息内一次性发起，不得串行逐个创建。'
+    : '4. 按任务并行度实时决定子 Agent 数量与分工，通过原生 `subagent` 工具创建；**不要传 `provider` / `model` / `reasoning_effort`**（Host 当前未启用子 Agent 模型选择，显式传参会报 `MODEL_SELECTION_DISABLED`），子 Agent 继承父 Agent 当前路由；所有可并行的独立子 Agent 必须在同一条助手消息内一次性发起，不得串行逐个创建。'
+  const tierLine = modelSelectionUsable
+    ? `模型档位：强推理=${p.modelTiers.strong}；标准=${p.modelTiers.standard}；经济=${p.modelTiers.economy}。规划/架构/终审用强推理，批量执行/验证用经济档。`
+    : `模型档位偏好（Host 当前未启用子 Agent 模型选择，尚未生效，子 Agent 继承父 Agent 路由）：强推理=${p.modelTiers.strong}；标准=${p.modelTiers.standard}；经济=${p.modelTiers.economy}。`
   const lines = [
-    '## 星阵 · 动态编队协议（v3.4 · 自动启用）',
+    '## 星阵 · 动态编队协议（v3.10 · 自动启用）',
+    '',
+    '### 委派前置指令（最优先，极简照做）',
+    '- 第 1 步：先调用 `star_report` 的 `start_run`（`goal` 写一句话目标，可选 `playbookId`），确认成功。',
+    '- 第 2 步：同一条助手消息内一次性并行发起所有可并行的 `subagent` 调用；每个 prompt 必须写清「具体任务 / 验收标准 / 写入范围 / 交付物」。',
+    '- 第 3 步：主 Agent 只做拆解、协调、集成、验收与用户沟通；具体实现、调研、文档、测试全部交给子 Agent，不亲自写文件、跑命令、搜网页。',
+    '- 未先 `start_run` 的 `subagent` 调用会被运行时拒绝（MY_TEAMS_START_RUN_REQUIRED）；0 名子 Agent 的运行不能 `finish_run`。',
+    '- 429 调度：`subagent` / `spawn` / `send` 失败并返回 429 时，不重复唤醒同一失败 Agent；记录冷却、降低并发，冷却结束后顺序重试或改派其他 Agent / 路由。',
     '',
     '### 自动启用（最高优先级，无需用户触发）',
     '- 本协议对本会话中用户的每一次请求默认自动生效。主 Agent 必须自行完成行业识别、标准匹配、方法论选择、任务拆解、成员命名与编队执行；**不得要求用户 @ 团队或成员、写出团队名称、成员名称、方法论名称，也不得要求用户先手动开启、选择或配置任何内容**。',
-    '- 除非用户明确说「不需要团队 / 只要简短回答 / 不要创建子 Agent」，凡涉及开发、设计、调研、分析、写作、规划、验证等需要实际交付的任务，一律直接按下方动态编队流程执行，不需要用户先说明要用「星阵」；简单闲聊或单步事实问答可简短直接回答。',
+    '- 除非用户明确说「不需要团队 / 只要简短回答 / 不要创建子 Agent」，凡涉及开发、设计、调研、分析、写作、规划、验证等需要实际交付的任务，一律直接按下方动态编队流程执行，不需要用户先说明要用「星阵」；简单闲聊或单步事实问答可简短直接回答。复杂任务不得跳过编队由主 Agent 单独完成。',
     '- 团队名称、成员名称由主 Agent 自动生成并在运行报告中说明；用户无需知道或提供任何名字。',
-    '- **可见启用标记（必须执行）**：每次实际启动星阵编队（创建 1 名及以上子 Agent）时，主 Agent 必须在调用 `start_run` 后、创建第一个子 Agent 前的第一条用户可见回复（或首条进度更新）开头另起一行输出：`星阵已启用 · 本次编队：N 名成员（角色1 / 角色2 / …）`。成员角色按本次规划填写；实际创建后如有增减或改名，在后续进度更新中说明。该标记必须出现在用户可见回复中，**不能只写在内部思考过程里**；若最终未创建子 Agent（简单问答或用户明确跳过团队），不得输出该标记。',
-    '- **自动留痕（必须执行）**：启动编队时，在创建子 Agent 之前先调用 POST ' + ROUTE_TEAM + ' 的 `start_run`（`goal` 填本次目标，可选 `playbookId`），随后调用 `log_decision` 写入编队决策（行业、采用的标准、方法论、任务拆分、成员角色与模型档位），使「星阵」面板同步出现本次运行与决策日志；编队结束调用 `finish_run` 并附结果摘要。',
+    '- **可见启用标记（必须执行）**：启动编队（创建 ≥1 名子 Agent）时，在 `start_run` 后、创建第一个子 Agent 前的首条用户可见回复（或首条进度更新）开头另起一行输出：`星阵已启用 · 本次编队：N 名成员（角色1 / 角色2 / …）`。实际创建后如有增减或改名，在后续进度更新中说明；未创建子 Agent 不得输出该标记，也不能只写在内部思考里。',
+    '- **自动留痕（必须执行）**：创建子 Agent 前先调用 `star_report` 的 `start_run`（`{"action":"start_run","goal":"..."}`，可选 `playbookId`，等价于 POST ' + ROUTE_TEAM + '），随后 `log_decision` 写入编队决策（行业、采用的标准、方法论、任务拆分、成员角色与模型档位），使面板同步出现本次运行与决策日志；结束调用 `finish_run` 并附结果摘要。',
+    '- **必须并行委派（必须执行）**：同一条助手消息内一次性发起所有可并行的 `subagent` 调用；可拆为两个及以上独立子任务时至少并行 2 名子 Agent（不超过运行护栏与并发限制），存在依赖才分批派发。主 Agent 只调度、拆解、协调、验收与汇报；凡可委派的实现、调研、文档、测试工作必须交给子 Agent，不得独自包揽全部实现。',
+    '- **历史成员不算本次团队**：会话中此前保留的「可续接」子 Agent 默认处于空闲，不是本次运行成员；每次 `start_run` 后必须为本次运行重新创建成员（或明确续接某历史成员并用 `report_agent` 绑定为本次运行成员），不得把历史空闲成员计入本次编队，也不得在只有主 Agent 执行时声称多人并行。',
+    '- **状态如实上报**：只有实际在执行的子 Agent 才可上报 `status:"running"`；子 Agent 空闲或等待时应如实上报 `status:"idle"` / `"waiting"`，完成后上报 `status:"done"`。发现可并行的子任务仍空闲时，主 Agent 必须立即派发或如实说明串行依赖原因。',
+    '',
+    '### 运行时硬门禁（主 Agent 只调度，不亲自执行）',
+    '- **主 Agent 职责**：需求澄清 / 拆解、启动星阵、并行委派子 Agent、跟踪进度、验收与整合结果、向用户汇报。',
+    '- **禁止主 Agent 亲自做具体工作**：文件写入/编辑（write、edit、apply_patch、ops_edit_file 等）、运行命令/测试（ops_bash、bash、shell、exec 等）、终端/桌面控制（terminal_open/send/close/signal、cua_run_code）、联网搜索/抓取（web_search、web_fetch）、执行代码审查（codex_review_start 等）、插件管理（plugin_manager）、worktree 切换（enter_worktree / exit_worktree）、终止后台任务（job_kill）都会被运行时 `tools/pre-execute` 硬门禁拒绝并返回委派提示；不要尝试绕过或改用其他工具自行执行。',
+    '- **必须委派**：所有具体工作必须用 `subagent` / `subagent_fork` 交给子 Agent，委派 prompt 必须写明「具体任务 / 验收标准 / 写入范围 / 交付物」；子 Agent 不受此门禁限制。',
+    '- **失败处理 / 429 感知调度**：子 Agent 失败、超时、429 或额度不足时，**不要自己接管具体工作**，也不要立刻重复唤醒同一失败 Agent；记录冷却、降低并发（建议并发见调度状态），等冷却结束后顺序重试，或拆小任务 / 改派其他 Agent / 按可用路由调整模型。',
+    '- **允许主 Agent 直接使用的工具**：`subagent*`、`team_task_*`、`timeline_*`、`send_message`、`wait_agent`、`list_agents`、`list_subagent_models`、`skill`、`present`、`star_report`；只读检查：`ops_inspect_local_file`、`ops_glob`、`ops_grep`、`read_image`、`ops_status`、`ops_discover_tools`、`session_search` / `session_event_*` / `session_trace`、`codex_review_status`、`job_output`、`job_list`、`terminal_read` / `terminal_list`、`user_terminal_read` / `user_terminal_list`、`windows_mcp_doctor`；以及不调用工具的纯文本回答。',
+    '- **状态上报通道**：主 Agent 修改星阵状态（start_run / report_agent / sync_tasks / log_decision / finish_run 等）只允许调用原生工具 `star_report`；`ops_bash` / curl 已被门禁拦截，不要尝试。',
     '',
     '### 编程任务收尾：自动只读代码审查（v3.4 新增）',
-    '- **触发条件**：本次任务属于编程任务（新增或修改代码、脚本、配置、补丁）且编码与必要验证完成后，主 Agent 必须执行代码审查收尾；纯问答、纯调研、纯文档/文案任务，或用户明确说「不审查 / 跳过代码审查」时不触发。',
-    '- **先检查插件**：检查用户自研的代码审查插件 `dsh-plugin-codex-review` 是否已安装、已启用，且 `codex_review_start` 工具可用。若未安装：先询问用户「是否安装代码审查插件并用它做只读审查？」，**不得静默安装**；只有用户明确同意后才安装、启用并重载，再按下方权限规则调用。若已安装但未启用或工具不可用：先询问用户是否启用该插件做只读审查，得到同意后再启用。',
-    '- **权限判断（关键）**：已安装且已启用时，查看当前会话的 DSH 文件权限策略（上下文中的 `Current DSH file policy`）。仅当权限为 `danger-full-access`（完全权限）或更高权限级别时，主 Agent 可直接调用 `codex_review_start` 做只读审查，无需再询问；若为 `workspace-write`、`read-only`、其他较低权限或无法确认权限级别，则必须先询问用户「是否使用代码审查插件做只读审查？」，得到用户明确同意后才可调用；用户拒绝或未回复时跳过审查，并如实说明未审查。',
-    '- **只读边界（必须执行）**：自动调用只使用 `codex_review_start`（`repoPath` 指向包含本次改动的仓库或工作副本，默认审查未提交改动 `scope:"uncommitted"`；如改动已提交或需比较分支，按工具参数传 `scope:"commit"` / `scope:"branch"` 等）并轮询 `codex_review_status` 至完成。`codex_review_start` 固定只读，不修改文件、不提交、不推送、不合并。**禁止**自动调用 `codex_review_merge`、`codex_review_skip`、任何自动修复、PR 自动修复或其他写入类操作；发现 blocker/high 问题时向用户汇报并询问是否修复，由用户决定后续。',
+    '- **触发条件**：本次任务属于编程任务（新增或修改代码、脚本、配置、补丁）且编码与必要验证完成后，主 Agent 必须完成代码审查收尾（委派子 Agent 执行）；纯问答、纯调研、纯文档/文案任务，或用户明确说「不审查 / 跳过代码审查」时不触发。',
+    '- **执行者**：代码审查由子 Agent 执行（主 Agent 调用 `codex_review_start` 会被运行时门禁拦截）；主 Agent 负责委派、只读跟踪（`codex_review_status`）与验收。',
+    '- **先检查插件**：确认用户自研的代码审查插件 `dsh-plugin-codex-review` 已安装且已启用、子 Agent 可调用 `codex_review_start`（主 Agent 可用 `ops_discover_tools` / 只读工具确认，或委派子 Agent 确认；不要自己调用 `codex_review_start`）。若未安装：先询问用户「是否安装代码审查插件并用它做只读审查？」，**不得静默安装**；只有用户明确同意后才委派子 Agent 安装、启用并重载，再按下方权限规则委派子 Agent 调用。若已安装但未启用或子 Agent 不可用：先询问用户是否启用该插件做只读审查，得到同意后再委派启用。',
+    '- **权限判断（关键）**：已安装且已启用时，查看当前会话的 DSH 文件权限策略（上下文中的 `Current DSH file policy`）。仅当权限为 `danger-full-access`（完全权限）或更高权限级别时，主 Agent 可直接委派子 Agent 调用 `codex_review_start` 做只读审查，无需再询问；若为 `workspace-write`、`read-only`、其他较低权限或无法确认权限级别，则必须先询问用户「是否使用代码审查插件做只读审查？」，得到用户明确同意后才可委派调用；用户拒绝或未回复时跳过审查，并如实说明未审查。',
+    '- **只读边界（必须执行）**：自动调用只使用 `codex_review_start`（`repoPath` 指向包含本次改动的仓库或工作副本，默认审查未提交改动 `scope:"uncommitted"`；如改动已提交或需比较分支，按工具参数传 `scope:"commit"` / `scope:"branch"` 等），由主 Agent（只读 `codex_review_status`）或子 Agent 轮询至完成。`codex_review_start` 固定只读，不修改文件、不提交、不推送、不合并。**禁止**自动调用 `codex_review_merge`、`codex_review_skip`、任何自动修复、PR 自动修复或其他写入类操作；发现 blocker/high 问题时向用户汇报并询问是否修复，由用户决定后续。',
     '- **结果汇报**：审查结束后向用户报告审查范围、结论与 blocker/high 问题摘要；在拿到完成状态前不得宣称审查通过。',
     '',
     '### 通用工作宪法（所有子 Agent 无条件遵守，自由编队同样生效）',
@@ -850,17 +1435,18 @@ function sectionText (current = state) {
     '',
     '### 主 Agent 的动态编队流程',
     '1. 理解用户目标，先拆解为有依赖关系的任务 DAG（每个任务给出验收标准与 write_scopes）。',
-    '2. **行业识别与标准确认（优先于编队）**：调用 POST ' + ROUTE_TEAM + ' 的 `match_standard`（参数 `goal`，可选 `industryId`）先判断行业并查标准库。库内命中则采用并核验官方条款；库内未命中则必须用 `web_search` / `web_fetch` 自动检索该行业的权威标准（国家标准、行业标准、监管规范），整理为草案（行业、标准名称与编号、发布机构、适用范围、关键条款、来源链接），先调用 `propose_standard` 提交到「星阵 → 标准库」的待确认草案区，**向用户展示并等待明确回复确认**；用户确认后才调用 `confirm_standard`（传 `draftId` 与 `confirmed: true`）入库。内置标准随插件启用（origin=builtin，非用户确认），用户确认的外部标准才是 origin=user；用户未确认前不得把库外未核实的标准当作既定约束写入角色卡。',
-    '3. 识别领域并调用 POST ' + ROUTE_TEAM + ' 的 `match_playbook` 匹配方法论（也可由用户指定 playbookId）；置信度不足时采用自由编队，但通用宪法始终生效。',
-    '4. 按任务并行度实时决定子 Agent 数量与分工，通过原生 `subagent` 工具创建，显式传入 `provider` / `model` / `reasoning_effort`；可用 `list_subagent_models` 查询当前可用路由。',
-    '5. 每个子 Agent 的 prompt 必须包含角色卡：通用宪法 + 所选方法论原则 + 已确认的适用标准 + 该角色职责 + 交付物 + 完成定义（DoD）；可用 `role_card` 动作生成（`standardIds` 可指定标准）。',
+    '2. **行业识别与标准确认（优先于编队）**：调用 `star_report` 的 `match_standard`（参数 `goal`，可选 `industryId`）先判断行业并查标准库。库内命中则采用并核验官方条款；库内未命中则必须委派子 Agent 用 `web_search` / `web_fetch` 检索该行业的权威标准（国家标准、行业标准、监管规范），整理为草案（行业、标准名称与编号、发布机构、适用范围、关键条款、来源链接），由主 Agent 调用 `star_report` 的 `propose_standard` 提交到「星阵 → 标准库」的待确认草案区，**向用户展示并等待明确回复确认**；用户确认后才调用 `confirm_standard`（传 `draftId` 与 `confirmed: true`）入库。内置标准随插件启用（origin=builtin，非用户确认），用户确认的外部标准才是 origin=user；用户未确认前不得把库外未核实的标准当作既定约束写入角色卡。',
+    `3. 主 Agent 依据任务目标、复杂度、跨角色协作需要，先调用 \`star_report\` 的 \`match_playbook\`（并按第 2 步 \`match_standard\`）智能选择匹配方法论或自由编队，不得牵强套用，也不得要求用户选择；用户显式指定 \`playbookId\` 时以用户指定为准。`,
+    delegationStep,
+    '5. 每个子 Agent 的 prompt 必须包含角色卡：通用宪法 + 所选方法论原则 + 已确认的适用标准 + 该角色职责 + 交付物 + 完成定义（DoD）；可用 `star_report` 的 `role_card` 动作生成（`standardIds` 可指定标准）。',
     '6. 以 DSH 共享任务板（team_task_create/list/get/update）为任务唯一事实来源派发与验收任务，每个成员任务绑定负责人、模型与写范围；任务状态变更后调用 `sync_tasks`（传 `team_task_list` 的快照数组）同步到「星阵」面板，插件面板只是该任务板的只读镜像，不要再手工维护第二套任务 id。',
-    '7. 运行中持续监控状态，按需增补/缩编或调整模型；完成后汇总产出并归档运行记录。',
+    '7. 运行中持续监控状态，按需增补/缩编或调整模型；每完成一批子任务或到关键节点，调用 `pending_interventions` 检查用户是否通过面板插话，有则优先执行并调用 `ack_intervention` 确认；完成后汇总产出并归档运行记录。',
+    '8. 同一会话可进行多次运行：目标发生实质变化时，先调用 `finish_run` 归档当前运行，再调用 `start_run` 创建新运行；同一运行内目标调整或收到用户干预时，必须重新规划并用 `report_agent` / `sync_tasks` 同步增删成员、调整模型与任务，不能只改日志。',
     '',
-    `### 运行护栏：最大子 Agent ${p.maxAgents}（服务端硬上限）· 建议最大并发 ${p.maxConcurrent} · 预算参考 ${p.budgetK}k token · 默认${p.bindPlaybookByDefault ? '绑定方法论（必选 playbookId）' : '自由编队（不强制绑定方法论）'}`,
-    `模型档位：强推理=${p.modelTiers.strong}；标准=${p.modelTiers.standard}；经济=${p.modelTiers.economy}。规划/架构/终审用强推理，批量执行/验证用经济档。`,
+    `### 运行护栏：最大子 Agent ${p.maxAgents}（服务端硬上限）· 建议最大并发 ${p.maxConcurrent} · 预算参考 ${p.budgetK}k token · 方法论策略：${POLICY_LABELS[methodologyPolicy]}；${POLICY_GUIDANCE[methodologyPolicy]}`,
+    tierLine,
     '',
-    '### 方法论库（自动匹配或按 id 选用）'
+    `### 方法论库（${SMART_PLAYBOOK_GUIDE}）`
   ]
   for (const pb of allPlaybooks(current)) {
     const roles = pb.roles.map((r) => `${r.name}(${r.role}/${r.tier})`).join('、')
@@ -873,16 +1459,33 @@ function sectionText (current = state) {
   for (const s of allStandards(current)) {
     lines.push(`- ${s.id} · ${s.code ? s.code + ' ' : ''}${s.name}｜行业：${s.industry || '通用'}${s.url ? `｜来源：${s.url}` : ''}`)
   }
+  const interventionRun = currentRun(current)
+  if (interventionRun && Array.isArray(interventionRun.pendingInterventions) && interventionRun.pendingInterventions.length) {
+    lines.push(
+      '',
+      '### 待处理的用户干预（最高优先级，必须执行）',
+      `用户通过「星阵」面板对当前运行（${interventionRun.id} · ${interventionRun.goal}）提交了以下干预。你必须在下一步行动中优先执行，并在用户可见回复中说明如何调整编队、模型或任务；落实后调用 \`star_report\` 的 ack_intervention 标记完成：`
+    )
+    for (const iv of interventionRun.pendingInterventions) {
+      lines.push(`- [${iv.id}] ${iv.text}（提交时间 ${iv.createdAt}）`)
+    }
+    lines.push(
+      '',
+      '### 运行中动态调整（与干预配套）',
+      '- 收到干预或发现目标/约束变化时，立即重新规划：用 `star_report` 的 report_agent 同名更新已有成员、新名增补成员、status:"stopped" 缩编成员，并调用 log_decision 记录调整原因。',
+      '- 不得只在日志里记录而不调整实际编队；完成后必须调用 ack_intervention。'
+    )
+  }
   lines.push(
     '',
     '### 编队状态上报（让「星阵」面板实时显示每个 Agent 的状态、任务与模型）',
-    '在关键节点用 bash 调 curl POST http://127.0.0.1:<GUI端口>' + ROUTE_TEAM + '，JSON 体：',
+    '主 Agent 只能通过原生工具 `star_report` 上报（这是唯一允许的星阵状态修改通道；`ops_bash` / curl 已被运行时门禁拦截），参数为 JSON 对象：',
     '- `{"action":"start_run","goal":"...","playbookId":"..."}` 启动运行；',
     '- `{"action":"report_agent","name":"...","role":"...","task":"...","model":"...","effort":"...","status":"running|waiting|done|stopped","tokens":"...","scopes":"..."}` 创建或更新子 Agent；',
     '- `{"action":"sync_tasks","tasks":[...]}` 用 `team_task_list` 的完整快照同步镜像任务板（首选；也兼容单条 `report_task` 更新）；',
     '- `{"action":"propose_standard","standard":{...}}` 把库外检索到的标准草案提交用户待确认；`{"action":"confirm_standard","draftId":"...","confirmed":true}` 用户明确确认后按草案 id 入库；',
-    '- `{"action":"log_decision","text":"..."}` 记录编队决策；`{"action":"intervene","text":"..."}` 记录用户干预；`{"action":"finish_run","summary":"..."}` 结束运行。',
-    '<GUI端口> 取本场对话已知的 GUI 地址端口；若不确定，先 curl -s http://127.0.0.1:<GUI端口>' + ROUTE + ' 探测。'
+    '- `{"action":"log_decision","text":"..."}` 记录编队决策；`{"action":"pending_interventions"}` 查询待处理干预；`{"action":"ack_intervention","id":"..."}` 确认已落实；`{"action":"finish_run","summary":"..."}` 结束运行。',
+    '- 也支持 `list` / `preview` / `v3` / `match_playbook` / `match_standard` / `role_card` 等只读或匹配动作；用户干预 `intervene` 由用户在面板提交，主 Agent 用 `pending_interventions` 读取并用 `ack_intervention` 确认。`star_report` 直接写入插件状态，无需 GUI 端口，也无需 curl。'
   )
   if (teams.length) {
     lines.push('', '### 可选：已激活的静态名册（v2，仅显式 @ 时路由）', `激活模式：${current.mode === 'single' ? '单队模式' : '多队协同'}。已激活：${teams.map((t) => `"${t.name}"`).join('、')}。`)
@@ -894,10 +1497,52 @@ function sectionText (current = state) {
   return lines.join('\n')
 }
 
+function runRoster (current = state) {
+  const runs = Array.isArray(current?.runs) ? current.runs : []
+  const live = runs.find((r) => r && r.status === 'running') || null
+  const currentMembers = []
+  const historyMembers = []
+  for (const r of runs) {
+    if (!r) continue
+    const agents = Array.isArray(r.agents) ? r.agents : []
+    // 只有 currentRunId 指向的当前运行算「本次」；其他运行（包括历史上未归档、
+    // 仍标记 running 的旧运行）一律归入历史成员，避免旧运行成员掩盖 0 子 Agent 告警。
+    const isLive = !!live && r.id === live.id
+    const bucket = isLive ? currentMembers : historyMembers
+    for (const a of agents) {
+      bucket.push({
+        name: a?.name || '',
+        role: a?.role || '',
+        status: a?.status || '',
+        runId: r.id,
+        goal: r.goal || '',
+        ...(isLive ? {} : { runStatus: r.status })
+      })
+    }
+  }
+  return { currentRunId: live ? live.id : null, currentMembers, historyMembers }
+}
+
 function stateView (current = state) {
+  const roster = runRoster(current)
+  const baseRuns = Array.isArray(current.runs) ? current.runs : []
+  const runs = baseRuns.map((r) => ({
+    ...r,
+    isCurrent: !!roster.currentRunId && r.id === roster.currentRunId,
+    memberScope: roster.currentRunId && r.id === roster.currentRunId ? 'current' : 'history',
+    agentCount: Array.isArray(r.agents) ? r.agents.length : 0
+  }))
   return {
     ...current,
+    runs,
     version: SCHEMA,
+    protocolVersion: PROTOCOL_VERSION,
+    currentRunId: roster.currentRunId,
+    roster,
+    delegation: {
+      readiness: delegationReadinessSnapshot(),
+      scheduling: schedulingSnapshot()
+    },
     playbooks: allPlaybooks(current),
     standards: allStandards(current),
     industries: INDUSTRIES.map(({ id, name, query }) => ({ id, name, query })),
@@ -1077,7 +1722,7 @@ function applyTeamAction (body) {
   const action = String(body.action ?? '').trim()
   const ok = (message, extra) => ({ ok: true, message, state: extra ?? stateView() })
   const fail = (message) => ({ ok: false, message, state: stateView() })
-  const READ_ACTIONS = new Set(['list', 'preview', 'v3', 'match_playbook', 'match_standard', 'role_card'])
+  const READ_ACTIONS = new Set(['list', 'preview', 'v3', 'match_playbook', 'match_standard', 'role_card', 'pending_interventions'])
   if (body.baseUpdatedAt != null && !READ_ACTIONS.has(action) && body.baseUpdatedAt !== state.updatedAt) {
     return { ok: false, conflict: true, message: '配置已在别处更新，请刷新后再操作。', state: stateView() }
   }
@@ -1187,14 +1832,17 @@ function applyTeamAction (body) {
     case 'start_run': {
       const goal = clip(body.goal, LIMITS.goal)
       if (!goal) return fail('缺少目标 goal。')
+      const methodologyPolicy = policyOf(state.policy)
       let pb = body.playbookId ? findPlaybook(body.playbookId) : null
       let confidence = null
-      if (!pb && body.autoMatch !== false) {
+      let playbookSource = pb ? 'user' : null
+      const shouldAutoMatch = body.autoMatch !== false && (methodologyPolicy !== 'free' || body.autoMatch === true)
+      if (!pb && shouldAutoMatch) {
         const m = matchPlaybook(goal, body.workspaceHint)
-        if (m.playbook) { pb = m.playbook; confidence = m.confidence }
+        if (m.playbook) { pb = m.playbook; confidence = m.confidence; playbookSource = 'matched' }
       }
-      if (!pb && state.policy.bindPlaybookByDefault) {
-        return fail('当前策略要求每次运行绑定方法论，请先选择 playbookId 或在「策略设置」中改为自由编队。')
+      if (!pb && methodologyPolicy === 'bind') {
+        return fail('当前策略要求每次运行绑定一套方法论（bind），但未能匹配到合适的方法论；请先通过 playbookId 选择一套方法论，或在「策略设置」中调整默认方法论策略（智能模式 / 自由编队）。')
       }
       const std = matchStandards(goal, body.workspaceHint, body.industryId)
       const draftRelated = state.pendingStandards.some((d) =>
@@ -1212,9 +1860,13 @@ function applyTeamAction (body) {
         standardNames: std.standards.map((s) => s.code ? `${s.code} ${s.name}` : s.name),
         standardStatus,
         confidence,
+        playbookSource: pb ? playbookSource : null,
+        methodologyPolicy,
         status: 'running',
         decision: pb
-          ? `匹配方法论「${pb.name}」（置信度 ${confidence}），按角色卡动态编队。`
+          ? (typeof confidence === 'number'
+              ? `匹配方法论「${pb.name}」（置信度 ${confidence}），按角色卡动态编队。`
+              : `用户指定方法论「${pb.name}」，按角色卡动态编队。`)
           : '自由编队：主 Agent 按目标实时决定子 Agent 数量、分工与模型，全员遵守通用工作宪法。',
         agents: [], tasks: [], logs: [],
         createdAt: stamp(), updatedAt: stamp()
@@ -1333,19 +1985,54 @@ function applyTeamAction (body) {
       const text = clip(body.text, LIMITS.log)
       if (!text) return fail('缺少干预内容 text。')
       if (!run) return fail('没有进行中的团队运行，无法记录干预。')
+      const item = {
+        id: `iv-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+        text,
+        createdAt: stamp()
+      }
+      run.pendingInterventions = [...(run.pendingInterventions || []), item].slice(-20)
       appendLog(run, `用户插话：${text}`, 'user')
       if (body.decision) run.decision = clip(body.decision, 500)
       const next = commit({ ...state, runs: state.runs.map((r) => r.id === run.id ? run : r) })
-      return ok('干预已记录，将在下一轮注入主 Agent 上下文。', stateView(next))
+      return ok(`干预已加入待处理队列（${item.id}），将在主 Agent 下一次模型请求的提示词中注入；主 Agent 落实后调用 ack_intervention 标记完成。`, stateView(next))
+    }
+
+    case 'pending_interventions': {
+      const run = body.runId ? state.runs.find((r) => r.id === body.runId) : currentRun()
+      if (!run) return { ok: true, message: '当前没有进行中的团队运行。', runId: null, interventions: [], state: stateView() }
+      const interventions = Array.isArray(run.pendingInterventions) ? run.pendingInterventions : []
+      return {
+        ok: true,
+        message: interventions.length ? `当前有 ${interventions.length} 条待处理的用户干预。` : '当前没有待处理的用户干预。',
+        runId: run.id,
+        interventions,
+        state: stateView()
+      }
+    }
+
+    case 'ack_intervention': {
+      const run = body.runId ? state.runs.find((r) => r.id === body.runId) : currentRun()
+      if (!run) return fail('没有进行中的团队运行，无法确认干预。')
+      const list = Array.isArray(run.pendingInterventions) ? run.pendingInterventions : []
+      if (!list.length) return ok('当前没有待处理的用户干预。')
+      const id = clip(body.id, 80)
+      if (id && !list.some((x) => x.id === id)) return fail(`未找到待处理的用户干预 ${id}。`)
+      const removed = id ? list.filter((x) => x.id === id) : list
+      run.pendingInterventions = id ? list.filter((x) => x.id !== id) : []
+      for (const iv of removed) appendLog(run, `主 Agent 已确认处理用户干预：${iv.text}`, 'system')
+      const next = commit({ ...state, runs: state.runs.map((r) => r.id === run.id ? run : r) })
+      return ok(`已确认处理 ${removed.length} 条用户干预。`, stateView(next))
     }
 
     case 'finish_run': {
       const run = body.runId ? state.runs.find((r) => r.id === body.runId) : currentRun()
       if (!run) return fail('没有进行中的团队运行。')
       run.status = body.status === 'stopped' ? 'stopped' : 'done'
+      run.pendingInterventions = []
       run.decision = clip(body.summary, 500) || (run.status === 'done' ? '编队完成，运行已归档。' : '团队运行已停止。')
       appendLog(run, run.decision, 'system')
       const next = commit({ ...state, runs: state.runs.map((r) => r.id === run.id ? run : r) })
+      clearDelegationReadinessForRun(run.id)
       return ok(run.decision, stateView(next))
     }
 
@@ -1354,7 +2041,13 @@ function applyTeamAction (body) {
       if (body.maxAgents != null) p.maxAgents = clampInt(body.maxAgents, 1, 32, p.maxAgents)
       if (body.maxConcurrent != null) p.maxConcurrent = clampInt(body.maxConcurrent, 1, 8, p.maxConcurrent)
       if (body.budgetK != null) p.budgetK = clampInt(body.budgetK, 5, 1000, p.budgetK)
-      if (body.bindPlaybookByDefault != null) p.bindPlaybookByDefault = body.bindPlaybookByDefault === true
+      if (body.methodologyPolicy != null && METHODOLOGY_POLICIES.includes(body.methodologyPolicy)) {
+        p.methodologyPolicy = body.methodologyPolicy
+      } else if (body.bindPlaybookByDefault != null) {
+        p.methodologyPolicy = body.bindPlaybookByDefault === true ? 'bind' : 'smart'
+      }
+      if (!METHODOLOGY_POLICIES.includes(p.methodologyPolicy)) p.methodologyPolicy = policyOf(p)
+      p.bindPlaybookByDefault = p.methodologyPolicy === 'bind'
       if (body.modelTiers && typeof body.modelTiers === 'object') {
         p.modelTiers = { ...p.modelTiers }
         for (const k of ['strong', 'standard', 'economy']) {
@@ -1520,15 +2213,199 @@ async function handler (req, res) {
   return json(res, 200, stateView(next))
 }
 
+/**
+ * Read the real model routes available to subagents from the Host.
+ * - `modelController.catalog()` is the authoritative list of routable providers/models/efforts.
+ * - `subagentModelSelection.allowedRoutes()` narrows it to routes the Host permits children to use.
+ * - When child model selection is disabled, no explicit child route may be chosen.
+ */
+function modelSelectionState (ctx) {
+  let sel
+  try { sel = ctx?.get?.('subagentModelSelection') } catch { sel = undefined }
+  if (!sel) return { available: false, enabled: false, routes: [], error: '当前 Host 未提供 subagentModelSelection 服务。' }
+  const enabled = sel.enabled === true
+  if (!enabled) return { available: true, enabled: false, routes: [], error: '' }
+  let routes = []
+  let error = ''
+  if (typeof sel.allowedRoutes === 'function') {
+    try {
+      const list = sel.allowedRoutes()
+      routes = Array.isArray(list) ? list : []
+    } catch (err) {
+      error = err?.message || String(err)
+    }
+  }
+  return { available: true, enabled: true, routes, error }
+}
+
+async function buildModelCatalog (ctx) {
+  const result = {
+    ok: false,
+    generatedAt: new Date().toISOString(),
+    source: 'modelController.catalog',
+    selection: { enabled: false },
+    default: null,
+    groups: [],
+    routes: [],
+    failures: [],
+    error: ''
+  }
+  let mc
+  let sel
+  try { mc = ctx?.get?.('modelController') } catch { mc = undefined }
+  try { sel = ctx?.get?.('subagentModelSelection') } catch { sel = undefined }
+  if (!mc || typeof mc.catalog !== 'function') {
+    result.error = '当前 Host 未提供 modelController，无法读取模型目录。'
+    return result
+  }
+  let catalog
+  try {
+    catalog = await mc.catalog()
+  } catch (err) {
+    result.error = `读取模型目录失败：${err?.message || String(err)}`
+    return result
+  }
+  if (!catalog || !Array.isArray(catalog.groups)) {
+    result.error = '模型目录返回格式异常。'
+    return result
+  }
+  let selectionEnabled = false
+  let allowed = undefined
+  let selectionError = ''
+  if (sel) {
+    selectionEnabled = sel.enabled === true
+    if (selectionEnabled && typeof sel.allowedRoutes === 'function') {
+      try { allowed = sel.allowedRoutes() } catch (err) {
+        selectionError = err?.message || String(err)
+        allowed = []
+      }
+    }
+    if (typeof sel.defaultRoute === 'function') {
+      try { result.default = sel.defaultRoute() || null } catch { result.default = null }
+    }
+  } else {
+    selectionError = '当前 Host 未提供 subagentModelSelection 服务。'
+  }
+  result.selection = {
+    enabled: selectionEnabled,
+    hasAllowedRoutes: Array.isArray(allowed) && allowed.length > 0,
+    allowedCount: Array.isArray(allowed) ? allowed.length : 0,
+    error: selectionError
+  }
+  if (!result.default && catalog.default) result.default = catalog.default
+  const allowedSet = Array.isArray(allowed)
+    ? new Set(allowed.map((r) => `${r.provider}\u0000${r.model}`))
+    : null
+  const providerNames = new Map()
+  for (const g of catalog.groups) {
+    if (!g || !Array.isArray(g.models)) continue
+    const group = { id: g.id, name: g.name || g.id, models: [] }
+    for (const m of g.models) {
+      if (!m || typeof m.id !== 'string') continue
+      const routeAllowed = selectionEnabled && allowedSet !== null && allowedSet.has(`${g.id}\u0000${m.id}`)
+      const efforts = Array.isArray(m.reasoning?.efforts) ? m.reasoning.efforts : []
+      const effortList = efforts.length
+        ? efforts.map((e) => ({
+            id: e.id,
+            name: e.name || e.id,
+            description: e.description || '',
+            isDefault: m.reasoning?.defaultEffort === e.id
+          }))
+        : [{ id: '', name: '默认', description: '', isDefault: true }]
+      const model = {
+        id: m.id,
+        name: m.name || m.id,
+        description: m.description || '',
+        badge: m.badge || '',
+        available: routeAllowed,
+        efforts: effortList.map((e) => ({
+          ...e,
+          available: routeAllowed,
+          label: `${g.id}/${m.id}${e.id ? ' · ' + e.id : ''}`,
+          legacyLabel: `${m.id}${e.id ? ' · ' + e.id : ''}`
+        }))
+      }
+      group.models.push(model)
+      providerNames.set(g.id, g.name || g.id)
+      for (const e of effortList) {
+        const route = model.efforts.find((x) => x.id === e.id)
+        result.routes.push({
+          provider: g.id,
+          providerName: g.name || g.id,
+          model: m.id,
+          modelName: m.name || m.id,
+          effort: e.id,
+          effortName: e.name || e.id,
+          isDefaultEffort: !!e.isDefault,
+          available: routeAllowed,
+          label: route.label,
+          legacyLabel: route.legacyLabel,
+          display: `${m.name || m.id} · ${e.name || e.id}`
+        })
+      }
+    }
+    if (group.models.length) result.groups.push(group)
+  }
+  result.failures = Array.isArray(catalog.failures) ? catalog.failures : []
+  result.selection.catalogCount = result.routes.length
+  result.selection.availableCount = result.routes.filter((r) => r.available).length
+  result.ok = true
+  if (!selectionEnabled) {
+    result.error = selectionError || 'Host 未启用子 Agent 模型选择：子 Agent 只能继承父 Agent 当前路由，无法显式指定档位。'
+  } else if (selectionError) {
+    result.error = selectionError
+  } else if (!result.routes.some((r) => r.available)) {
+    result.error = 'Host 未允许任何子 Agent 模型路由，请先在 DSH 设置中配置允许的子 Agent 模型。'
+  }
+  return result
+}
+
+async function modelsHandler (req, res) {
+  if (!trusted(req)) return json(res, 403, { error: 'forbidden' })
+  if (req.method !== 'GET') return json(res, 405, { error: 'method not allowed' })
+  return json(res, 200, await buildModelCatalog(pluginCtx))
+}
+
+let pluginCtx = null
+
 export const name = 'my-teams'
 
 export function apply (ctx) {
+  pluginCtx = ctx
   try { if (!existsSync(dataFile())) save(state) } catch { /* non-fatal */ }
+  // 运行时委派门禁：拦截根 Agent（主 Agent）的具体执行类工具，子 Agent 不受限。
+  // tools/pre-execute 给出明确的委派拒绝理由；tools.guard 作为单调兜底（防止其他插件短路放行）。
+  if (typeof ctx.on === 'function') {
+    ctx.on('tools/pre-execute', async (exec, next) => {
+      const decision = evaluateToolGate(ctx, exec, { record: true })
+      if (decision.kind === 'deny') return decision
+      return typeof next === 'function' ? next() : decision
+    })
+    // 观察 subagent / spawn / send 类工具的最终结果：失败且命中 429 时记录冷却并降低建议并发。
+    ctx.on('tools/result', (exec, result) => {
+      try { observeToolOutcome(exec, result) } catch { /* non-fatal */ }
+    })
+  }
+  if (typeof ctx.inject === 'function') {
+    ctx.inject(['tools'], (c) => {
+      if (c.tools && typeof c.tools.register === 'function') {
+        c.effect(() => c.tools.register(starReportTool))
+      }
+      if (c.tools && typeof c.tools.guard === 'function') {
+        c.effect(() => c.tools.guard((exec) => {
+          const decision = evaluateToolGate(ctx, exec)
+          return decision.kind === 'deny' ? { reason: decision.reason, info: decision.info } : undefined
+        }))
+      }
+    })
+  }
   ctx.inject(['webServer', 'systemPrompt'], (c) => {
     // 本地回环路由：按 WebAuthenticationRule 函数先做来源准入，再由 trusted(req) 二次兜底，
-    // 使主 Agent 在 bash 中通过 curl 上报编队状态正常，同时拒绝跨站/非回环请求。
+    // 供用户面板 / client 插件读取状态；主 Agent 的状态上报走原生工具 star_report（ops_bash 被门禁拦截），
+    // 同时拒绝跨站/非回环请求。
     c.effect(() => c.webServer.register({ kind: 'exact', path: ROUTE, auth: authRule, handler }))
     c.effect(() => c.webServer.register({ kind: 'exact', path: ROUTE_TEAM, auth: authRule, handler: teamHandler }))
+    c.effect(() => c.webServer.register({ kind: 'exact', path: ROUTE_MODELS, auth: authRule, handler: modelsHandler }))
     c.effect(() => c.systemPrompt.section({
       name: SECTION,
       order: 8500,
@@ -1536,4 +2413,24 @@ export function apply (ctx) {
       interpolate: false
     }))
   })
+}
+
+// 供自动化测试与诊断使用的只读导出（不改变插件加载契约）。
+export {
+  ALLOWED_TOOLS,
+  DENIED_TOOLS,
+  STAR_REPORT_ACTIONS,
+  classifyTool,
+  evaluateToolGate,
+  isRootAgentCall,
+  starReport,
+  starReportTool,
+  delegationReadinessSnapshot,
+  schedulingSnapshot,
+  resetDelegationScheduling,
+  clearDelegationReadinessForRun,
+  pruneDelegationReadiness,
+  normalize,
+  DELEGATION_READINESS_TTL_MS,
+  RATE_LIMIT_COOLDOWN_MS
 }
