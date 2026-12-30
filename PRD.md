@@ -4,13 +4,13 @@
 | --- | --- |
 | 产品名称 | 星阵（xingzhen） |
 | 插件包名 | `@local/dsh-xingzhen` |
-| 文档版本 | v1.9（基线插件 v3.10.0，数据结构 schema v6；新增智能模式方法论策略 `methodologyPolicy`、旧字段兼容映射与提示段/面板同步；补丁补充预算策略保存冲突重试与草稿保护） |
+| 文档版本 | v1.10（基线插件 v3.10.0，数据结构 schema v6；新增智能模式方法论策略 `methodologyPolicy`、旧字段兼容映射与提示段/面板同步；补丁补充预算策略保存冲突重试与草稿保护、左侧菜单星阵图标修复 D-23） |
 | 更新日期 | 2026-12-31 |
 | 文档状态 | 当前实现基线说明 + 后续规划 |
 | 适用平台 | DeepSeek Harness（DSH）桌面端 Web GUI |
 | 事实来源 | `index.js`（Host 服务端）、`client.js`（客户端面板）、`prototype.html`（交互原型）、`README.md`、`~/.dsh/my-teams.json` 实际状态 |
 
-> 阅读约定：文中「已实现 / 当前行为」均可在 v3.10.0 代码中逐条对应；「目标要求 / 规划」表示尚未实现或仅部分实现。v1.9 更新：补充 v3.10.0 预算策略保存修复（FR-07-04/05、D-22：`update_policy` 失败/冲突不覆盖草稿，冲突时用最新 `state.updatedAt` 自动重试一次并保留输入，`/models` 加载或失败不阻塞预算/护栏保存；自动化 `BUDGET-01~03`）。v1.8 更新（保留）：v3.10.0 新增智能模式方法论策略（FR-01-11、FR-07-01~04、FR-06-02：`policy.methodologyPolicy` = `smart` | `free` | `bind`，默认 `smart`；旧 `bindPlaybookByDefault` 兼容映射 `true→bind`、缺省 `false→smart` 并始终与策略同步；`update_policy` 接受 `methodologyPolicy`；`start_run` 按策略自动匹配/命中绑定/未命中回退自由编队或拒绝；提示段锚点升级为 `v3.10` 并包含三策略中文名与指导；面板「默认方法论策略」下拉三选项；`state.protocolVersion:"3.10"` 与运行 `methodologyPolicy` 快照）。v1.7 更新（保留）：v3.9.0 新增调度加固（FR-01-10：turn 级委派就绪硬门禁、`ops_edit_file` 等补入拒绝清单、0 子 Agent 运行拒绝 `star_report finish_run`、更短的前置委派指令、429 感知调度、面板区分本次/历史成员与 0 子 Agent 告警；`state` 新增 `protocolVersion` / `currentRunId` / `roster` / `delegation` 并兼容旧 state）。v1.6 更新（保留）：v3.8.0 新增运行时委派硬门禁（FR-01-09）与原生 `star_report` 状态上报工具（FR-06-15 / 9.4 节）。v1.5 更新（保留）：v3.7.0 模型与预算策略弹窗的插件实现部分；FR-07-08~11、FR-08-15~16 仍仅在原型验证。凡二者不一致处，统一收录在第 12 节「已修复缺陷、实现边界与风险」。
+> 阅读约定：文中「已实现 / 当前行为」均可在 v3.10.0 代码中逐条对应；「目标要求 / 规划」表示尚未实现或仅部分实现。v1.10 更新：补充 v3.10.0 左侧菜单图标修复（FR-14-01、D-23：`client.js` 的 `ICON_SVG` 原为硬编码旧双人剪影，已替换为与 `icon.svg` 同源的星阵徽章内联 SVG，`Icon` 组件与 `sidebar.panellist` 注册沿用；新增自动化 `ICON-01`，两文件 36/36 通过；真实界面刷新/重载走查 `ICON-M01` 待执行）。v1.9 更新：补充 v3.10.0 预算策略保存修复（FR-07-04/05、D-22：`update_policy` 失败/冲突不覆盖草稿，冲突时用最新 `state.updatedAt` 自动重试一次并保留输入，`/models` 加载或失败不阻塞预算/护栏保存；自动化 `BUDGET-01~03`）。v1.8 更新（保留）：v3.10.0 新增智能模式方法论策略（FR-01-11、FR-07-01~04、FR-06-02：`policy.methodologyPolicy` = `smart` | `free` | `bind`，默认 `smart`；旧 `bindPlaybookByDefault` 兼容映射 `true→bind`、缺省 `false→smart` 并始终与策略同步；`update_policy` 接受 `methodologyPolicy`；`start_run` 按策略自动匹配/命中绑定/未命中回退自由编队或拒绝；提示段锚点升级为 `v3.10` 并包含三策略中文名与指导；面板「默认方法论策略」下拉三选项；`state.protocolVersion:"3.10"` 与运行 `methodologyPolicy` 快照）。v1.7 更新（保留）：v3.9.0 新增调度加固（FR-01-10：turn 级委派就绪硬门禁、`ops_edit_file` 等补入拒绝清单、0 子 Agent 运行拒绝 `star_report finish_run`、更短的前置委派指令、429 感知调度、面板区分本次/历史成员与 0 子 Agent 告警；`state` 新增 `protocolVersion` / `currentRunId` / `roster` / `delegation` 并兼容旧 state）。v1.6 更新（保留）：v3.8.0 新增运行时委派硬门禁（FR-01-09）与原生 `star_report` 状态上报工具（FR-06-15 / 9.4 节）。v1.5 更新（保留）：v3.7.0 模型与预算策略弹窗的插件实现部分；FR-07-08~11、FR-08-15~16 仍仅在原型验证。凡二者不一致处，统一收录在第 12 节「已修复缺陷、实现边界与风险」。
 
 ---
 
@@ -337,7 +337,7 @@
 
 | 编号 | 需求 | 优先级 | 当前实现 |
 | --- | --- | --- | --- |
-| FR-14-01 | 在左侧栏 `sidebar.panellist` 注册「星阵」入口（id `my-teams`，order 6，中英文文案 `panel.label`），图标使用内联 SVG data URI 渲染的 `Icon` 组件 | P0 | 已实现；此前误把图标 URI 字符串当组件导致入口不可见，已修复为 React 组件 |
+| FR-14-01 | 在左侧栏 `sidebar.panellist` 注册「星阵」入口（id `my-teams`，order 6，中英文文案 `panel.label`），图标使用内联 SVG data URI 渲染的 `Icon` 组件；v3.10.0 补丁起 `client.js` 的 `ICON_SVG` 为与 `icon.svg` 同源的星阵徽章（viewBox 0 0 64 64，渐变圆角底 + 白色四芒主星 + 椭圆轨道 + 两颗卫星星点），默认 18px、`alt=""`、`aria-hidden="true"` | P0 | 已实现；此前误把图标 URI 字符串当组件导致入口不可见，已修复为 React 组件；旧图标硬编码为双人剪影、仅替换 `icon.svg` 不生效，已修复（D-23、`ICON-01`），真实界面视觉走查 `ICON-M01` 待执行 |
 | FR-14-02 | 在 `main` 槽位注册同 id 面板，注入 `t` 与 `backToConversation`（调用 `layout.selectPanel(null)` 返回对话） | P0 | 已实现 |
 | FR-14-03 | 顶栏展示标题「星阵」、副标题「AI 动态编队 · 自动启用 · 实时可观测」、6 个标签（实时编队、任务板、蓝图与历史、标准库、方法论库、静态名册）、反馈胶囊、「⚙ 模型与预算」「＋ 新建团队」「刷新」「← 返回对话」 | P0 | 已实现（v3.3 更名与副标题更新）；`en` 仅覆盖少量导航键，主体内容为中文 |
 | FR-14-04 | 样式通过 `ensureStyle()` 向 `document.head` 注入/更新 `#mt3-style`；热更新后内容变化时更新旧 style 的 `textContent`，不重复插入 | P0 | 已实现；修复了旧样式残留导致界面错乱的问题 |
@@ -713,7 +713,7 @@
 - [x] Host 未启用子 Agent 模型选择时，`/models` 仍返回 `ok:true` 与完整目录，`routes[].available=false`，`selection.enabled=false`；弹窗允许选择并保存为偏好，提示「尚未生效」并给出开启路径。
 - [x] Host 未启用时提示词第 4 步为「不要传 `provider/model/reasoning_effort`」，并保留并行委派约束；Host 启用且白名单非空时改为「显式传入」并要求来自允许路由（自动化 `MODEL-01/03` 验证）。
 - [x] Host 启用时仅白名单路由 `available:true`；三档映射不在白名单时显示具体问题并禁用保存（自动化 `MODEL-03` 与 `policyRouteIssues` 源码实现）。
-- [x] 自动化回归 `node --test tests/regression.test.mjs` 8/8 通过（D-01×1、D-02×2、D-06×1、MODEL-01~03、ORCH-01；v3.7.0 时点；v3.8.0 起两文件合计 19/19，v3.9.0 起 25/25，v3.10.0 起 35/35，见 11.5、11.6、11.7、11.8）。
+- [x] 自动化回归 `node --test tests/regression.test.mjs` 8/8 通过（D-01×1、D-02×2、D-06×1、MODEL-01~03、ORCH-01；v3.7.0 时点；v3.8.0 起两文件合计 19/19，v3.9.0 起 25/25，v3.10.0 起 36/36，见 11.5、11.6、11.7、11.8、11.9）。
 
 ### 11.5 v3.8.0 运行时委派门禁与 `star_report` 验收清单
 
@@ -728,7 +728,7 @@
 - [x] `star_report` 复用 `applyTeamAction` 校验，未开放动作（如 `intervene`、`update_policy`、未知 action）返回失败并列出可用动作，不暴露 `intervene`（自动化 `REPORT-03`）。
 - [x] `star_report` 与 HTTP 接口读写同一份状态，保持向后兼容（自动化 `REPORT-04`）。
 - [x] `star_report` 仅根 Agent 可调用：子 Agent、无 `agent`、缺 `exec` 调用返回固定失败文本「星阵上报失败：仅主 Agent 可调用 star_report；请将结果直接回报给父 Agent，不要自行修改星阵运行状态。」且状态不变；根 Agent 可正常调用；根 Agent 与直接 `starReport()` 传 `kind:'user'` 均记为 `system`，运行日志不出现 `user` 类型（自动化 `REPORT-05`）。
-- [x] 自动化回归 `node --test tests/regression.test.mjs tests/delegation-gate.test.mjs` 19/19 通过（原有 8 项回归 + 新增 `tests/delegation-gate.test.mjs` 11 项；v3.9.0 起为 25/25，v3.10.0 起为 35/35，见 11.6、11.7、11.8）。
+- [x] 自动化回归 `node --test tests/regression.test.mjs tests/delegation-gate.test.mjs` 19/19 通过（原有 8 项回归 + 新增 `tests/delegation-gate.test.mjs` 11 项；v3.9.0 起为 25/25，v3.10.0 起为 36/36，见 11.6、11.7、11.8、11.9）。
 
 ### 11.6 v3.9.0 调度加固验收清单
 
@@ -750,7 +750,7 @@
 - [x] 提示段：版本锚点为 `## 星阵 · 动态编队协议（v3.10 · 自动启用）`（不含 v3.9 旧锚点）；流程第 3 步与方法论库行统一为智能模式表述（按任务目标、复杂度、跨角色协作需要先调用 `match_playbook` / `match_standard` 智能选择匹配方法论或自由编队，不得牵强套用、不得要求用户选择）；运行护栏行含「方法论策略：」及当前策略中文名与指导；`state.protocolVersion:"3.10"`（自动化 `POLICY-05`、`PROMPT-01`、`ORCH-01`）。
 - [x] 面板：`client.js` 策略弹窗「默认方法论策略」下拉渲染 `smart` / `free` / `bind` 三选项与说明文案，保存请求携带 `methodologyPolicy`（自动化 `POLICY-05`）。
 - [x] 面板 live 显示修复：运行中且有成员时不再误显示「尚未启动编队」，0 成员告警与演示/无运行路径不回归（自动化 `LIVE-01`、`LIVE-02`）。
-- [x] 自动化回归 `node --test tests/regression.test.mjs tests/delegation-gate.test.mjs` 35/35 通过（regression 18 = 原 8 + `POLICY-01~05` + `LIVE-01~02` + `BUDGET-01~03`；delegation-gate 17）；`package.json` 增加 `scripts.test` 可直接 `npm test`。
+- [x] 自动化回归 `node --test tests/regression.test.mjs tests/delegation-gate.test.mjs` 36/36 通过（regression 19 = 原 8 + `POLICY-01~05` + `LIVE-01~02` + `BUDGET-01~03` + `ICON-01`；delegation-gate 17）；`package.json` 增加 `scripts.test` 可直接 `npm test`。
 - [ ] 真实浏览器走查：重载插件后打开策略弹窗确认三选项与说明文案、保存后提示段护栏行与 `state.policy` 同步变化；真实会话分别以 `smart` / `free` / `bind` 触发并核对行为（`POLICY-M01`，待执行）。
 - [ ] `smart` 的「智能选择」质量依赖主 Agent 对提示词的遵循；主 Agent 仍可能牵强套用或主动要求用户选择方法论（已知边界，见 D-21）。
 
@@ -759,8 +759,17 @@
 - [x] 预算上限保存并回读：`update_policy` 将 `budgetK` 从 100 改为 250 成功，`list` 与提示词「预算参考 250k token」同步，可改回 100（自动化 `BUDGET-01`）。
 - [x] 乐观并发冲突处理：过期 `baseUpdatedAt` 返回 `ok:false, conflict:true` 且服务端策略仍为旧值（如 120）；客户端使用冲突响应中最新的 `state.updatedAt` 自动重试一次，成功后预算/护栏/策略草稿（含 `methodologyPolicy`）全部落盘并回读一致；再次失败不应用服务端旧策略覆盖草稿（自动化 `BUDGET-02`、`BUDGET-03`）。
 - [x] 客户端保存链路：`update_policy` 仅在 `res.ok===true` 时刷新草稿；`shouldApplyState()` 对失败/冲突响应返回 false（其它 action 保持原行为）；`nextConflictRetry()` 仅对 `update_policy` 的 `conflict:true` 且未重试过返回最新 `updatedAt`；保存按钮 `disabled: busy || blocking`，`/models` 加载或失败不阻塞预算/护栏保存，已启用模型选择时仍校验路由白名单（自动化 `BUDGET-03`）。
-- [x] 自动化回归 `npm test` 35/35 通过（regression 18 + delegation-gate 17）。
+- [x] 自动化回归 `npm test` 36/36 通过（regression 19 + delegation-gate 17；`ICON-01` 为 v3.10.0 补丁新增）。
 - [ ] 真实浏览器走查：重载插件后在「⚙ 模型与预算」将预算从 100 改为其它值保存，确认弹窗关闭、轮询后不回跳；运行中并发更新状态下保存成功并保留全部草稿（待执行）。
+
+### 11.9 v3.10.0 左侧菜单图标修复验收清单（ICON）
+
+- [x] `client.js` 的 `ICON_SVG` 为与 `icon.svg` 同源的星阵徽章内联 SVG：`viewBox="0 0 64 64"`，渐变圆角徽章（`xz-icon-bg`：#1e1b4b→#4338ca→#7c3aed）、发光层 `xz-icon-glow`、内描边、白色四芒主星（`xz-icon-star`，path 与 `icon.svg` 逐字符一致）、斜向椭圆轨道（rotate(-32)）与两颗卫星星点 `(50,15)`、`(14,49)` r=3.1；仅渐变 id 加 `xz-icon-` 前缀，去掉 `title`/`role`/`aria-label`/`width`/`height`（装饰性由 `img` 承担）。
+- [x] 旧双人剪影特征全部移除：无 `viewBox="0 0 24 24"`、`stroke="#60708f"`、`cx="9" cy="7"` 及 `M16 21v-2…`/`M22 21v-2…`/`M16 3.13…` 路径。
+- [x] `ICON_URI` 仍为 `'data:image/svg+xml,' + encodeURIComponent(ICON_SVG)`；`Icon` 组件仍以 `<img src={ICON_URI}>` 渲染，默认 18px（`props.size` 正整数可覆盖），`alt=""`、`aria-hidden="true"`、`width/height: edge`；`sidebar.panellist` 注册（id `my-teams`、order 6）仍把 `Icon` 作为渲染组件。
+- [x] 自动化回归 `npm test` 36/36 通过（regression 19 + delegation-gate 17；新增 `ICON-01` 覆盖上述源码契约）。
+- [x] 实现侧以真实 `ICON_URI` data URI 在 Chrome headless 中渲染 18px/36px 徽章（4x 截图），渐变圆角底、四芒主星、轨道与两颗星点在暗底/白底均清晰可辨（非真实侧栏走查）。
+- [ ] 真实界面走查（`ICON-M01`）：重载插件/刷新面板后，左侧菜单「星阵」入口以 18px 显示新星阵徽章，清晰可辨且与 `icon.svg` 观感一致、无破图/控制台报错（待执行）。
 
 ## 12. 已修复缺陷、实现边界与风险
 
@@ -777,6 +786,12 @@
 | 编号 | 原级别 | 原问题 | 修复方案 | 回归验证 |
 | --- | --- | --- | --- | --- |
 | D-22 | P0（用户反馈：预算上限改不了） | `client.js` 的 `api()` 在 `update_policy` 返回 `ok:false`（含 409 冲突）时仍执行 `setData(res.state)` 并无条件 `setPolicy(res.state.policy)`，用服务端旧策略覆盖正在编辑的草稿，预算输入跳回 100；保存请求附带的是上次轮询快照的 `baseUpdatedAt`，运行中有 `star_report`/轮询更新状态时容易命中乐观并发冲突（`index.js` 返回「配置已在别处更新，请刷新后再操作」）随后草稿被覆盖；保存按钮 `disabled: busy || loading || blocking` 也可能被 `/models` 加载或失败阻塞 | `api()` 增加 `{ preserveDraft: true, retryConflict: true }` 选项（仅 `update_policy` 保存使用）：`shouldApplyState(action,res,opts)` 仅在 `res.ok===true` 时应用状态/刷新草稿（其它 action 保持原行为）；`nextConflictRetry()` 仅对 `update_policy` 的 `conflict:true` 且尚未重试过返回冲突响应最新 `state.updatedAt`，自动重试一次并保留全部草稿，仍失败只提示不清空输入；保存按钮 `disabled` 改为 `busy || blocking`，`/models` 加载/失败不阻塞预算与护栏保存，已启用模型选择时仍校验白名单 | `tests/regression.test.mjs` 的 `BUDGET-01~03` 通过（预算 100→250 保存并回读/提示词同步；过期 `baseUpdatedAt` 冲突后用最新 `updatedAt` 重试成功并保留草稿；客户端冲突仅自动重试一次、失败响应不覆盖草稿、`/models` 不阻塞保存/源码锚点）；两文件 35/35 通过；真实浏览器走查见 11.8 待执行 |
+
+### 12.1.2 v3.10.0 左侧菜单图标修复（D-23，2026-12-31 补丁）
+
+| 编号 | 原级别 | 原问题 | 修复方案 | 回归验证 |
+| --- | --- | --- | --- | --- |
+| D-23 | P1（用户反馈：星阵左侧菜单图标仍是旧双人剪影） | 仓库 `icon.svg` 已替换为新星阵徽章，但左侧菜单图标不变：`client.js` 的 `ICON_SVG` 硬编码旧双人剪影（`viewBox="0 0 24 24"`、`stroke="#60708f"`，双人 `<circle cx="9" cy="7" r="4"/>` 与 `M16 21v-2…` 等路径），`Icon` 组件通过 `ICON_URI = 'data:image/svg+xml,' + encodeURIComponent(ICON_SVG)` 渲染，`sidebar.panellist` 注册（id `my-teams`、order 6）使用的正是 `Icon`；因此只替换 `icon.svg` 不会改变侧栏图标 | `client.js` 的 `ICON_SVG` 替换为与 `icon.svg` 同源的星阵徽章内联 SVG（viewBox 0 0 64 64；渐变圆角底 + 发光层 + 内描边 + 白色四芒主星 + -32° 椭圆轨道 + 两颗卫星星点；仅渐变 id 加 `xz-icon-` 前缀，移除 `title`/`role`/`aria-label`/`width`/`height`，装饰性由 `Icon` 的 `alt=""`、`aria-hidden="true"` 承担）。`Icon` 组件默认 18px 与 `sidebar.panellist` 注册保持不变，`icon.svg` 不改为空 | 自动化 `ICON-01`（`tests/regression.test.mjs`）：`ICON_SVG` 与 `icon.svg` 核心图形逐字符一致、不含旧剪影特征、渐变 id 唯一且引用可解析、`Icon` 仍以 `ICON_URI` 渲染 `img`（默认 18px、`alt=""`、`aria-hidden="true"`）、注册仍传 `Icon`；两文件 36/36 通过（2026-12-31 实跑）；实现侧另以 Chrome headless 用真实 `ICON_URI` data URI 在 18px/36px 下渲染（4x 截图）确认渐变底、四芒主星、轨道与两颗星点在暗底/白底均清晰可辨；真实界面刷新/重载走查 `ICON-M01` 待执行（实现落盘后需重载插件/刷新页面方生效） |
 
 ### 12.2 实现边界与差距（非缺陷，但需明确告知）
 
@@ -806,7 +821,7 @@
 
 | 优先级 | 事项 |
 | --- | --- |
-| P0 | 为 `index.js` 扩充纯函数单元测试与 HTTP 集成测试（当前已有 `tests/regression.test.mjs` 18 条 + `tests/delegation-gate.test.mjs` 17 条，共 35 条，v3.10.0 全部通过），纳入 CI |
+| P0 | 为 `index.js` 扩充纯函数单元测试与 HTTP 集成测试（当前已有 `tests/regression.test.mjs` 19 条 + `tests/delegation-gate.test.mjs` 17 条，共 36 条，v3.10.0 全部通过），纳入 CI |
 | P1 | 验证并加固真实干预的端到端链路（D-16）：宿主运行中提示段刷新/主动唤醒，主 Agent 轮询执行与确认；运行中「结束本次」与多运行选择器 |
 | P1 | v3.7.0 剩余模型策略与快捷档位干预落地：`update_policy` 扩展（`rolePrefs/memberPrefs/modelScope/budgetGuard`），`client.js` 接入成员卡片/详情下拉、快捷胶囊与预算护栏，并补充 `tests/` 回归；详见 FR-07-08~11、FR-08-15~16（FR-07-06/07 的插件部分已在 v3.7.0 实现） |
 | P1 | 护栏硬化：`maxConcurrent`、`budgetK` 超限提示或阻断；上报 token 统一格式 |
@@ -818,4 +833,4 @@
 
 ---
 
-*本文档基于 2026-12-31 的 v3.10.0 代码与原型实测状态编写，v1.9 记录 v3.10.0 预算策略保存修复（FR-07-04/05、D-22：`update_policy` 失败/冲突不覆盖草稿、冲突用最新 `updatedAt` 自动重试一次并保留输入、`/models` 加载或失败不阻塞预算/护栏保存；自动化 `BUDGET-01~03`，两文件共 35/35 通过）；v1.8 记录 v3.10.0 智能模式方法论策略（`methodologyPolicy` 三策略、旧 `bindPlaybookByDefault` 兼容映射与同步、`update_policy` / `start_run` 行为、提示段 `v3.10` 锚点与三策略说明、面板三选项下拉、`protocolVersion:"3.10"`、运行策略快照与 `LIVE-01~02` 修复）；v1.7 记录 v3.9.0 调度加固（委派就绪硬门禁、前置委派指令、429 感知调度、面板成员隔离与 0 子 Agent 告警）；v1.6 记录 v3.8.0 运行时委派硬门禁与 `star_report` 原生上报工具（16 个动作，复用 `applyTeamAction`）；v1.5 记录 v3.7.0 模型与预算策略弹窗插件落地部分。门禁只覆盖已列出的工具名/模式，未知工具与 `mcp__*` 写操作默认放行；429 冷却依赖宿主失败文本回报，不拦截子 Agent 内部模型调用；智能模式的「智能选择」依赖主 Agent 遵循提示词，见 D-17、D-19、D-20、D-21；预算策略保存修复见 D-22。代码变更后应同步更新第 6、8、9、12 节及对应测试用例。*
+*本文档基于 2026-12-31 的 v3.10.0 代码与原型实测状态编写，v1.10 记录 v3.10.0 左侧菜单图标修复（FR-14-01、D-23：旧双人剪影根因为 `client.js` 硬编码 `ICON_SVG`，已替换为与 `icon.svg` 同源的星阵徽章内联 SVG，`Icon` 组件与 `sidebar.panellist` 注册沿用；自动化 `ICON-01`，两文件共 36/36 通过；真实界面刷新/重载走查 `ICON-M01` 待执行）；v1.9 记录 v3.10.0 预算策略保存修复（FR-07-04/05、D-22：`update_policy` 失败/冲突不覆盖草稿、冲突用最新 `updatedAt` 自动重试一次并保留输入、`/models` 加载或失败不阻塞预算/护栏保存；自动化 `BUDGET-01~03`，当时两文件 35/35 通过）；v1.8 记录 v3.10.0 智能模式方法论策略（`methodologyPolicy` 三策略、旧 `bindPlaybookByDefault` 兼容映射与同步、`update_policy` / `start_run` 行为、提示段 `v3.10` 锚点与三策略说明、面板三选项下拉、`protocolVersion:"3.10"`、运行策略快照与 `LIVE-01~02` 修复）；v1.7 记录 v3.9.0 调度加固（委派就绪硬门禁、前置委派指令、429 感知调度、面板成员隔离与 0 子 Agent 告警）；v1.6 记录 v3.8.0 运行时委派硬门禁与 `star_report` 原生上报工具（16 个动作，复用 `applyTeamAction`）；v1.5 记录 v3.7.0 模型与预算策略弹窗插件落地部分。门禁只覆盖已列出的工具名/模式，未知工具与 `mcp__*` 写操作默认放行；429 冷却依赖宿主失败文本回报，不拦截子 Agent 内部模型调用；智能模式的「智能选择」依赖主 Agent 遵循提示词，见 D-17、D-19、D-20、D-21；预算策略保存修复见 D-22。代码变更后应同步更新第 6、8、9、12 节及对应测试用例。*
