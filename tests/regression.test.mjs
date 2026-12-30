@@ -12,7 +12,31 @@ process.env.HOME = tmp
 const mod = await import('../index.js')
 const routes = new Map()
 let promptSection = null
+const fakeHost = { enabled: false, allowed: [] }
+const fakeCatalog = {
+  default: { provider: 'p-a', model: 'm-strong' },
+  groups: [
+    {
+      id: 'p-a',
+      name: 'Provider A',
+      models: [
+        { id: 'm-strong', name: 'Strong', reasoning: { defaultEffort: 'high', efforts: [{ id: 'high', name: 'High' }, { id: 'low', name: 'Low' }] } },
+        { id: 'm-standard', name: 'Standard', reasoning: { defaultEffort: 'medium', efforts: [{ id: 'medium', name: 'Medium' }] } }
+      ]
+    },
+    { id: 'p-b', name: 'Provider B', models: [{ id: 'm-cheap', name: 'Cheap' }] }
+  ]
+}
+const fakeServices = {
+  modelController: { async catalog () { return fakeCatalog } },
+  subagentModelSelection: {
+    get enabled () { return fakeHost.enabled },
+    allowedRoutes () { return fakeHost.enabled ? fakeHost.allowed : undefined },
+    defaultRoute () { return undefined }
+  }
+}
 const fakeCtx = {
+  get (name) { return fakeServices[name] },
   inject (deps, cb) {
     cb({
       effect (fn) { return fn() },
@@ -39,6 +63,10 @@ async function team (body) {
     body: JSON.stringify(body)
   })
   return res.json()
+}
+
+async function models () {
+  return fetch(base + '/plugins/my-teams/models').then((r) => r.json())
 }
 
 function promptText () {
@@ -106,9 +134,59 @@ test('D-06: 选用此方法论打开新建弹窗并预选方法论', () => {
   assert.doesNotMatch(source, /onClick: \(\) => \{ setGoal\(''\); setChosenPb\(currentPb\.id\); setTab\('live'\) \}/)
 })
 
+test('MODEL-01: Host 未启用模型选择时仍返回完整目录，提示词不要求传模型参数', async () => {
+  fakeHost.enabled = false
+  fakeHost.allowed = []
+  const catalog = await models()
+  assert.equal(catalog.ok, true)
+  assert.equal(catalog.selection.enabled, false)
+  assert.equal(catalog.routes.length, 4)
+  assert.ok(catalog.routes.every((r) => r.available === false))
+  assert.match(catalog.error, /未启用子 Agent 模型选择/)
+  const prompt = promptText()
+  assert.match(prompt, /不要传 `provider` \/ `model` \/ `reasoning_effort`/)
+  assert.match(prompt, /继承父 Agent 当前路由/)
+  assert.doesNotMatch(prompt, /显式传入 `provider` \/ `model` \/ `reasoning_effort`/)
+  assert.match(prompt, /模型档位偏好（Host 当前未启用/)
+})
+
+test('MODEL-02: Host 未启用时预算与模型档位偏好仍可保存', async () => {
+  fakeHost.enabled = false
+  fakeHost.allowed = []
+  const res = await team({
+    action: 'update_policy',
+    budgetK: 123,
+    modelTiers: { strong: 'p-a/m-strong · high', standard: 'p-a/m-standard · medium', economy: 'p-b/m-cheap' }
+  })
+  assert.equal(res.ok, true)
+  assert.equal(res.state.policy.budgetK, 123)
+  assert.equal(res.state.policy.modelTiers.strong, 'p-a/m-strong · high')
+  assert.equal(res.state.policy.modelTiers.economy, 'p-b/m-cheap')
+  assert.match(promptText(), /强推理=p-a\/m-strong · high/)
+  assert.match(promptText(), /Host 当前未启用子 Agent 模型选择，尚未生效/)
+})
+
+test('MODEL-03: Host 启用时只标记白名单路由可用，提示词要求显式传模型参数', async () => {
+  fakeHost.enabled = true
+  fakeHost.allowed = [{ provider: 'p-a', model: 'm-strong' }]
+  const catalog = await models()
+  assert.equal(catalog.ok, true)
+  assert.equal(catalog.selection.enabled, true)
+  assert.equal(catalog.selection.allowedCount, 2)
+  assert.equal(catalog.routes.filter((r) => r.available).length, 2)
+  assert.ok(catalog.routes.filter((r) => r.available).every((r) => r.provider === 'p-a' && r.model === 'm-strong'))
+  const prompt = promptText()
+  assert.match(prompt, /显式传入 `provider` \/ `model` \/ `reasoning_effort`/)
+  assert.match(prompt, /必须来自 Host 允许的子 Agent 路由/)
+  assert.doesNotMatch(prompt, /不要传 `provider`/)
+  assert.match(prompt, /模型档位：强推理=/)
+  fakeHost.enabled = false
+  fakeHost.allowed = []
+})
+
 test('ORCH-01: 协议要求并行委派、隔离历史空闲成员并如实上报状态', () => {
   const prompt = promptText()
-  assert.match(prompt, /## 星阵 · 动态编队协议（v3\.6 · 自动启用）/)
+  assert.match(prompt, /## 星阵 · 动态编队协议（v3\.7 · 自动启用）/)
   assert.match(prompt, /复杂任务不得跳过编队由主 Agent 单独完成/)
   assert.match(prompt, /必须并行委派（必须执行）/)
   assert.match(prompt, /同一条助手消息中一次性发起所有可并行的 `subagent` 调用/)

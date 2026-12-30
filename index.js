@@ -17,6 +17,7 @@ import { dirname, join } from 'node:path'
 
 const ROUTE = '/plugins/my-teams/state'
 const ROUTE_TEAM = '/plugins/my-teams/team'
+const ROUTE_MODELS = '/plugins/my-teams/models'
 const SECTION = 'my-teams:active'
 const SCHEMA = 6
 const MAX_RUNS = 12
@@ -834,8 +835,16 @@ function activeTeams (current = state) {
 function sectionText (current = state) {
   const teams = activeTeams(current)
   const p = current.policy
+  const modelSel = modelSelectionState(pluginCtx)
+  const modelSelectionUsable = modelSel.enabled && Array.isArray(modelSel.routes) && modelSel.routes.length > 0
+  const delegationStep = modelSelectionUsable
+    ? '4. 按任务并行度实时决定子 Agent 数量与分工，通过原生 `subagent` 工具创建，显式传入 `provider` / `model` / `reasoning_effort`（从下方三档映射中选择，且必须来自 Host 允许的子 Agent 路由）；可用 `list_subagent_models` 查询当前可用路由；所有可并行的独立子 Agent 必须在同一条助手消息内一次性发起，不得串行逐个创建。'
+    : '4. 按任务并行度实时决定子 Agent 数量与分工，通过原生 `subagent` 工具创建；**不要传 `provider` / `model` / `reasoning_effort`**（Host 当前未启用子 Agent 模型选择，显式传参会报 `MODEL_SELECTION_DISABLED`），子 Agent 继承父 Agent 当前路由；所有可并行的独立子 Agent 必须在同一条助手消息内一次性发起，不得串行逐个创建。'
+  const tierLine = modelSelectionUsable
+    ? `模型档位：强推理=${p.modelTiers.strong}；标准=${p.modelTiers.standard}；经济=${p.modelTiers.economy}。规划/架构/终审用强推理，批量执行/验证用经济档。`
+    : `模型档位偏好（Host 当前未启用子 Agent 模型选择，尚未生效，子 Agent 继承父 Agent 路由）：强推理=${p.modelTiers.strong}；标准=${p.modelTiers.standard}；经济=${p.modelTiers.economy}。`
   const lines = [
-    '## 星阵 · 动态编队协议（v3.6 · 自动启用）',
+    '## 星阵 · 动态编队协议（v3.7 · 自动启用）',
     '',
     '### 自动启用（最高优先级，无需用户触发）',
     '- 本协议对本会话中用户的每一次请求默认自动生效。主 Agent 必须自行完成行业识别、标准匹配、方法论选择、任务拆解、成员命名与编队执行；**不得要求用户 @ 团队或成员、写出团队名称、成员名称、方法论名称，也不得要求用户先手动开启、选择或配置任何内容**。',
@@ -861,14 +870,14 @@ function sectionText (current = state) {
     '1. 理解用户目标，先拆解为有依赖关系的任务 DAG（每个任务给出验收标准与 write_scopes）。',
     '2. **行业识别与标准确认（优先于编队）**：调用 POST ' + ROUTE_TEAM + ' 的 `match_standard`（参数 `goal`，可选 `industryId`）先判断行业并查标准库。库内命中则采用并核验官方条款；库内未命中则必须用 `web_search` / `web_fetch` 自动检索该行业的权威标准（国家标准、行业标准、监管规范），整理为草案（行业、标准名称与编号、发布机构、适用范围、关键条款、来源链接），先调用 `propose_standard` 提交到「星阵 → 标准库」的待确认草案区，**向用户展示并等待明确回复确认**；用户确认后才调用 `confirm_standard`（传 `draftId` 与 `confirmed: true`）入库。内置标准随插件启用（origin=builtin，非用户确认），用户确认的外部标准才是 origin=user；用户未确认前不得把库外未核实的标准当作既定约束写入角色卡。',
     '3. 识别领域并调用 POST ' + ROUTE_TEAM + ' 的 `match_playbook` 匹配方法论（也可由用户指定 playbookId）；置信度不足时采用自由编队，但通用宪法始终生效。',
-    '4. 按任务并行度实时决定子 Agent 数量与分工，通过原生 `subagent` 工具创建，显式传入 `provider` / `model` / `reasoning_effort`；所有可并行的独立子 Agent 必须在同一条助手消息内一次性发起，不得串行逐个创建；可用 `list_subagent_models` 查询当前可用路由。',
+    delegationStep,
     '5. 每个子 Agent 的 prompt 必须包含角色卡：通用宪法 + 所选方法论原则 + 已确认的适用标准 + 该角色职责 + 交付物 + 完成定义（DoD）；可用 `role_card` 动作生成（`standardIds` 可指定标准）。',
     '6. 以 DSH 共享任务板（team_task_create/list/get/update）为任务唯一事实来源派发与验收任务，每个成员任务绑定负责人、模型与写范围；任务状态变更后调用 `sync_tasks`（传 `team_task_list` 的快照数组）同步到「星阵」面板，插件面板只是该任务板的只读镜像，不要再手工维护第二套任务 id。',
     '7. 运行中持续监控状态，按需增补/缩编或调整模型；每完成一批子任务或到关键节点，调用 `pending_interventions` 检查用户是否通过面板插话，有则优先执行并调用 `ack_intervention` 确认；完成后汇总产出并归档运行记录。',
     '8. 同一会话可进行多次运行：目标发生实质变化时，先调用 `finish_run` 归档当前运行，再调用 `start_run` 创建新运行；同一运行内目标调整或收到用户干预时，必须重新规划并用 `report_agent` / `sync_tasks` 同步增删成员、调整模型与任务，不能只改日志。',
     '',
     `### 运行护栏：最大子 Agent ${p.maxAgents}（服务端硬上限）· 建议最大并发 ${p.maxConcurrent} · 预算参考 ${p.budgetK}k token · 默认${p.bindPlaybookByDefault ? '绑定方法论（必选 playbookId）' : '自由编队（不强制绑定方法论）'}`,
-    `模型档位：强推理=${p.modelTiers.strong}；标准=${p.modelTiers.standard}；经济=${p.modelTiers.economy}。规划/架构/终审用强推理，批量执行/验证用经济档。`,
+    tierLine,
     '',
     '### 方法论库（自动匹配或按 id 选用）'
   ]
@@ -1585,15 +1594,172 @@ async function handler (req, res) {
   return json(res, 200, stateView(next))
 }
 
+/**
+ * Read the real model routes available to subagents from the Host.
+ * - `modelController.catalog()` is the authoritative list of routable providers/models/efforts.
+ * - `subagentModelSelection.allowedRoutes()` narrows it to routes the Host permits children to use.
+ * - When child model selection is disabled, no explicit child route may be chosen.
+ */
+function modelSelectionState (ctx) {
+  let sel
+  try { sel = ctx?.get?.('subagentModelSelection') } catch { sel = undefined }
+  if (!sel) return { available: false, enabled: false, routes: [], error: '当前 Host 未提供 subagentModelSelection 服务。' }
+  const enabled = sel.enabled === true
+  if (!enabled) return { available: true, enabled: false, routes: [], error: '' }
+  let routes = []
+  let error = ''
+  if (typeof sel.allowedRoutes === 'function') {
+    try {
+      const list = sel.allowedRoutes()
+      routes = Array.isArray(list) ? list : []
+    } catch (err) {
+      error = err?.message || String(err)
+    }
+  }
+  return { available: true, enabled: true, routes, error }
+}
+
+async function buildModelCatalog (ctx) {
+  const result = {
+    ok: false,
+    generatedAt: new Date().toISOString(),
+    source: 'modelController.catalog',
+    selection: { enabled: false },
+    default: null,
+    groups: [],
+    routes: [],
+    failures: [],
+    error: ''
+  }
+  let mc
+  let sel
+  try { mc = ctx?.get?.('modelController') } catch { mc = undefined }
+  try { sel = ctx?.get?.('subagentModelSelection') } catch { sel = undefined }
+  if (!mc || typeof mc.catalog !== 'function') {
+    result.error = '当前 Host 未提供 modelController，无法读取模型目录。'
+    return result
+  }
+  let catalog
+  try {
+    catalog = await mc.catalog()
+  } catch (err) {
+    result.error = `读取模型目录失败：${err?.message || String(err)}`
+    return result
+  }
+  if (!catalog || !Array.isArray(catalog.groups)) {
+    result.error = '模型目录返回格式异常。'
+    return result
+  }
+  let selectionEnabled = false
+  let allowed = undefined
+  let selectionError = ''
+  if (sel) {
+    selectionEnabled = sel.enabled === true
+    if (selectionEnabled && typeof sel.allowedRoutes === 'function') {
+      try { allowed = sel.allowedRoutes() } catch (err) {
+        selectionError = err?.message || String(err)
+        allowed = []
+      }
+    }
+    if (typeof sel.defaultRoute === 'function') {
+      try { result.default = sel.defaultRoute() || null } catch { result.default = null }
+    }
+  } else {
+    selectionError = '当前 Host 未提供 subagentModelSelection 服务。'
+  }
+  result.selection = {
+    enabled: selectionEnabled,
+    hasAllowedRoutes: Array.isArray(allowed),
+    allowedCount: Array.isArray(allowed) ? allowed.length : 0,
+    error: selectionError
+  }
+  if (!result.default && catalog.default) result.default = catalog.default
+  const allowedSet = Array.isArray(allowed)
+    ? new Set(allowed.map((r) => `${r.provider}\u0000${r.model}`))
+    : null
+  const providerNames = new Map()
+  for (const g of catalog.groups) {
+    if (!g || !Array.isArray(g.models)) continue
+    const group = { id: g.id, name: g.name || g.id, models: [] }
+    for (const m of g.models) {
+      if (!m || typeof m.id !== 'string') continue
+      const routeAllowed = selectionEnabled && allowedSet !== null && allowedSet.has(`${g.id}\u0000${m.id}`)
+      const efforts = Array.isArray(m.reasoning?.efforts) ? m.reasoning.efforts : []
+      const effortList = efforts.length
+        ? efforts.map((e) => ({
+            id: e.id,
+            name: e.name || e.id,
+            description: e.description || '',
+            isDefault: m.reasoning?.defaultEffort === e.id
+          }))
+        : [{ id: '', name: '默认', description: '', isDefault: true }]
+      const model = {
+        id: m.id,
+        name: m.name || m.id,
+        description: m.description || '',
+        badge: m.badge || '',
+        available: routeAllowed,
+        efforts: effortList.map((e) => ({
+          ...e,
+          available: routeAllowed,
+          label: `${g.id}/${m.id}${e.id ? ' · ' + e.id : ''}`,
+          legacyLabel: `${m.id}${e.id ? ' · ' + e.id : ''}`
+        }))
+      }
+      group.models.push(model)
+      providerNames.set(g.id, g.name || g.id)
+      for (const e of effortList) {
+        const route = model.efforts.find((x) => x.id === e.id)
+        result.routes.push({
+          provider: g.id,
+          providerName: g.name || g.id,
+          model: m.id,
+          modelName: m.name || m.id,
+          effort: e.id,
+          effortName: e.name || e.id,
+          isDefaultEffort: !!e.isDefault,
+          available: routeAllowed,
+          label: route.label,
+          legacyLabel: route.legacyLabel,
+          display: `${m.name || m.id} · ${e.name || e.id}`
+        })
+      }
+    }
+    if (group.models.length) result.groups.push(group)
+  }
+  result.failures = Array.isArray(catalog.failures) ? catalog.failures : []
+  result.selection.catalogCount = result.routes.length
+  result.selection.allowedCount = result.routes.filter((r) => r.available).length
+  result.ok = true
+  if (!selectionEnabled) {
+    result.error = selectionError || 'Host 未启用子 Agent 模型选择：子 Agent 只能继承父 Agent 当前路由，无法显式指定档位。'
+  } else if (selectionError) {
+    result.error = selectionError
+  } else if (!result.routes.some((r) => r.available)) {
+    result.error = 'Host 未允许任何子 Agent 模型路由，请先在 DSH 设置中配置允许的子 Agent 模型。'
+  }
+  return result
+}
+
+async function modelsHandler (req, res) {
+  if (!trusted(req)) return json(res, 403, { error: 'forbidden' })
+  if (req.method !== 'GET') return json(res, 405, { error: 'method not allowed' })
+  return json(res, 200, await buildModelCatalog(pluginCtx))
+}
+
+let pluginCtx = null
+
 export const name = 'my-teams'
 
 export function apply (ctx) {
+  pluginCtx = ctx
   try { if (!existsSync(dataFile())) save(state) } catch { /* non-fatal */ }
   ctx.inject(['webServer', 'systemPrompt'], (c) => {
     // 本地回环路由：按 WebAuthenticationRule 函数先做来源准入，再由 trusted(req) 二次兜底，
     // 使主 Agent 在 bash 中通过 curl 上报编队状态正常，同时拒绝跨站/非回环请求。
     c.effect(() => c.webServer.register({ kind: 'exact', path: ROUTE, auth: authRule, handler }))
     c.effect(() => c.webServer.register({ kind: 'exact', path: ROUTE_TEAM, auth: authRule, handler: teamHandler }))
+    c.effect(() => c.webServer.register({ kind: 'exact', path: ROUTE_MODELS, auth: authRule, handler: modelsHandler }))
     c.effect(() => c.systemPrompt.section({
       name: SECTION,
       order: 8500,

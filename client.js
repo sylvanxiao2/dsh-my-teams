@@ -11,6 +11,7 @@ window.__ModuleLoader__.load({
     const PANEL_ID = 'my-teams'
     const ROUTE = '/plugins/my-teams/state'
     const ROUTE_TEAM = '/plugins/my-teams/team'
+    const ROUTE_MODELS = '/plugins/my-teams/models'
     const NS = 'my-teams'
 
     const ICON_SVG =
@@ -300,6 +301,18 @@ window.__ModuleLoader__.load({
 .mtp-tier-row input{flex:1;min-width:0;border:1px solid var(--mtp-line);border-radius:7px;padding:7px 9px;font:inherit;font-size:12px;
   background:transparent;color:inherit;outline:none}
 .mtp-tier-row input:focus{border-color:var(--mtp-blue)}
+.mtp-tier-row select{flex:1;min-width:0;border:1px solid var(--mtp-line);border-radius:7px;padding:7px 9px;font:inherit;font-size:12px;
+  background:transparent;color:inherit;outline:none}
+.mtp-tier-row select:focus{border-color:var(--mtp-blue)}
+.mtp-tier-row select:disabled{opacity:.6;cursor:not-allowed}
+.mtp-route-check{border:1px solid var(--mtp-line);border-radius:8px;padding:8px 10px;font-size:11.5px;line-height:1.55;margin-top:4px}
+.mtp-route-check.ok{border-color:var(--mtp-green,#16a34a);background:rgba(22,163,74,.08);color:var(--mtp-green,#15803d)}
+.mtp-route-check.warn{border-color:var(--mtp-amber,#d97706);background:rgba(217,119,6,.08);color:var(--mtp-amber,#b45309)}
+.mtp-route-check b{display:block;margin-bottom:2px}
+.mtp-route-check ul{margin:4px 0 0;padding-left:18px}
+.mtp-route-check small{display:block;margin-top:4px;opacity:.8}
+.mtp-tier-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px}
+.mtp-tier-head label{margin:0}
 .mtp-modal-foot{display:flex;justify-content:flex-end;gap:8px;margin-top:18px;flex-wrap:wrap}
 .mtp-kv{display:flex;gap:8px;font-size:12px;line-height:1.7;padding:3px 0;flex-wrap:wrap}
 .mtp-kv .k{color:var(--mtp-text2);flex:0 0 72px}
@@ -649,11 +662,14 @@ window.__ModuleLoader__.load({
       const [newTeamOpen, setNewTeamOpen] = useState(false)
       const [newPb, setNewPb] = useState('auto')
       const [policyOpen, setPolicyOpen] = useState(false)
+      const [models, setModels] = useState(null)
+      const [modelsLoading, setModelsLoading] = useState(false)
       const [reportRun, setReportRun] = useState(null)
       const [agentModal, setAgentModal] = useState(null)
       const importRef = useRef(null)
       const pendingRef = useRef(0)
       const policyRevRef = useRef('')
+      const policyOpenRef = useRef(false)
       const demoTouchedRef = useRef(false)
       const autoDemoRef = useRef(null)
       const timelineRef = useRef(null)
@@ -666,11 +682,28 @@ window.__ModuleLoader__.load({
           .then((r) => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json() })
           .then((d) => {
             setData(d)
-            if (d.updatedAt !== policyRevRef.current) setPolicy(d.policy)
+            if (d.updatedAt !== policyRevRef.current) {
+              policyRevRef.current = d.updatedAt
+              // 轮询只同步服务端新版本；策略弹窗打开时保留用户正在编辑的草稿，不能每 2.5 秒覆盖。
+              if (!policyOpenRef.current) setPolicy(d.policy)
+            }
             setError('')
             return d
           })
           .catch((e) => setError(t('error') + ': ' + e.message))
+      }
+
+      function loadModels () {
+        setModelsLoading(true)
+        return fetch(ROUTE_MODELS, { cache: 'no-store' })
+          .then((r) => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json() })
+          .then((d) => { setModels(d); return d })
+          .catch((e) => {
+            const failed = { ok: false, error: '读取模型目录失败：' + e.message, routes: [], groups: [], selection: { enabled: false } }
+            setModels(failed)
+            return failed
+          })
+          .finally(() => setModelsLoading(false))
       }
 
       useEffect(() => {
@@ -817,18 +850,33 @@ window.__ModuleLoader__.load({
 
       function openPolicy () {
         setPolicy(Object.assign({}, p, { modelTiers: Object.assign({}, p.modelTiers || {}) }))
+        policyOpenRef.current = true
         setPolicyOpen(true)
+        setModels(null)
+        loadModels()
+      }
+
+      function closePolicy () {
+        policyOpenRef.current = false
+        setPolicyOpen(false)
       }
 
       function savePolicy () {
         const d = policy || p
+        const catalogReady = !!(models && models.ok && Array.isArray(models.routes) && models.routes.length)
         api('update_policy', {
           maxAgents: Number(d.maxAgents),
           maxConcurrent: Number(d.maxConcurrent),
           budgetK: Number(d.budgetK),
           bindPlaybookByDefault: d.bindPlaybookByDefault === true,
-          modelTiers: d.modelTiers || {}
-        }).then((res) => { if (res && res.ok) setPolicyOpen(false) })
+          modelTiers: catalogReady
+            ? {
+                strong: resolveTierValue((d.modelTiers || {}).strong, models),
+                standard: resolveTierValue((d.modelTiers || {}).standard, models),
+                economy: resolveTierValue((d.modelTiers || {}).economy, models)
+              }
+            : (d.modelTiers || {})
+        }).then((res) => { if (res && res.ok) closePolicy() })
       }
 
       function startRun (playbookId) {
@@ -1193,15 +1241,82 @@ window.__ModuleLoader__.load({
         )
       }
 
+      function resolveTierValue (value, catalog) {
+        const raw = String(value == null ? '' : value)
+        if (!raw || !catalog || !Array.isArray(catalog.routes)) return raw
+        if (catalog.routes.some((r) => r.label === raw)) return raw
+        // 兼容旧版本保存的「模型 · 推理强度」字符串（不含 provider），迁移到 Host 返回的规范路由标签。
+        const legacy = catalog.routes.find((r) => r.legacyLabel === raw)
+        if (legacy) return legacy.label
+        const byModel = catalog.routes.find((r) => `${r.provider}/${r.model}` === raw)
+        if (byModel) return byModel.label
+        return raw
+      }
+
+      function policyRouteIssues (d, catalog) {
+        // Host 未启用子 Agent 模型选择时，档位只能保存为偏好，不阻塞保存；此时也不能要求路由在白名单内。
+        if (!catalog || !catalog.ok) return []
+        if (!catalog.selection || catalog.selection.enabled !== true) return []
+        const routes = (Array.isArray(catalog.routes) ? catalog.routes : []).filter((r) => r.available !== false)
+        if (!routes.length) return [catalog.error || '当前没有可用子 Agent 模型路由']
+        const issues = []
+        ;['strong', 'standard', 'economy'].forEach((k) => {
+          const raw = String((d.modelTiers || {})[k] || '')
+          const tierName = (TIER_LABEL[k] || k) + '档'
+          if (!raw) { issues.push(tierName + '尚未选择模型路由'); return }
+          const value = resolveTierValue(raw, catalog)
+          if (!routes.some((r) => r.label === value)) {
+            issues.push(`${tierName}映射「${raw}」不在当前可用路由中，请重新选择`)
+          }
+        })
+        return issues
+      }
+
       function renderPolicyModal () {
         const d = policy || p
         const setField = (k, v) => setPolicy(Object.assign({}, d, { [k]: v }))
         const setTier = (k, v) => setPolicy(Object.assign({}, d, { modelTiers: Object.assign({}, d.modelTiers || {}, { [k]: v }) }))
-        const placeholders = { strong: 'deepseek-reasoner · high', standard: 'deepseek-chat · medium', economy: 'deepseek-chat · low' }
-        return h('div', { className: 'mtp-modal-mask', onClick: () => setPolicyOpen(false) },
+        const loading = modelsLoading || !models
+        const enabled = !!(models && models.ok && models.selection && models.selection.enabled === true)
+        const routes = (models && Array.isArray(models.routes)) ? models.routes : []
+        const allowedRoutes = routes.filter((r) => r.available !== false)
+        const selectable = !!(models && models.ok && routes.length > 0)
+        const issues = policyRouteIssues(d, models)
+        const blocking = enabled && issues.length > 0
+        const byProvider = new Map()
+        routes.forEach((r) => {
+          if (!byProvider.has(r.provider)) byProvider.set(r.provider, { name: r.providerName || r.provider, routes: [] })
+          byProvider.get(r.provider).routes.push(r)
+        })
+        const routeStatus = loading
+          ? h('div', { className: 'mtp-route-check' }, '正在读取 DSH 模型目录…')
+          : !models || !models.ok
+            ? h('div', { className: 'mtp-route-check warn' },
+                h('b', null, '无法读取模型目录'),
+                h('span', null, (models && models.error) || '模型目录读取失败'),
+                h('small', null, '预算与运行护栏仍可保存；模型档位保持原值，稍后可点「刷新路由」重试。')
+              )
+            : !enabled
+              ? h('div', { className: 'mtp-route-check warn' },
+                  h('b', null, 'Host 未启用子 Agent 模型选择'),
+                  h('span', null, models.error || '子 Agent 当前只能继承父 Agent 的路由。'),
+                  h('small', null, '档位仍可从 DSH 模型目录中选择并保存为偏好，但当前不会传给子 Agent。开启方法：DSH 侧栏「插件」→ 官方分组「子智能体」→「模型选择」，开启权限并勾选允许的路由。')
+                )
+              : blocking
+                ? h('div', { className: 'mtp-route-check warn' },
+                    h('b', null, '校验未通过，无法保存'),
+                    h('ul', null, issues.map((x, i) => h('li', { key: i }, x))),
+                    h('small', null, '来源：modelController.catalog + subagentModelSelection.allowedRoutes · ' + (models.generatedAt || ''))
+                  )
+                : h('div', { className: 'mtp-route-check ok' },
+                    h('b', null, '✓ 可用性校验通过'),
+                    h('span', null, `三档映射均来自 Host 允许的子 Agent 路由（${allowedRoutes.length} / ${routes.length} 条）。`),
+                    h('small', null, '来源：modelController.catalog + subagentModelSelection.allowedRoutes · ' + (models.generatedAt || ''))
+                  )
+        return h('div', { className: 'mtp-modal-mask', onClick: closePolicy },
           h('div', { className: 'mtp-modal', onClick: (e) => e.stopPropagation() },
             h('h3', null, '模型与预算策略'),
-            h('p', { className: 'desc' }, '主 Agent 在白名单内自主选择模型；档位映射可由用户覆盖。'),
+            h('p', { className: 'desc' }, '主 Agent 在白名单内自主选择模型；三档映射从 DSH 实际模型目录中选择。Host 启用子 Agent 模型选择时按白名单校验，未启用时仅保存为偏好。'),
             h('div', { className: 'mtp-field' },
               h('label', null, '运行护栏'),
               h('div', { className: 'mtp-row' },
@@ -1209,18 +1324,44 @@ window.__ModuleLoader__.load({
                 '最大并发', h('input', { type: 'number', min: 1, max: 8, value: d.maxConcurrent, onChange: (e) => setField('maxConcurrent', e.target.value) }),
                 '预算上限', h('input', { type: 'number', min: 5, max: 1000, value: d.budgetK, onChange: (e) => setField('budgetK', e.target.value) }), 'k token'
               ),
-              h('div', { className: 'mtp-hint' }, '受 DSH 原生限制：默认最大活跃子 Agent 8、最大递归深度 1（星形编队）。')
+              h('div', { className: 'mtp-hint' }, '预算上限按 k token 计，保存后立即生效。受 DSH 原生限制：默认最大活跃子 Agent 8、最大递归深度 1（星形编队）。')
             ),
             h('div', { className: 'mtp-field' },
-              h('label', null, '模型档位映射（可选）'),
-              ['strong', 'standard', 'economy'].map((k) => h('div', { className: 'mtp-tier-row', key: k },
-                h('span', { className: 'name' }, TIER_LABEL[k] + '档'),
-                h('input', {
-                  type: 'text', value: (d.modelTiers || {})[k] || '', placeholder: placeholders[k],
-                  onChange: (e) => setTier(k, e.target.value)
-                })
-              )),
-              h('div', { className: 'mtp-hint' }, '主 Agent 也可直接通过 list_subagent_models 读取当前可用路由，不受档位限制。')
+              h('div', { className: 'mtp-tier-head' },
+                h('label', null, '模型档位映射（从实际可用路由选择）'),
+                h('button', { className: 'mt3-btn sm', disabled: modelsLoading, onClick: loadModels }, modelsLoading ? '读取中…' : '刷新路由')
+              ),
+              ['strong', 'standard', 'economy'].map((k) => {
+                const raw = String((d.modelTiers || {})[k] || '')
+                const value = selectable ? resolveTierValue(raw, models) : raw
+                const unavailable = selectable && enabled && value && !allowedRoutes.some((r) => r.label === value)
+                const options = []
+                if (!selectable) {
+                  options.push(h('option', { key: 'raw', value: raw }, raw ? raw + (loading ? '（读取中）' : '（当前无法选择）') : (loading ? '正在读取模型目录…' : '未配置（继承父 Agent）')))
+                } else {
+                  if (!value) options.push(h('option', { key: 'empty', value: '' }, '请选择模型路由'))
+                  else if (unavailable) options.push(h('option', { key: 'bad', value, disabled: true }, value + '（不在 Host 允许列表，请重选）'))
+                  else if (!routes.some((r) => r.label === value)) options.push(h('option', { key: 'legacy', value, disabled: true }, value + '（旧格式，建议重选）'))
+                  Array.from(byProvider.entries()).forEach(([pid, group]) => {
+                    options.push(h('optgroup', { key: 'g-' + pid, label: group.name },
+                      group.routes.map((r) => {
+                        const dis = enabled && r.available === false
+                        return h('option', { key: r.label, value: r.label, disabled: dis }, `${r.model} · ${r.effortName}` + (dis ? '（Host 未允许）' : ''))
+                      })
+                    ))
+                  })
+                }
+                return h('div', { className: 'mtp-tier-row', key: k },
+                  h('span', { className: 'name' }, TIER_LABEL[k] + '档'),
+                  h('select', {
+                    value: selectable ? (value || '') : raw,
+                    disabled: loading || !selectable,
+                    onChange: (e) => setTier(k, e.target.value)
+                  }, options)
+                )
+              }),
+              routeStatus,
+              h('div', { className: 'mtp-hint' }, `下拉选项来自 DSH 当前模型目录（${routes.length} 条路由）。Host 启用子 Agent 模型选择后，仅 subagentModelSelection 白名单内的路由可用；未启用时选择只作为偏好保存。`)
             ),
             h('div', { className: 'mtp-field' },
               h('label', null, '默认方法论策略'),
@@ -1233,8 +1374,8 @@ window.__ModuleLoader__.load({
               )
             ),
             h('div', { className: 'mtp-modal-foot' },
-              h('button', { className: 'mt3-btn', onClick: () => setPolicyOpen(false) }, '取消'),
-              h('button', { className: 'mt3-btn primary', disabled: busy, onClick: savePolicy }, '保存策略')
+              h('button', { className: 'mt3-btn', onClick: closePolicy }, '取消'),
+              h('button', { className: 'mt3-btn primary', disabled: busy || loading || blocking, onClick: savePolicy }, busy ? '保存中…' : '保存策略')
             )
           )
         )
@@ -1574,37 +1715,6 @@ window.__ModuleLoader__.load({
                   })
                 } })
               )
-            )
-          )
-        )
-      }
-
-      /* ---------- Policy Tab ---------- */
-      function renderSettings () {
-        const d = policy || p
-        function setField (k, v) { setPolicy(Object.assign({}, d, { [k]: v })) }
-        function setTier (k, v) { setPolicy(Object.assign({}, d, { modelTiers: Object.assign({}, d.modelTiers, { [k]: v }) })) }
-        return h('div', null,
-          h('div', { className: 'mt3-card' },
-            h('h2', null, '编队策略'),
-            h('p', { className: 'mt3-sub' }, '这些护栏在提示词中下发给主 Agent，控制编队规模、并发、预算与默认方法论策略。'),
-            h('div', { className: 'mt3-form', style: { marginTop: 12 } },
-              h('div', null, h('label', { className: 'mt3-label' }, '最大子 Agent 数（1–32）'), h('input', { className: 'mt3-input', type: 'number', value: d.maxAgents, onChange: (e) => setField('maxAgents', e.target.value) })),
-              h('div', null, h('label', { className: 'mt3-label' }, '最大并发（1–8）'), h('input', { className: 'mt3-input', type: 'number', value: d.maxConcurrent, onChange: (e) => setField('maxConcurrent', e.target.value) })),
-              h('div', null, h('label', { className: 'mt3-label' }, '预算参考（k token）'), h('input', { className: 'mt3-input', type: 'number', value: d.budgetK, onChange: (e) => setField('budgetK', e.target.value) })),
-              h('div', null, h('label', { className: 'mt3-label' }, '默认方法论策略'),
-                h('select', { className: 'mt3-select', value: d.bindPlaybookByDefault ? 'bind' : 'free', onChange: (e) => setField('bindPlaybookByDefault', e.target.value === 'bind') },
-                  h('option', { value: 'free' }, '自由编队（不强制绑定，宪法生效）'),
-                  h('option', { value: 'bind' }, '每次运行必须选一套方法论')
-                )
-              ),
-              ['strong', 'standard', 'economy'].map((k) =>
-                h('div', { key: k }, h('label', { className: 'mt3-label' }, '模型档位 · ' + TIER_LABEL[k]), h('input', { className: 'mt3-input', value: (d.modelTiers || {})[k] || '', onChange: (e) => setTier(k, e.target.value) }))
-              )
-            ),
-            h('div', { className: 'mt3-bar', style: { marginTop: 14 } },
-              h('button', { className: 'mt3-btn primary', disabled: busy, onClick: () => api('update_policy', d) }, '保存策略'),
-              h('button', { className: 'mt3-btn ghost', onClick: previewPrompt }, '查看注入提示词')
             )
           )
         )

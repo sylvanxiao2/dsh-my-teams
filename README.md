@@ -1,4 +1,4 @@
-# 星阵（my-teams）· v3.6 动态编队协议
+# 星阵（my-teams）· v3.7 动态编队协议
 
 星阵（英文名 Star Formation，包名/路由沿用 `my-teams`）让主 Agent 根据用户目标实时组建 AI 团队：**对话中自动启用，不需要 @ 团队、@ 成员，也不需要用户写出团队名或成员名**；通用工作宪法始终生效，按行业识别 → 标准库 → 方法论匹配 → 角色卡 → 子 Agent 派发与验收的顺序执行。v2 静态名册仅作为可选兼容能力保留。
 
@@ -13,7 +13,8 @@
 - **行业识别与标准确认**：`match_standard` 先判断行业并查标准库（8 条内置工作索引 + 用户已确认标准）。库内未命中时，主 Agent 用 `web_search` / `web_fetch` 检索权威标准，先 `propose_standard` 提交草案到面板「待确认标准草案」，**用户明确确认后**才可用 `confirm_standard`（`draftId` + `confirmed: true`）入库。
 - **方法论库（Playbooks）**：6 套内置方法论 + 自定义方法论，按目标关键词自动匹配；置信度不足时自由编队。`role_card` 合成宪法 + 方法论原则 + 适用标准 + 角色职责 + 交付物 + DoD。
 - **实时看板**：主 Agent 通过本地 HTTP 路由上报运行、子 Agent、任务板与决策，面板展示模型档位、并发、写范围与日志。演示模式下的插话会真实改变本地演示编队；真实运行的 `intervene` 会写入待处理干预队列并在主 Agent 下一次模型请求的系统提示中注入，主 Agent 通过 `pending_interventions` 轮询、执行后调用 `ack_intervention` 确认；实际是否改变编队仍取决于主 Agent 遵循协议（详见 PRD 第 12 节 D-16）。
-- **运行护栏**：`maxAgents` 服务端硬上限；`maxConcurrent`、`budgetK` 为提示词建议值；`bindPlaybookByDefault` 开启时 `start_run` 必须绑定 `playbookId`。
+- **模型与预算策略弹窗修复（v3.7 新增）**：预算上限、最大子 Agent、最大并发可正常编辑保存（修复打开弹窗后轮询覆盖草稿的问题）；三档模型档位改为从 DSH 实际模型目录下拉选择（`modelController.catalog`），不再手填模型 ID。Host 启用子 Agent 模型选择时只允许 `subagentModelSelection.allowedRoutes` 白名单内的路由，校验失败禁止保存；Host 未启用时仍可查看完整目录并保存档位偏好，但提示词明确要求主 Agent 不要向 `subagent` 传 `provider/model/reasoning_effort`，子 Agent 继承父 Agent 路由。提示词按 Host 实际状态生成，避免在未启用时误导模型。角色/成员偏好、模型范围、预算护栏等原型规划项仍未落地到插件，详见 PRD D-18。
+- **运行护栏**：`maxAgents` 服务端硬上限；`maxConcurrent`、`budgetK` 为提示词建议值；`bindPlaybookByDefault` 开启时 `start_run` 必须绑定 `playbookId`。`modelTiers` 在 Host 启用子 Agent 模型选择时由提示词引导主 Agent 显式传给 `subagent`，未启用时仅保存为偏好并在提示词中标注尚未生效。
 - **v2 兼容**：静态名册、单队/多队激活、导入导出、`@提及` 全部保留；已激活名册只在用户显式写出 `@TeamName` / `@member-name` 时参与路由，其余请求一律走自动动态编队；`import` 导入名册时保留 v3 策略/标准/方法论/运行记录；`reset` 需 `confirm: true` 二次确认。
 
 ## 管理面板
@@ -123,8 +124,8 @@ curl -s -X POST http://127.0.0.1:<GUI端口>/plugins/my-teams/team \
 
 ## 产品文档
 
-- [`PRD.md`](./PRD.md)：产品需求文档 v1.4（基线 v3.6.0 / schema v6，增补 v3.7.0 模型策略与快捷档位干预规划），包含用户与场景、FR-01~FR-17 功能需求与验收标准、数据模型、HTTP 接口规格、非功能需求、发布验收清单，以及第 12 节「已修复缺陷、实现边界与风险」（D-01/D-02/D-06 已修复；D-16 说明真实干预链路的残余边界，D-17 说明并行委派协议只能提示词约束，D-18 说明 v3.7.0 规划目前仅在原型验证）。
-- [`测试用例.md`](./测试用例.md)：与 PRD 功能编号一一对应的测试用例基线，覆盖界面入口、只读匹配、实时编队与演示、任务板、历史、标准确认、方法论、静态名册、策略、上报、接口安全与并发、持久化；`tests/regression.test.mjs` 提供 5 条自动化回归用例（D-01/D-02/D-06/ORCH-01），并新增 POL-08~13、PROTO-10~13 的原型验证与 v3.7.0 落地待办，未执行用例仍标「待执行」。
+- [`PRD.md`](./PRD.md)：产品需求文档 v1.5（基线 v3.7.0 / schema v6），包含用户与场景、FR-01~FR-17 功能需求与验收标准、数据模型、HTTP 接口规格、非功能需求、发布验收清单，以及第 12 节「已修复缺陷、实现边界与风险」（D-01/D-02/D-06 已修复；D-16 说明真实干预链路的残余边界，D-17 说明并行委派协议只能提示词约束，D-18 说明 v3.7.0 模型策略在插件中已落地的部分与仍仅在原型验证的规划项）。
+- [`测试用例.md`](./测试用例.md)：与 PRD 功能编号一一对应的测试用例基线，覆盖界面入口、只读匹配、实时编队与演示、任务板、历史、标准确认、方法论、静态名册、策略、上报、接口安全与并发、持久化；`tests/regression.test.mjs` 提供 8 条自动化回归用例（D-01/D-02/D-06/ORCH-01 与 MODEL-01~03），并保留 POL-08~13、PROTO-10~13 的原型验证与 v3.7.0 未落地项待办，未执行用例仍标「待执行」。
 
 ## 自动化回归测试
 
@@ -132,6 +133,6 @@ curl -s -X POST http://127.0.0.1:<GUI端口>/plugins/my-teams/team \
 node --test tests/regression.test.mjs
 ```
 
-测试使用临时 `USERPROFILE`/`HOME` 与假 `ctx`（捕获路由与系统提示段）在本地 HTTP 服务上运行，不会读写真实 `~/.dsh/my-teams.json`。覆盖：显式方法论启动决策不含「置信度 null」；`intervene` 入队、提示词注入、`pending_interventions` 查询、`ack_intervention` 确认与 `finish_run` 清理；方法论库「选用此方法论」的源码契约（调用 `openNewTeam(currentPb.id)` 打开弹窗、写入 `newPb` 且下拉 `value: newPb`；真实界面走查另见测试用例 `PB-13`）。
+测试使用临时 `USERPROFILE`/`HOME` 与假 `ctx`（捕获路由、系统提示段与假模型服务）在本地 HTTP 服务上运行，不会读写真实 `~/.dsh/my-teams.json`。覆盖：显式方法论启动决策不含「置信度 null」；`intervene` 入队、提示词注入、`pending_interventions` 查询、`ack_intervention` 确认与 `finish_run` 清理；方法论库「选用此方法论」的源码契约（调用 `openNewTeam(currentPb.id)` 打开弹窗、写入 `newPb` 且下拉 `value: newPb`；真实界面走查另见测试用例 `PB-13`）；Host 未启用模型选择时 `/models` 仍返回完整目录且提示词要求不要传模型参数；未启用时预算与模型档位偏好仍可保存；Host 启用时仅白名单路由可用且提示词要求显式传模型参数。
 
-> 文档基线日期：2026-12-30。v3.7.0 模型策略与快捷档位干预目前仅在 `prototype.html` 原型实现并验证（详见 PRD D-18）。代码变更后请同步更新 PRD 第 6、8、9、12 节及对应测试用例状态。
+> 文档基线日期：2026-12-30。v3.7.0 已落地插件侧「预算可编辑 + 模型档位真实目录下拉/白名单校验 + 提示词按 Host 状态生成」；角色/成员偏好、模型范围、预算护栏与快捷档位干预仍仅在 `prototype.html` 原型验证（详见 PRD D-18）。代码变更后请同步更新 PRD 第 6、8、9、12 节及对应测试用例状态。

@@ -4,13 +4,13 @@
 | --- | --- |
 | 产品名称 | 星阵（my-teams） |
 | 插件包名 | `@local/dsh-my-teams` |
-| 文档版本 | v1.4（基线插件 v3.6.0 + v3.7.0 模型策略与快捷干预规划，数据结构 schema v6） |
+| 文档版本 | v1.5（基线插件 v3.7.0，数据结构 schema v6；模型策略与快捷干预规划部分落地） |
 | 更新日期 | 2026-12-30 |
 | 文档状态 | 当前实现基线说明 + 后续规划 |
 | 适用平台 | DeepSeek Harness（DSH）桌面端 Web GUI |
 | 事实来源 | `index.js`（Host 服务端）、`client.js`（客户端面板）、`prototype.html`（交互原型）、`README.md`、`~/.dsh/my-teams.json` 实际状态 |
 
-> 阅读约定：文中「已实现 / 当前行为」均可在 v3.6.0 代码中逐条对应；「目标要求 / 规划」表示尚未实现或仅部分实现。v1.4 新增的模型策略与快捷档位干预需求（FR-07-06~11、FR-08-15~16）**目前仅在 `prototype.html` 原型实现并验证，`index.js` / `client.js` 尚未实现**；凡二者不一致处，统一收录在第 12 节「已修复缺陷、实现边界与风险」，避免把规划当成现有能力。
+> 阅读约定：文中「已实现 / 当前行为」均可在 v3.7.0 代码中逐条对应；「目标要求 / 规划」表示尚未实现或仅部分实现。v1.5 更新：v3.7.0 已落地「预算可编辑 + 模型档位改为真实目录下拉 + Host 白名单校验 + 提示词按 Host 模型选择开关生成」（FR-07-06/07 的插件实现部分）；FR-07-08~11、FR-08-15~16（角色/成员偏好、模型范围、预算护栏、快捷档位干预）仍仅在 `prototype.html` 原型实现并验证。凡二者不一致处，统一收录在第 12 节「已修复缺陷、实现边界与风险」，避免把规划当成现有能力。
 
 ---
 
@@ -42,7 +42,7 @@
 
 - 不是独立的多 Agent 调度引擎：真正创建、运行、验收子 Agent 的是主 Agent 通过 DSH 原生 `subagent` / `team_task_*` 工具完成，插件不拦截也不替代这些工具。
 - 不是标准全文数据库：内置标准只是工作索引，具体条款须以官方发布版本为准。
-- 不是模型路由网关：`modelTiers` 只是给主 Agent 的提示建议，实际可用路由由 `list_subagent_models` 决定；v3.7 规划增加可用性校验、模型范围与预算护栏，但仍由主 Agent 执行并上报，插件不代理模型调用。
+- 不是模型路由网关：`modelTiers` 只是给主 Agent 的提示建议，实际可用路由由 `list_subagent_models` 决定；v3.7.0 已增加真实目录可用性校验与 Host 状态感知提示，模型范围与预算护栏仍为原型规划，且仍由主 Agent 执行并上报，插件不代理模型调用。
 - 不提供云端同步、多用户协作或远程访问：数据只落本机 `~/.dsh/my-teams.json`，HTTP 路由只接受本机回环来源。
 - 不承诺自动执行合规审查：标准命中结果不构成法律意见。
 
@@ -238,14 +238,14 @@
 | FR-07-01 | 策略字段：`maxAgents`（1–32，默认 8）、`maxConcurrent`（1–8，默认 4）、`budgetK`（5–1000，默认 100）、`bindPlaybookByDefault`（布尔，默认 false）、`modelTiers.strong/standard/economy`（≤120 字） | P0 | 已实现于 `normalize()` 与 `update_policy` |
 | FR-07-02 | `update_policy` 对数值做整数与范围校验；不合法或越界时保留旧值（不报错）；布尔仅 `true` 为真；档位传空字符串保留旧值，超长截断 120 | P1 | 已实现 |
 | FR-07-03 | 策略变更实时反映到系统提示的护栏行与模型档位行 | P0 | 已实现：`sectionText()` 每次读取当前 `state.policy` |
-| FR-07-04 | 面板顶栏「⚙ 模型与预算」弹窗可编辑上述字段并保存；「策略设置」标签不存在，策略入口仅为此弹窗与「静态名册」里的模式/重置按钮 | P1 | 已实现：`renderPolicyModal()`；`renderSettings()` 为未挂载的遗留函数 |
-| FR-07-05 | 面板策略草稿仅在状态 `updatedAt` 变化时同步服务端值，避免轮询覆盖正在编辑的输入 | P1 | 已实现：`policyRevRef`；`update_policy/reset/import` 成功后同步草稿 |
-| FR-07-06 | 三档映射保存前必须按 `list_subagent_models` 返回的实际路由做可用性校验；下拉只提供可用路由，不可用项禁用并标注「当前不可用」；校验失败时禁止保存、弹窗保持打开并展示原因（如「强推理档属于被禁用的模型」）；提供「重新校验」并记录最近校验时间与来源 | P0 | **v3.7.0 规划，仅 `prototype.html` 已实现并验证**：`ROUTE_CATALOG` 模拟 8 条路由（4 可用 / 4 不可用）、`renderRouteOptions()`、`validatePolicyRoutes()`、`refreshRouteCheck()`；`index.js` 尚无 `modelRoutes` 读取与校验 |
-| FR-07-07 | 三档映射只能从实际可用路由中选择；映射值仍保留 `provider · model · effort` 展示格式，但模型选择只允许档位对应的候选路由，不提供自由模型 ID 输入 | P1 | **v3.7.0 规划**：原型三档映射为可用路由下拉；插件现有 `modelTiers` 仍为自由文本（≤120 字） |
-| FR-07-08 | 增加按角色 / 成员的档位偏好：`rolePrefs[role]`、`memberPrefs[name]`，取值为 `auto` / `economy` / `standard` / `strong`；`auto` 表示沿用全局三档映射。优先级：成员偏好 > 角色偏好 > 全局映射；只指定档位，不绑定精确模型 ID | P1 | **v3.7.0 规划，仅原型已实现并验证**：`policy.rolePrefs`、`policy.memberPrefs`、`effectivePref()`、`resolveAgentModel()`、`applyModelPolicy()`；插件 `normalize()` 与 `report_agent` 尚未持久化偏好 |
-| FR-07-09 | 增加允许 / 禁用模型范围：`modelScope.mode` 为 `all`（不限制）/ `allow`（仅允许勾选）/ `deny`（禁用勾选），`models[]` 为路由标识；保存时须校验与三档映射不冲突（被允许范围排除或落在禁用范围的档位映射不可保存）；缺省为 `all` 兼容旧状态 | P1 | **v3.7.0 规划，仅原型已实现并验证**：`renderScope()`、`validatePolicyRoutes()` 联动；插件 `normalize()` 尚未读取该字段 |
-| FR-07-10 | 预算护栏：`budgetGuard.warnAt`（1–99，默认 80）与 `budgetGuard.action`（`warn` 仅提示 / `pause` 暂停新增成员 / `stop` 停止运行）；用量达到预警阈值写提示日志，达到 100% 按动作执行：`warn` 仅记录并提示、`pause` 置暂停扩编状态（已有成员继续）、`stop` 停止演示/运行并更新运行状态为已停止（预算超限）；状态或动作变化时重新评估 | P1 | **v3.7.0 规划，仅原型已实现并验证**：`policy.budgetGuard`、`budgetStats()`、`checkBudgetGuard()`、`pausedExpansion`；插件现有 `budgetK` 仅写入提示与界面，不做运行时强制（见 D-03） |
-| FR-07-11 | `update_policy` 扩展接收 `modelTiers`（仍保留）、`rolePrefs`、`memberPrefs`、`modelScope`、`budgetGuard`；非法或未知键忽略并保留旧值，偏好只接受四个枚举值，未知角色/成员忽略；服务端在状态中返回归一化后的策略；保存成功后追加「主 Agent 执行并上报模型策略」系统日志 | P1 | **v3.7.0 规划**：接口扩展与 `normalize()` 尚未实现；原型仅本地草稿保存 |
+| FR-07-04 | 面板顶栏「⚙ 模型与预算」弹窗可编辑上述字段并保存；「策略设置」标签不存在，策略入口仅为此弹窗与「静态名册」里的模式/重置按钮 | P1 | 已实现：`renderPolicyModal()`；v3.7.0 已删除未挂载的遗留 `renderSettings()` |
+| FR-07-05 | 面板策略草稿仅在状态 `updatedAt` 变化时同步服务端值，避免轮询覆盖正在编辑的输入 | P1 | 已实现并修复：`policyRevRef` + `policyOpenRef`（弹窗打开期间轮询不同步覆盖草稿，关闭后恢复同步）；`update_policy/reset/import` 成功后同步草稿 |
+| FR-07-06 | 三档映射从 DSH 实际模型目录选择；Host 启用子 Agent 模型选择时保存前按 `subagentModelSelection.allowedRoutes()` 白名单做可用性校验，不可用项禁用并标注；校验失败时禁止保存、弹窗保持打开并展示原因；Host 未启用时仍展示完整目录并允许保存为偏好；记录校验来源与时间 | P0 | **v3.7.0 插件已实现（部分）**：`index.js` 新增 `buildModelCatalog()` 读取 `modelController.catalog()` + `subagentModelSelection.allowedRoutes()`，返回 `routes[]`（含 `available`）与 `selection{enabled,allowedCount,catalogCount,error}`；`client.js` 新增 `policyRouteIssues()`、`resolveTierValue()`，弹窗三档为分组下拉、`blocking` 时禁用保存并展示原因；显示来源与 `generatedAt` 时间。未实现原型中的独立「重新校验」按钮（改为「刷新路由」）、模型范围/角色偏好/预算护栏（仍为规划） |
+| FR-07-07 | 三档映射只能从实际可用路由中选择；映射值保留 `provider/model · effort` 规范标签，不提供自由模型 ID 输入 | P1 | **v3.7.0 插件已实现（部分）**：`client.js` 弹窗为真实目录下拉（按 provider 分组），旧值用 `resolveTierValue()` 迁移到规范标签；Host 启用时白名单外禁用，Host 未启用时完整目录可选但仅作为偏好保存并在提示词标注尚未生效。仍保留旧策略文本值的兼容读取（≤120 字） |
+| FR-07-08 | 增加按角色 / 成员的档位偏好：`rolePrefs[role]`、`memberPrefs[name]`，取值为 `auto` / `economy` / `standard` / `strong`；`auto` 表示沿用全局三档映射。优先级：成员偏好 > 角色偏好 > 全局映射；只指定档位，不绑定精确模型 ID | P1 | **仍未落地插件，仅原型已实现并验证**：`policy.rolePrefs`、`policy.memberPrefs`、`effectivePref()`、`resolveAgentModel()`、`applyModelPolicy()`；插件 `normalize()` 与 `report_agent` 尚未持久化偏好 |
+| FR-07-09 | 增加允许 / 禁用模型范围：`modelScope.mode` 为 `all`（不限制）/ `allow`（仅允许勾选）/ `deny`（禁用勾选），`models[]` 为路由标识；保存时须校验与三档映射不冲突（被允许范围排除或落在禁用范围的档位映射不可保存）；缺省为 `all` 兼容旧状态 | P1 | **仍未落地插件，仅原型已实现并验证**：`renderScope()`、`validatePolicyRoutes()` 联动；插件 `normalize()` 尚未读取该字段 |
+| FR-07-10 | 预算护栏：`budgetGuard.warnAt`（1–99，默认 80）与 `budgetGuard.action`（`warn` 仅提示 / `pause` 暂停新增成员 / `stop` 停止运行）；用量达到预警阈值写提示日志，达到 100% 按动作执行：`warn` 仅记录并提示、`pause` 置暂停扩编状态（已有成员继续）、`stop` 停止演示/运行并更新运行状态为已停止（预算超限）；状态或动作变化时重新评估 | P1 | **仍未落地插件，仅原型已实现并验证**：`policy.budgetGuard`、`budgetStats()`、`checkBudgetGuard()`、`pausedExpansion`；插件现有 `budgetK` 仅写入提示与界面，不做运行时强制（见 D-03） |
+| FR-07-11 | `update_policy` 扩展接收 `modelTiers`（仍保留）、`rolePrefs`、`memberPrefs`、`modelScope`、`budgetGuard`；非法或未知键忽略并保留旧值，偏好只接受四个枚举值，未知角色/成员忽略；服务端在状态中返回归一化后的策略；保存成功后追加「主 Agent 执行并上报模型策略」系统日志 | P1 | **仍未落地插件**：`update_policy` 目前仅支持原有字段（含 `modelTiers`）；扩展字段、归一化与日志尚未实现；原型仅本地草稿保存 |
 
 ### FR-08 实时编队面板
 
@@ -520,14 +520,14 @@
 | `standard` | 标准 | `deepseek-chat · medium` | 常规分析、设计、评审、撰写 |
 | `economy` | 经济 | `deepseek-chat · low` | 批量执行、资料整理、验证、文档 |
 
-**v3.7.0 模型策略规划（当前仅原型实现）**
+**v3.7.0 模型策略（插件已实现部分）**
 
-- 全局三档映射保存前按 `list_subagent_models` 实际路由做可用性校验；路由状态字段规划为 `available: boolean`（原型模拟 8 条路由，其中 4 条可用），不可用路由在下拉中禁用，校验失败禁止保存。
-- 档位偏好只使用 `auto / economy / standard / strong` 四档，不绑定精确模型 ID；角色与成员偏好通过 `rolePrefs`、`memberPrefs` 持久化，成员偏好优先于角色偏好，`auto` 回退到全局映射。
-- 模型范围 `modelScope.mode` 为 `all / allow / deny`，`models[]` 使用 `provider · model · effort` 路由标识；允许/禁用范围与三档映射冲突时禁止保存。
-- 预算护栏 `budgetGuard.warnAt` 默认 80、`budgetGuard.action` 默认 `pause`；达到预警阈值写提示日志，达到 100% 按 `warn / pause / stop` 执行，动作或状态变化时重新评估。
-- 数据兼容：旧状态缺少上述字段时由 `normalize()` 补默认值，不改变 `schemaVersion: 6` 已有字段语义；如实现时引入新持久化结构，应同步升级 `schemaVersion` 并补充迁移说明。
-- 运行时仍由主 Agent 执行并上报实际路由；插件只提供校验、提示与观测，不代理模型调用（见 D-03、D-18）。
+- `GET /plugins/my-teams/models` 通过 `modelController.catalog()` 读取 DSH 当前完整模型目录（provider → model → reasoning efforts），并读取 `subagentModelSelection`：`enabled=false` 时返回 `routes` 全部带 `available:false`，`error` 说明 Host 未启用；`enabled=true` 时仅 `allowedRoutes()` 白名单内的 provider/model 路由 `available:true`，其余 `available:false`。`selection` 返回 `{enabled, hasAllowedRoutes, allowedCount, catalogCount, error}`，`routes` 每条含 `provider/model/effort/label/legacyLabel/display/available`。
+- 三档映射在面板弹窗中按 provider 分组的 `<select>` 选择，不再提供自由文本输入；`resolveTierValue()` 兼容旧 `模型 · effort` 字符串并迁移为规范 `provider/model · effort` 标签。
+- Host 启用且三档映射中存在不在白名单的路由时，弹窗显示具体问题并禁用保存；Host 未启用时三档选择仅作为偏好保存，提示词标注「尚未生效，子 Agent 继承父 Agent 路由」，并明确要求主 Agent 不要向 `subagent` 传 `provider/model/reasoning_effort`；Host 启用且白名单非空时提示词要求显式传入 `provider/model/reasoning_effort` 且必须来自 Host 允许路由。
+- 预算上限、最大子 Agent、最大并发可正常编辑保存；打开弹窗期间轮询不再覆盖草稿。
+- 角色/成员偏好（`rolePrefs/memberPrefs`）、模型范围（`modelScope`）、预算护栏（`budgetGuard`）与快捷档位干预仍为原型规划，插件 `normalize()` / `update_policy` / `report_agent` 尚未支持（见 D-18）。
+- 运行时仍由主 Agent 执行并上报实际路由；插件只提供校验、提示与观测，不代理模型调用（见 D-03）。
 
 ## 9. 接口规格
 
@@ -635,7 +635,7 @@
 - [ ] 状态文件 schema v6 正确落盘，`storage.ok` 正常；模拟写入失败时内存状态保留并显示警告。
 - [ ] `README.md` 与 `PRD.md`、`测试用例.md` 描述一致，无未标注的实现差距。
 
-### 11.3 v3.7.0 模型策略与快捷档位干预验收清单（原型阶段）
+### 11.3 v3.7.0 模型策略与快捷档位干预验收清单（仍未落地插件的原型阶段）
 
 - [ ] 策略弹窗三档映射只列出 `list_subagent_models` 返回的可用路由，不可用路由禁用并标注「当前不可用」；可重新校验并显示校验时间与来源。
 - [ ] 三档映射命中被禁用或未允许的模型时，保存被拒绝、弹窗保持打开、显示具体原因；修正后可保存。
@@ -643,7 +643,16 @@
 - [ ] 成员卡片下拉、子 Agent 详情下拉、右侧快捷胶囊与输入框档位语句均可触发调整，日志记录「用户快捷调整档位」与「主 Agent 执行并上报模型策略」，重复设置同档提示无需调整。
 - [ ] 预算达到预警阈值写提示日志；达到 100% 时 `warn` 仅提示、`pause` 暂停新增成员且已有成员继续、`stop` 停止运行并显示已停止（预算超限）；已超限后修改动作再次保存能重新评估。
 - [ ] 旧策略缺少 `rolePrefs`、`memberPrefs`、`modelScope`、`budgetGuard` 时按默认值补全（`auto`/`all`/`80`/`pause`），不影响现有运行与提示词。
-- [ ] 以上行为当前仅在 `prototype.html` 通过自动化验证；v3.7.0 实现完成后需补齐 `index.js`、`client.js` 与 `tests/` 的对应自动化测试。
+- [ ] 以上角色/成员偏好、模型范围、预算护栏与快捷档位干预当前仍仅在 `prototype.html` 通过自动化验证；插件侧实现完成后需补齐 `index.js`、`client.js` 与 `tests/` 的对应自动化测试。
+
+### 11.4 v3.7.0 模型与预算弹窗（插件已实现部分）验收清单
+
+- [x] 打开「⚙ 模型与预算」后修改预算上限/最大子 Agent/最大并发，等待 2.5 秒轮询仍保留草稿，保存后 `state.policy` 更新且提示词护栏行同步。
+- [x] 三档模型档位为按 provider 分组的 `<select>` 下拉，选项来自真实模型目录（当前实测 283 条路由），不再手填模型 ID。
+- [x] Host 未启用子 Agent 模型选择时，`/models` 仍返回 `ok:true` 与完整目录，`routes[].available=false`，`selection.enabled=false`；弹窗允许选择并保存为偏好，提示「尚未生效」并给出开启路径。
+- [x] Host 未启用时提示词第 4 步为「不要传 `provider/model/reasoning_effort`」，并保留并行委派约束；Host 启用且白名单非空时改为「显式传入」并要求来自允许路由（自动化 `MODEL-01/03` 验证）。
+- [x] Host 启用时仅白名单路由 `available:true`；三档映射不在白名单时显示具体问题并禁用保存（自动化 `MODEL-03` 与 `policyRouteIssues` 源码实现）。
+- [x] 自动化回归 `node --test tests/regression.test.mjs` 8/8 通过（D-01×1、D-02×2、D-06×1、MODEL-01~03、ORCH-01）。
 
 ## 12. 已修复缺陷、实现边界与风险
 
@@ -659,7 +668,7 @@
 
 | 编号 | 描述 | 影响 / 现状 |
 | --- | --- | --- |
-| D-03 | `maxConcurrent`、`budgetK`、`modelTiers` 仅为提示词与界面展示，插件不做运行时强制；`maxAgents` 仅硬限制已上报成员的新建，不拦截主 Agent 直接用原生工具创建更多子 Agent | 护栏依赖主 Agent 遵守；预算消耗为上报 token 的估算百分比；v3.7 规划的可用性校验、档位偏好、模型范围与预算护栏仍由主 Agent 执行并上报，插件不代理模型调用（见 D-18） |
+| D-03 | `maxConcurrent`、`budgetK`、`modelTiers` 仅为提示词与界面展示，插件不做运行时强制；`maxAgents` 仅硬限制已上报成员的新建，不拦截主 Agent 直接用原生工具创建更多子 Agent | 护栏依赖主 Agent 遵守；预算消耗为上报 token 的估算百分比；v3.7.0 已实现真实目录可用性校验与 Host 状态感知提示，但档位偏好、模型范围与预算护栏的运行时执行仍由主 Agent 负责，插件不代理模型调用（见 D-18） |
 | D-04 | 「存活子 Agent」指标统计全部已登记成员（含 done/stopped），不是仅活跃成员 | 指标名称与口径存在歧义，可在文案或计算上调整 |
 | D-05 | 原型中的任务状态筛选、关键词搜索、两套演示脚本、历史示例数据、沉淀模板动作在插件中未实现 | 插件任务板为只读全量表格；实时编队仅一套演示脚本；历史仅真实运行 |
 | D-07 | 可同时存在多条 `running` 运行（`start_run` 不结束旧运行）；缺省 `runId` 的 `report_agent` / `sync_tasks` / `log_decision` / `finish_run` 均作用于第一条 `running` 运行 | 并发多运行时上报可能写入较早运行；面板也只显示第一条 running（或首条历史） |
@@ -667,21 +676,21 @@
 | D-09 | 自定义方法论 UI 只能创建无角色方法论，不支持编辑角色/原则或修改已有方法论（API 可保存完整 roles 并覆盖同 id） | 自定义方法论能力以 API 为主 |
 | D-10 | `delete_playbook` 对内置 id 返回成功但无变化；`create_team` 未像 `update_team` 那样经 `validateRoster` 校验，成员重复名会被归一化静默丢弃 | API 行为不一致，调用方需知悉 |
 | D-11 | 状态文件损坏时 `load()` 回退内存 seed，但不会立即覆盖损坏文件，直到下一次 `commit` 才写回 | 损坏文件在下一次写操作前仍留在磁盘；`storage` 初始为 ok |
-| D-12 | 面板 `en` 仅覆盖少量导航键，主体为中文；`renderSettings()` 为未挂载遗留代码；删除自定义项无二次确认 | 非功能与代码整洁度待优化 |
+| D-12 | 面板 `en` 仅覆盖少量导航键，主体为中文；删除自定义项无二次确认 | 非功能与代码整洁度待优化（v3.7.0 已删除未挂载的 `renderSettings()` 遗留函数） |
 | D-13 | `report_agent` 的 `tokens` 为自由文本，面板按 `k/m/纯数字` 粗解析，非标准格式（如 `3,200 tokens`、`2m 05s`）可能解析为 0 或误计；`agentTime` 实际读取 `time` 或 `updatedAt`，而服务端仅写 `updatedAt` 为 `HH:MM:SS`，因此耗时通常显示 `—`；`report_agent` 不保存 `tier`，无法通过上报显式指定档位 | 统计仅供估算，不是精确计费数据；档位只能由 effort/model 推断 |
 | D-14 | `role_card` 显式 `standardIds` 时仍会附加 `goal` 自动匹配命中的标准；无法仅用指定标准 | 可能引入用户未预期的标准条目，调用方可省略 `goal` 规避 |
 | D-15 | 原型中的「恢复默认」会重置整个状态（含标准/方法论/运行），面板确认文案已说明 | 数据丢失风险，测试与使用前应备份 `~/.dsh/my-teams.json` |
 | D-16 | 真实干预链路仍依赖主 Agent 遵循协议：插件已把干预注入系统提示段并提供轮询/确认动作，但 DSH 宿主是否在运行中的下一次模型请求重新生成动态提示段、以及主 Agent 是否按协议轮询并真正调整成员/任务，未做端到端强验证 | 若主 Agent 未轮询，干预可能延迟到下一轮用户消息才生效；面板显示「待处理」不等于已改变编队。后续可考虑宿主侧主动唤醒/推送机制 |
 | D-17 | DSH 原生任务管理会保留会话中历史「可续接」子 Agent 并把它们与本次成员一起列为空闲；星阵 v3.6 只在系统提示段增加强制并行委派、历史成员隔离与状态如实上报约束，不能强制宿主展示、不能拦截主 Agent 独自执行，也不能保证模型每次遵守 | 已创建多个子 Agent 但只有主 Agent 干活的现象可能由两类原因叠加：本轮开始时协议尚未注入/主 Agent 已独自开工，或主 Agent 未按协议并行派发。遇到时可在对话中明确要求主 Agent 立即并行派发独立子任务，或开启新一轮让最新协议生效 |
-| D-18 | v3.7.0 的模型策略与快捷档位干预目前只在 `prototype.html` 原型实现并验证；`index.js` 尚无 `list_subagent_models` 路由读取与 `update_policy` 新字段归一化，`client.js` 尚无模型范围/偏好/预算护栏编辑 UI 与成员级快捷调整，真实运行干预仍只入待处理队列 | 文档中的 FR-07-06~11、FR-08-15~16 属于 v3.7.0 规划，不代表 v3.6.0 已具备；真实运行中调整档位需主 Agent 轮询并执行（同 D-16），且原型 `ROUTE_CATALOG` 为模拟数据，实现时应改为实时读取实际可用路由 |
+| D-18 | v3.7.0 模型策略在插件中仅部分落地：已实现真实模型目录读取、三档下拉、Host 白名单校验、预算可编辑与提示词按 Host 状态生成；角色/成员偏好、模型范围、预算护栏、快捷档位干预与 `update_policy` 扩展字段仍只在 `prototype.html` 原型实现并验证 | 文档中的 FR-07-08~11、FR-08-15~16 仍属规划，不代表 v3.7.0 插件已具备；真实运行中调整档位需主 Agent 轮询并执行（同 D-16）；Host 未启用子 Agent 模型选择时（当前桌面环境实测 `selection.enabled=false`，283 条目录路由全部 `available:false`）档位只作为偏好保存，不传给子 Agent；原型 `ROUTE_CATALOG` 为模拟数据，插件已改为实时读取实际目录 |
 
 ### 12.3 后续路线建议
 
 | 优先级 | 事项 |
 | --- | --- |
-| P0 | 为 `index.js` 扩充纯函数单元测试与 HTTP 集成测试（当前已有 `tests/regression.test.mjs` 4 条），纳入 CI |
+| P0 | 为 `index.js` 扩充纯函数单元测试与 HTTP 集成测试（当前已有 `tests/regression.test.mjs` 8 条），纳入 CI |
 | P1 | 验证并加固真实干预的端到端链路（D-16）：宿主运行中提示段刷新/主动唤醒，主 Agent 轮询执行与确认；运行中「结束本次」与多运行选择器 |
-| P1 | v3.7.0 落地模型策略与快捷档位干预：`index.js` 读取 `list_subagent_models` 做三档可用性校验与 `update_policy` 扩展（`rolePrefs/memberPrefs/modelScope/budgetGuard`），`client.js` 接入策略弹窗、成员卡片/详情下拉、快捷胶囊与预算护栏，并补充 `tests/` 回归；详见 FR-07-06~11、FR-08-15~16 |
+| P1 | v3.7.0 剩余模型策略与快捷档位干预落地：`update_policy` 扩展（`rolePrefs/memberPrefs/modelScope/budgetGuard`），`client.js` 接入成员卡片/详情下拉、快捷胶囊与预算护栏，并补充 `tests/` 回归；详见 FR-07-08~11、FR-08-15~16（FR-07-06/07 的插件部分已在 v3.7.0 实现） |
 | P1 | 护栏硬化：`maxConcurrent`、`budgetK` 超限提示或阻断；上报 token 统一格式 |
 | P1 | 自定义方法论角色编辑 UI；静态名册创建/编辑表单；删除二次确认与国际化补全 |
 | P2 | 运行报告导出/沉淀为模板；任务板筛选与搜索；多演示脚本；埋点与指标看板 |
@@ -689,4 +698,4 @@
 
 ---
 
-*本文档基于 2026-12-30 的 v3.6.0 代码与原型实测状态编写，v1.4 增补 v3.7.0 模型策略与快捷档位干预规划（仅原型已验证）。代码变更后应同步更新第 6、8、9、12 节及对应测试用例。*
+*本文档基于 2026-12-30 的 v3.7.0 代码与原型实测状态编写，v1.5 记录 v3.7.0 模型与预算策略弹窗的插件落地部分（真实目录下拉、Host 白名单校验、提示词按 Host 状态生成、预算可编辑），其余模型策略与快捷档位干预规划仍仅在原型验证。代码变更后应同步更新第 6、8、9、12 节及对应测试用例。*
