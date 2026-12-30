@@ -1,0 +1,368 @@
+import test, { after } from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+const tmp = mkdtempSync(join(tmpdir(), 'my-teams-gate-test-'))
+process.env.USERPROFILE = tmp
+process.env.HOME = tmp
+
+const mod = await import('../index.js')
+
+const rootAgent = { id: 'session-root' }
+const childAgent = { id: 'session-child', root: rootAgent }
+const services = {
+  subagents: {
+    rootOf (agent) {
+      if (!agent || typeof agent !== 'object') throw new Error('agent required')
+      if (agent.throwOnRootOf) throw new Error('agent not live')
+      return agent.root || agent
+    }
+  }
+}
+
+const preExecuteHandlers = []
+const guards = []
+const registeredTools = new Map()
+let promptSection = null
+
+const fakeCtx = {
+  get (name) { return services[name] },
+  on (event, handler) {
+    if (event === 'tools/pre-execute') preExecuteHandlers.push(handler)
+  },
+  inject (deps, cb) {
+    cb({
+      effect (fn) { return fn() },
+      webServer: { register () {} },
+      systemPrompt: { section (section) { promptSection = section } },
+      tools: {
+        register (definition) { registeredTools.set(definition.name, definition) },
+        guard (fn) { guards.push(fn); return () => {} }
+      }
+    })
+  }
+}
+
+mod.apply(fakeCtx)
+
+/** star_report 工具入口仅允许根 Agent 调用：测试统一以根 Agent 的 exec 调用。 */
+const rootExecute = (args) => registeredTools.get('star_report').execute(args, { agent: rootAgent })
+
+const preExecute = preExecuteHandlers[0]
+assert.equal(typeof preExecute, 'function', 'apply() 必须注册 tools/pre-execute 监听')
+
+async function decide (name, agent, args = {}) {
+  let nextCalled = false
+  const decision = await preExecute(
+    { name, arguments: args, agent, callId: 'call-1', rootCallId: 'call-1', toolStep: 1 },
+    async () => { nextCalled = true; return { kind: 'allow' } }
+  )
+  return { decision, nextCalled }
+}
+
+const DENIED_CASES = [
+  'write', 'edit', 'apply_patch', 'multi_edit', 'write_file', 'edit_file', 'create_file', 'delete_file',
+  'ops_bash', 'bash', 'shell', 'exec', 'run_command', 'powershell', 'cmd',
+  'terminal_open', 'terminal_send', 'terminal_close', 'terminal_signal',
+  'cua_run_code', 'cua_click',
+  'web_fetch', 'web_search', 'fetch', 'http_request',
+  'codex_review_start', 'codex_review_merge', 'codex_review_skip', 'codex_review_pr_start',
+  'run_code', 'execute_code', 'execute_command', 'python', 'node',
+  'schedule_create', 'schedule_edit', 'schedule_delete', 'browser_navigate',
+  'plugin_manager', 'enter_worktree', 'exit_worktree', 'job_kill'
+]
+
+const ALLOWED_CASES = [
+  'star_report',
+  'subagent', 'subagent_fork', 'subagent_codex',
+  'team_task_create', 'team_task_list', 'team_task_get', 'team_task_update',
+  'timeline_create', 'timeline_list', 'timeline_update', 'timeline_report',
+  'send_message', 'wait_agent', 'list_agents', 'list_subagent_models', 'skill', 'present',
+  'ops_inspect_local_file', 'ops_glob', 'ops_grep', 'read_image', 'ops_status',
+  'ops_discover_tools', 'job_output', 'job_list',
+  'terminal_read', 'terminal_list', 'user_terminal_read', 'user_terminal_list', 'windows_mcp_doctor',
+  'session_search', 'session_event_search', 'session_event_read', 'session_event_trace', 'session_trace',
+  'codex_review_status', 'codex_review_pr_status',
+  'get_goal', 'create_goal', 'update_goal', 'schedule_list', 'schedule_view'
+]
+
+test('GATE-01: 根 Agent 调用写文件/命令/终端/抓取/代码执行类工具被 deny，且 reason 含委派提示', async () => {
+  for (const name of DENIED_CASES) {
+    const { decision, nextCalled } = await decide(name, rootAgent, { path: 'x', command: 'rm -rf /' })
+    assert.equal(decision.kind, 'deny', `${name} 应被拒绝`)
+    assert.equal(nextCalled, false, `${name} 被拒绝后不应继续执行`)
+    assert.match(decision.reason, /星阵/)
+    assert.match(decision.reason, /只做调度、拆解、委派和验收/)
+    assert.match(decision.reason, /subagent/)
+    assert.match(decision.reason, /具体任务 \/ 验收标准/)
+    assert.match(decision.reason, /star_report/)
+    assert.equal(decision.info.code, 'MY_TEAMS_ROOT_DELEGATION_REQUIRED')
+    assert.equal(decision.info.name, 'MyTeamsDelegationGateError')
+    assert.equal(mod.classifyTool(name), 'deny', `${name} 分类应为 deny`)
+  }
+})
+
+test('GATE-02: 根 Agent 调用调度/团队/时间线/消息/等待/只读检查/star_report 被 allow', async () => {
+  for (const name of ALLOWED_CASES) {
+    const { decision, nextCalled } = await decide(name, rootAgent, {})
+    assert.equal(decision.kind, 'allow', `${name} 应被放行`)
+    assert.equal(nextCalled, true, `${name} 应调用 next()`)
+    assert.equal(mod.classifyTool(name), 'allow', `${name} 分类应为 allow`)
+  }
+})
+
+test('GATE-03: 子 Agent 调用 write/edit/apply_patch/ops_bash/web_fetch 等被 allow（不受门禁限制）', async () => {
+  for (const name of ['write', 'edit', 'apply_patch', 'ops_bash', 'bash', 'web_fetch', 'web_search', 'cua_run_code', 'terminal_send', 'codex_review_start']) {
+    const { decision, nextCalled } = await decide(name, childAgent, { path: 'a.js', content: 'x' })
+    assert.equal(decision.kind, 'allow', `子 Agent 调用 ${name} 应被放行`)
+    assert.equal(nextCalled, true)
+    assert.equal(guards[0]({ name, arguments: {}, agent: childAgent }), undefined, `guard 不应拦截子 Agent 的 ${name}`)
+  }
+})
+
+test('GATE-04: 无法判断调用方/服务缺失/空调用时默认放行，不误伤简单问答与只读检查', async () => {
+  // 无 agent（例如纯文本回答不触发工具，或宿主未提供 agent 上下文）
+  assert.equal((await decide('write', undefined)).decision.kind, 'allow')
+  // agent 无法由 rootOf 判定（抛错）
+  assert.equal((await decide('ops_bash', { id: 'x', throwOnRootOf: true })).decision.kind, 'allow')
+  // subagents 服务缺失
+  const saved = services.subagents
+  delete services.subagents
+  try {
+    assert.equal((await decide('write', rootAgent)).decision.kind, 'allow')
+    assert.equal((await decide('write', childAgent)).decision.kind, 'allow')
+  } finally {
+    services.subagents = saved
+  }
+  // 空调用 / 未知工具不报错
+  assert.equal((await preExecute(undefined, async () => ({ kind: 'allow' }))).kind, 'allow')
+  assert.equal((await decide('some_future_readonly_tool', rootAgent)).decision.kind, 'allow')
+  assert.equal(mod.classifyTool(''), 'unknown')
+  assert.equal(mod.classifyTool(undefined), 'unknown')
+})
+
+test('GATE-05: tools.guard 作为单调兜底：根 Agent 被拒绝，子 Agent 与允许工具放行', () => {
+  assert.equal(guards.length, 1, 'apply() 必须注册 tools.guard 兜底')
+  const guard = guards[0]
+  const denied = guard({ name: 'write', arguments: {}, agent: rootAgent })
+  assert.ok(denied && typeof denied.reason === 'string')
+  assert.match(denied.reason, /subagent/)
+  assert.equal(denied.info.code, 'MY_TEAMS_ROOT_DELEGATION_REQUIRED')
+  assert.equal(guard({ name: 'write', arguments: {}, agent: childAgent }), undefined)
+  assert.equal(guard({ name: 'star_report', arguments: {}, agent: rootAgent }), undefined)
+  assert.equal(guard({ name: 'ops_bash', arguments: {}, agent: undefined }), undefined)
+  assert.equal(guard(undefined), undefined)
+})
+
+test('PROMPT-01: 系统提示包含运行时硬门禁规则、star_report 上报方式与失败重派规则，且保留既有协议', () => {
+  assert.ok(promptSection, 'systemPrompt.section 必须已注册')
+  const text = promptSection.text()
+  assert.match(text, /运行时硬门禁（主 Agent 只调度，不亲自执行）/)
+  assert.match(text, /禁止主 Agent 亲自做具体工作/)
+  assert.match(text, /不要尝试绕过或改用其他工具自行执行/)
+  assert.match(text, /所有具体工作必须用 `subagent` \/ `subagent_fork` 交给子 Agent/)
+  assert.match(text, /具体任务 \/ 验收标准 \/ 写入范围 \/ 交付物/)
+  assert.match(text, /不要自己接管具体工作/)
+  assert.match(text, /429/)
+  assert.match(text, /重新委派/)
+  assert.match(text, /原生工具 `star_report`/)
+  assert.match(text, /唯一允许的星阵状态修改通道/)
+  assert.match(text, /无需 GUI 端口，也无需 curl/)
+  assert.doesNotMatch(text, /用 bash 调 curl POST/)
+  assert.match(text, /## 星阵 · 动态编队协议（v3\.8 · 自动启用）/)
+  assert.doesNotMatch(text, /v3\.7/)
+  assert.match(text, /复杂任务不得跳过编队由主 Agent 单独完成/)
+  assert.match(text, /必须并行委派（必须执行）/)
+  assert.match(text, /历史成员不算本次团队/)
+  assert.match(text, /状态如实上报/)
+  assert.match(text, /自动只读代码审查/)
+  assert.match(text, /由子 Agent 执行/)
+  assert.match(text, /主 Agent 必须完成代码审查收尾（委派子 Agent 执行）/)
+  assert.match(text, /确认用户自研的代码审查插件 `dsh-plugin-codex-review` 已安装且已启用、子 Agent 可调用 `codex_review_start`/)
+  assert.match(text, /不要自己调用 `codex_review_start`/)
+  assert.match(text, /plugin_manager/)
+  assert.match(text, /enter_worktree \/ exit_worktree/)
+  assert.match(text, /job_kill/)
+  assert.match(text, /windows_mcp_doctor/)
+})
+
+test('REPORT-01: star_report 已注册为原生工具，说明强调唯一上报通道与子 Agent 执行', () => {
+  const tool = registeredTools.get('star_report')
+  assert.ok(tool, 'star_report 必须通过 ctx.tools.register 注册')
+  assert.equal(typeof tool.execute, 'function')
+  assert.equal(tool.name, 'star_report')
+  assert.match(tool.description, /唯一允许的星阵状态修改通道/)
+  assert.match(tool.description, /仅主 Agent（根 Agent）可调用/)
+  assert.match(tool.description, /子 Agent/)
+  assert.match(tool.description, /subagent/)
+  assert.match(tool.description, /不要尝试用 ops_bash\/curl 上报/)
+  assert.match(tool.description, /report_task/)
+  assert.match(tool.description, /kind:"user" 会被忽略/)
+  assert.equal(tool.parameters.type, 'object')
+  assert.deepEqual(tool.parameters.required, ['action'])
+  for (const action of ['start_run', 'report_agent', 'sync_tasks', 'log_decision', 'finish_run']) {
+    assert.ok(tool.parameters.properties.action.enum.includes(action), `action 枚举应包含 ${action}`)
+    assert.ok(mod.STAR_REPORT_ACTIONS.has(action))
+  }
+  // star_report 自身必须被门禁放行
+  assert.equal(mod.classifyTool('star_report'), 'allow')
+})
+
+test('REPORT-02: star_report 各 action 正常更新状态（start_run/report_agent/sync_tasks/log_decision/finish_run）', async () => {
+  const tool = registeredTools.get('star_report')
+
+  const started = await rootExecute({ action: 'start_run', goal: '实现星阵运行时委派门禁', playbookId: 'software-engineering' })
+  assert.equal(typeof started, 'string')
+  assert.match(started, /星阵上报成功（start_run）/)
+  assert.match(started, /当前运行：run-/)
+  assert.doesNotMatch(started, /## 星阵/) // 不把完整 promptText 塞回上下文
+
+  let state = mod.starReport({ action: 'v3' }).state
+  const run = state.runs[0]
+  assert.equal(run.status, 'running')
+  assert.equal(run.goal, '实现星阵运行时委派门禁')
+  assert.equal(run.playbookId, 'software-engineering')
+
+  const agent1 = await rootExecute({ action: 'report_agent', name: 'guard-coder', role: 'coder', task: '实现门禁', model: 'deepseek-chat', effort: 'high', status: 'running', tokens: '12k', scopes: 'index.js' })
+  assert.match(agent1, /星阵上报成功（report_agent）/)
+  const agent2 = await rootExecute({ action: 'report_agent', name: 'doc-writer', role: 'writer', task: '同步文档', status: 'waiting' })
+  assert.match(agent2, /星阵上报成功（report_agent）/)
+  state = mod.starReport({ action: 'v3' }).state
+  assert.equal(state.runs[0].agents.length, 2)
+  assert.equal(state.runs[0].agents[0].name, 'guard-coder')
+  assert.equal(state.runs[0].agents[0].model, 'deepseek-chat')
+  assert.equal(state.runs[0].agents[0].scopes, 'index.js')
+  assert.equal(state.runs[0].agents[1].status, 'waiting')
+
+  const synced = await rootExecute({
+    action: 'sync_tasks',
+    tasks: [
+      { id: 't1', subject: '实现运行时门禁', status: 'running', owner: 'guard-coder', model: 'deepseek-chat', blocked_by: [], write_scopes: ['index.js', 'tests/'] },
+      { id: 't2', title: '同步文档', status: 'pending', owner: 'doc-writer' }
+    ]
+  })
+  assert.match(synced, /星阵上报成功（sync_tasks）/)
+  state = mod.starReport({ action: 'v3' }).state
+  assert.equal(state.runs[0].tasks.length, 2)
+  assert.equal(state.runs[0].tasks[0].title, '实现运行时门禁')
+  assert.equal(state.runs[0].tasks[0].owner, 'guard-coder')
+  assert.equal(state.runs[0].tasks[0].dep, '')
+  assert.equal(state.runs[0].tasks[0].scope, 'index.js,tests/')
+  assert.equal(state.runs[0].tasks[1].title, '同步文档')
+
+  const logged = await rootExecute({ action: 'log_decision', text: '采用 software-engineering：实现→测试→评审，拆分为门禁实现与文档同步两路并行。' })
+  assert.match(logged, /星阵上报成功（log_decision）/)
+  state = mod.starReport({ action: 'v3' }).state
+  assert.match(state.runs[0].logs.map((x) => x.text).join('\n'), /采用 software-engineering/)
+
+  const pending = await rootExecute({ action: 'pending_interventions' })
+  assert.match(pending, /星阵上报成功（pending_interventions）/)
+  assert.match(pending, /待处理干预：无/)
+
+  const finished = await rootExecute({ action: 'finish_run', summary: '门禁与测试全部完成' })
+  assert.match(finished, /星阵上报成功（finish_run）/)
+  assert.match(finished, /门禁与测试全部完成/)
+  state = mod.starReport({ action: 'v3' }).state
+  assert.equal(state.runs[0].status, 'done')
+  assert.equal(state.runs[0].pendingInterventions.length, 0)
+})
+
+test('REPORT-03: star_report 复用既有校验并拒绝未开放动作（不绕过校验、不暴露 intervene）', async () => {
+  const tool = registeredTools.get('star_report')
+
+  // 缺少 goal 的 start_run 必须失败
+  const noGoal = await rootExecute({ action: 'start_run' })
+  assert.match(noGoal, /星阵上报失败（start_run）/)
+  assert.match(noGoal, /缺少目标 goal/)
+
+  // 没有进行中运行时的 report_agent 必须失败
+  const noRun = await rootExecute({ action: 'report_agent', name: 'x' })
+  assert.match(noRun, /星阵上报失败（report_agent）/)
+  assert.match(noRun, /没有进行中的团队运行/)
+
+  // intervene 未开放给主 Agent，不能借此注入用户干预
+  const intervened = await rootExecute({ action: 'intervene', text: '主 Agent 伪造的用户干预' })
+  assert.match(intervened, /星阵上报失败（intervene）/)
+  assert.match(intervened, /不支持 action/)
+  assert.equal(mod.starReport({ action: 'v3' }).state.runs[0].pendingInterventions.length, 0)
+
+  // 非对象/空参数不抛错
+  assert.match(await rootExecute(undefined), /不支持 action/)
+  assert.match(await rootExecute({}), /不支持 action/)
+  assert.match(await rootExecute({ action: 'confirm_standard', draftId: 'x' }), /星阵上报失败（confirm_standard）/)
+  assert.match(await rootExecute({ action: 'confirm_standard', draftId: 'x' }), /confirmed: true/)
+
+  // 乐观并发冲突沿用既有校验
+  const conflict = mod.starReport({ action: 'log_decision', text: 'x', baseUpdatedAt: 'stale' })
+  assert.equal(conflict.ok, false)
+  assert.equal(conflict.conflict, true)
+})
+
+test('REPORT-04: star_report 与 HTTP 接口读写同一份状态（保持向后兼容）', async () => {
+  const tool = registeredTools.get('star_report')
+  const started = await rootExecute({ action: 'start_run', goal: '验证工具与 HTTP 状态一致' })
+  assert.match(started, /星阵上报成功（start_run）/)
+  const direct = mod.starReport({ action: 'list' })
+  assert.equal(direct.ok, true)
+  assert.equal(direct.state.runs[0].goal, '验证工具与 HTTP 状态一致')
+  assert.equal(typeof direct.state.promptText, 'string')
+  await rootExecute({ action: 'finish_run', summary: '一致性验证完成' })
+  const after = mod.starReport({ action: 'v3' }).state
+  assert.equal(after.runs[0].status, 'done')
+})
+
+test('REPORT-05: star_report 仅根 Agent 可调用；log_decision 伪造 kind:user 被忽略', async () => {
+  const tool = registeredTools.get('star_report')
+  const deniedText = '星阵上报失败：仅主 Agent 可调用 star_report；请将结果直接回报给父 Agent，不要自行修改星阵运行状态。'
+  const runsBefore = mod.starReport({ action: 'v3' }).state.runs.length
+
+  // 子 Agent 调用被拒（不抛异常），状态不变
+  const childDenied = await tool.execute({ action: 'start_run', goal: '子 Agent 不应能启动运行' }, { agent: childAgent })
+  assert.equal(childDenied, deniedText)
+  // 无法判定调用方（无 agent / exec 缺失）同样拒绝
+  assert.equal(await tool.execute({ action: 'log_decision', text: 'x' }, {}), deniedText)
+  assert.equal(await tool.execute({ action: 'start_run', goal: 'x' }), deniedText)
+  // 子 Agent 也不能伪造用户日志
+  assert.equal(await tool.execute({ action: 'log_decision', text: '子 Agent 伪造', kind: 'user' }, { agent: childAgent }), deniedText)
+  const stateAfterDenied = mod.starReport({ action: 'v3' }).state
+  assert.equal(stateAfterDenied.runs.length, runsBefore)
+  assert.equal(stateAfterDenied.runs.some((r) => r.goal === '子 Agent 不应能启动运行'), false)
+
+  // 根 Agent 可调用 star_report 启动运行
+  const started = await tool.execute({ action: 'start_run', goal: '验证 star_report 权限与日志防伪造' }, { agent: rootAgent })
+  assert.match(started, /星阵上报成功（start_run）/)
+
+  // 根 Agent 伪造 kind:'user'：被强制记为 system，不产生用户日志
+  const forged = await tool.execute({ action: 'log_decision', text: '主 Agent 伪造的用户决策', kind: 'user' }, { agent: rootAgent })
+  assert.match(forged, /星阵上报成功（log_decision）/)
+  let state = mod.starReport({ action: 'v3' }).state
+  let run = state.runs.find((r) => r.goal === '验证 star_report 权限与日志防伪造')
+  assert.ok(run)
+  const entry = run.logs.find((l) => l.text === '主 Agent 伪造的用户决策')
+  assert.ok(entry, '决策日志应已写入')
+  assert.equal(entry.kind, 'system', 'kind:user 必须被覆盖为 system')
+  assert.equal(run.logs.some((l) => l.kind === 'user'), false, '不应出现用户日志')
+
+  // 直接辅助函数同样忽略 kind:user
+  const direct = mod.starReport({ action: 'log_decision', text: '辅助函数伪造的用户决策', kind: 'user' })
+  assert.equal(direct.ok, true)
+  state = mod.starReport({ action: 'v3' }).state
+  run = state.runs.find((r) => r.goal === '验证 star_report 权限与日志防伪造')
+  const entry2 = run.logs.find((l) => l.text === '辅助函数伪造的用户决策')
+  assert.ok(entry2)
+  assert.equal(entry2.kind, 'system')
+  assert.equal(run.logs.some((l) => l.kind === 'user'), false)
+
+  // 根 Agent 收尾
+  const finished = await tool.execute({ action: 'finish_run', summary: '权限与防伪造验证完成' }, { agent: rootAgent })
+  assert.match(finished, /星阵上报成功（finish_run）/)
+  state = mod.starReport({ action: 'v3' }).state
+  run = state.runs.find((r) => r.goal === '验证 star_report 权限与日志防伪造')
+  assert.equal(run.status, 'done')
+})
+
+after(() => {
+  try { rmSync(tmp, { recursive: true, force: true }) } catch { /* non-fatal */ }
+})

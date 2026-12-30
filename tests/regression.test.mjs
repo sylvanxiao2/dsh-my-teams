@@ -186,7 +186,7 @@ test('MODEL-03: Host 启用时只标记白名单路由可用，提示词要求�
 
 test('ORCH-01: 协议要求并行委派、隔离历史空闲成员并如实上报状态', () => {
   const prompt = promptText()
-  assert.match(prompt, /## 星阵 · 动态编队协议（v3\.7 · 自动启用）/)
+  assert.match(prompt, /## 星阵 · 动态编队协议（v3\.8 · 自动启用）/)
   assert.match(prompt, /复杂任务不得跳过编队由主 Agent 单独完成/)
   assert.match(prompt, /必须并行委派（必须执行）/)
   assert.match(prompt, /同一条助手消息中一次性发起所有可并行的 `subagent` 调用/)
