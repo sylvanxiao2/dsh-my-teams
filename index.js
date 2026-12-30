@@ -3,7 +3,7 @@ import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 
 /**
- * @local/dsh-my-teams — Host side (v3.2)
+ * @local/dsh-xingzhen — Host side (v3.2)
  *
  * Dynamic AI team orchestration:
  *  - Universal working constitution applied to every subagent, always.

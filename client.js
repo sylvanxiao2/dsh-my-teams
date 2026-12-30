@@ -1,6 +1,6 @@
 /* global window, document */
 window.__ModuleLoader__.load({
-  id: '@local/dsh-my-teams',
+  id: '@local/dsh-xingzhen',
   factory (require) {
     const React = require('react')
     const h = React.createElement
