@@ -41,6 +41,27 @@ window.__ModuleLoader__.load({
       return d && d.bindPlaybookByDefault === true ? 'bind' : 'smart'
     }
 
+    /**
+     * update_policy 仅在成功（res.ok===true）时用服务端 state 刷新数据与弹窗草稿；
+     * 失败或并发冲突（res.ok===false）时必须保留用户正在编辑的草稿，不能用旧策略覆盖。
+     * 其它 action 保持原有响应处理不变。
+     */
+    function shouldApplyState (action, res) {
+      if (!res || !res.state) return false
+      if (action === 'update_policy') return res.ok === true
+      return true
+    }
+
+    /**
+     * update_policy 保存遇到乐观并发冲突时，返回用响应中最新 state.updatedAt 重试的基线；
+     * 仅自动重试一次（retried===true 后返回 null），其它错误/其它 action 不重试。
+     */
+    function nextConflictRetry (action, res, opts, retried) {
+      if (action !== 'update_policy' || !opts || opts.retryConflict !== true || retried) return null
+      if (!res || res.ok !== false || res.conflict !== true) return null
+      return (res.state && res.state.updatedAt) || null
+    }
+
     function Icon (props) {
       const edge = typeof props.size === 'number' && props.size > 0 ? props.size : 18
       return h('img', {
@@ -737,16 +758,19 @@ window.__ModuleLoader__.load({
         return () => clearInterval(timer)
       }, [!!(data && data.runs && data.runs.some((r) => r.status === 'running'))])
 
-      function api (action, extra) {
+      function api (action, extra, options) {
+        const opts = options || {}
         pendingRef.current += 1
         setBusy(true)
         setError('')
-        return fetch(ROUTE_TEAM, {
+        const send = (baseUpdatedAt, retried) => fetch(ROUTE_TEAM, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(Object.assign({ action, baseUpdatedAt: data && data.updatedAt }, extra || {}))
+          body: JSON.stringify(Object.assign({ action, baseUpdatedAt }, extra || {}))
         }).then((r) => r.json()).then((res) => {
-          if (res && res.state) {
+          const retryBase = nextConflictRetry(action, res, opts, retried)
+          if (retryBase) return send(retryBase, true)
+          if (shouldApplyState(action, res, opts)) {
             setData(res.state)
             if (action === 'update_policy' || action === 'reset' || action === 'import') {
               policyRevRef.current = res.state.updatedAt
@@ -756,7 +780,9 @@ window.__ModuleLoader__.load({
           if (res && !res.ok) setError(res.message || '操作失败')
           else if (res && res.message) setCopied(res.message)
           return res
-        }).catch((e) => { setError('请求失败: ' + e.message); return null })
+        })
+        return send(data && data.updatedAt, false)
+          .catch((e) => { setError('请求失败: ' + e.message); return null })
           .finally(() => {
             pendingRef.current = Math.max(0, pendingRef.current - 1)
             setBusy(pendingRef.current > 0)
@@ -909,7 +935,9 @@ window.__ModuleLoader__.load({
                 economy: resolveTierValue((d.modelTiers || {}).economy, models)
               }
             : (d.modelTiers || {})
-        }).then((res) => { if (res && res.ok) closePolicy() })
+        }, { preserveDraft: true, retryConflict: true }).then((res) => {
+          if (res && res.ok) closePolicy()
+        }).catch((e) => { setError('请求失败: ' + e.message) })
       }
 
       function startRun (playbookId) {
@@ -1437,7 +1465,7 @@ window.__ModuleLoader__.load({
             ),
             h('div', { className: 'mtp-modal-foot' },
               h('button', { className: 'mt3-btn', onClick: closePolicy }, '取消'),
-              h('button', { className: 'mt3-btn primary', disabled: busy || loading || blocking, onClick: savePolicy }, busy ? '保存中…' : '保存策略')
+              h('button', { className: 'mt3-btn primary', disabled: busy || blocking, onClick: savePolicy }, busy ? '保存中…' : '保存策略')
             )
           )
         )

@@ -356,11 +356,27 @@ test('POLICY-05: 提示段含 v3.10、三策略文案与智能模式指导并保
   assert.match(source, /return d && d\.bindPlaybookByDefault === true \? 'bind' : 'smart'/)
 })
 
-function extractClientFn (name) {
+function extractClientFn (name, depNames, depValues) {
   const source = readFileSync(new URL('../client.js', import.meta.url), 'utf8')
-  const m = source.match(new RegExp('function ' + name + ' \\([^)]*\\) \\{[\\s\\S]*?\\n    \\}'))
-  assert.ok(m, 'client.js 应包含函数 ' + name)
-  return new Function('return (' + m[0] + ')')()
+  const start = source.indexOf('function ' + name + ' (')
+  assert.ok(start >= 0, 'client.js 应包含函数 ' + name)
+  const open = source.indexOf('{', start)
+  let depth = 0
+  let end = -1
+  for (let j = open; j < source.length; j++) {
+    const ch = source[j]
+    if (ch === '{') depth += 1
+    else if (ch === '}') {
+      depth -= 1
+      if (depth === 0) { end = j + 1; break }
+    }
+  }
+  assert.ok(end > 0, '无法定位函数 ' + name + ' 的结束位置')
+  const code = source.slice(start, end)
+  if (Array.isArray(depNames)) {
+    return new Function(...depNames, 'return (' + code + ')')(...(depValues || []))
+  }
+  return new Function('return (' + code + ')')()
 }
 
 test('LIVE-01: 真实 running 运行（2 名成员）时标题/状态/成员数不再显示尚未启动编队', () => {
@@ -404,6 +420,147 @@ test('LIVE-02: 真实 0 成员运行仍告警；演示 view 与无运行状态�
   const source = readFileSync(new URL('../client.js', import.meta.url), 'utf8')
   assert.match(source, /const showZeroAlert = !view && liveActive && currentMembers\.length === 0/)
   assert.match(source, /const shownAgents = view \? agentList : currentMembers/)
+})
+
+test('BUDGET-01: 预算上限从 100 成功改为其它值并回读，提示词同步更新', async () => {
+  const init = await team({ action: 'update_policy', budgetK: 100 })
+  assert.equal(init.ok, true)
+  const before = await team({ action: 'list' })
+  assert.equal(before.state.policy.budgetK, 100)
+
+  const saved = await team({ action: 'update_policy', budgetK: 250 })
+  assert.equal(saved.ok, true)
+  assert.equal(saved.state.policy.budgetK, 250)
+  assert.match(promptText(), /预算参考 250k token/)
+
+  const reread = await team({ action: 'list' })
+  assert.equal(reread.state.policy.budgetK, 250)
+  assert.equal(reread.state.promptText.includes('预算参考 250k token'), true)
+
+  const reset = await team({ action: 'update_policy', budgetK: 100 })
+  assert.equal(reset.ok, true)
+  assert.equal(reset.state.policy.budgetK, 100)
+})
+
+test('BUDGET-02: 过期 baseUpdatedAt 返回冲突旧策略，用最新 updatedAt 重试成功且保留用户输入', async () => {
+  const base = await team({ action: 'update_policy', budgetK: 120 })
+  assert.equal(base.ok, true)
+  const staleBase = base.state.updatedAt
+
+  // 活跃运行更新状态，使客户端手里的 updatedAt 过期
+  const started = await team({ action: 'start_run', goal: '实现插件预算保存测试', playbookId: 'software-engineering' })
+  assert.equal(started.ok, true)
+
+  const draft = {
+    budgetK: 321, maxAgents: 6, maxConcurrent: 3,
+    methodologyPolicy: 'free', bindPlaybookByDefault: false
+  }
+  const conflict = await team(Object.assign({ action: 'update_policy', baseUpdatedAt: staleBase }, draft))
+  assert.equal(conflict.ok, false)
+  assert.equal(conflict.conflict, true)
+  assert.equal(conflict.state.policy.budgetK, 120) // 服务端仍为旧策略，草稿未落入
+
+  // 客户端应保留草稿并用冲突响应里最新的 updatedAt 自动重试
+  const retried = await team(Object.assign({ action: 'update_policy', baseUpdatedAt: conflict.state.updatedAt }, draft))
+  assert.equal(retried.ok, true)
+  assert.equal(retried.state.policy.budgetK, 321)
+  assert.equal(retried.state.policy.maxAgents, 6)
+  assert.equal(retried.state.policy.maxConcurrent, 3)
+  assert.equal(retried.state.policy.methodologyPolicy, 'free')
+  assert.equal(retried.state.policy.bindPlaybookByDefault, false)
+
+  const reread = await team({ action: 'list' })
+  assert.equal(reread.state.policy.budgetK, 321)
+  assert.match(promptText(), /预算参考 321k token/)
+  assert.match(promptText(), /方法论策略：自由编队/)
+
+  const restore = await team({ action: 'update_policy', budgetK: 100, maxAgents: 8, maxConcurrent: 4, methodologyPolicy: 'smart' })
+  assert.equal(restore.ok, true)
+})
+
+test('BUDGET-03: 客户端冲突仅自动重试一次并保留草稿；失败响应不覆盖草稿；/models 不阻塞保存', async () => {
+  const shouldApplyState = extractClientFn('shouldApplyState')
+  const nextConflictRetry = extractClientFn('nextConflictRetry')
+  const opts = { preserveDraft: true, retryConflict: true }
+  const conflictRes = {
+    ok: false, conflict: true, message: '配置已在别处更新，请刷新后再操作。',
+    state: { updatedAt: 'T2', policy: { budgetK: 100 } }
+  }
+
+  // 冲突/失败响应不应用服务端策略到草稿；成功才应用；其它 action 保持原行为
+  assert.equal(shouldApplyState('update_policy', conflictRes, opts), false)
+  assert.equal(shouldApplyState('update_policy', { ok: false, message: '校验失败', state: { updatedAt: 'T2', policy: { budgetK: 100 } } }, opts), false)
+  assert.equal(shouldApplyState('update_policy', { ok: true, state: { updatedAt: 'T3', policy: { budgetK: 321 } } }, opts), true)
+  assert.equal(shouldApplyState('start_run', { ok: false, state: { updatedAt: 'T2' } }, opts), true)
+  assert.equal(shouldApplyState('update_policy', null, opts), false)
+
+  // 仅冲突、仅 update_policy、仅未重试过时才返回重试基线
+  assert.equal(nextConflictRetry('update_policy', conflictRes, opts, false), 'T2')
+  assert.equal(nextConflictRetry('update_policy', conflictRes, opts, true), null)
+  assert.equal(nextConflictRetry('update_policy', { ok: false, state: { updatedAt: 'T2' } }, opts, false), null)
+  assert.equal(nextConflictRetry('start_run', conflictRes, opts, false), null)
+  assert.equal(nextConflictRetry('update_policy', conflictRes, {}, false), null)
+
+  // 模拟 client api() 保存流程：草稿 321，首次冲突不覆盖，自动用 T2 重试一次，保留用户输入
+  let draft = { budgetK: 321, maxAgents: 6, maxConcurrent: 3, methodologyPolicy: 'free' }
+  const requests = []
+  const runApiLike = async (extra, responses, initialBase) => {
+    const send = (baseUpdatedAt, retried) => {
+      const payload = Object.assign({ action: 'update_policy', baseUpdatedAt }, extra)
+      requests.push(payload)
+      const res = responses[requests.length - 1]
+      return Promise.resolve({ json: () => Promise.resolve(res) }).then((r) => r.json()).then((res2) => {
+        const retryBase = nextConflictRetry('update_policy', res2, opts, retried)
+        if (retryBase) return send(retryBase, true)
+        if (shouldApplyState('update_policy', res2, opts)) draft = res2.state.policy
+        return res2
+      })
+    }
+    return send(initialBase, false)
+  }
+  const finalOk = await runApiLike({ budgetK: 321, maxAgents: 6, maxConcurrent: 3, methodologyPolicy: 'free' }, [
+    conflictRes,
+    { ok: true, message: '策略已更新。', state: { updatedAt: 'T3', policy: { budgetK: 321, maxAgents: 6, maxConcurrent: 3, methodologyPolicy: 'free', bindPlaybookByDefault: false } } }
+  ], 'T1')
+  assert.equal(finalOk.ok, true)
+  assert.equal(requests.length, 2)
+  assert.equal(requests[0].baseUpdatedAt, 'T1')
+  assert.equal(requests[0].budgetK, 321)
+  assert.equal(requests[1].baseUpdatedAt, 'T2')
+  assert.equal(requests[1].budgetK, 321)
+  assert.equal(requests[1].maxAgents, 6)
+  assert.equal(draft.budgetK, 321)
+
+  // 重试后仍冲突：只再请求一次，最终失败时不覆盖草稿
+  draft = { budgetK: 321 }
+  requests.length = 0
+  const finalFail = await runApiLike({ budgetK: 321 }, [conflictRes, conflictRes], 'T1')
+  assert.equal(finalFail.ok, false)
+  assert.equal(requests.length, 2)
+  assert.equal(draft.budgetK, 321)
+
+  // 源码锚点：保存走 preserveDraft/retryConflict；/models 加载或失败不阻塞保存按钮
+  const source = readFileSync(new URL('../client.js', import.meta.url), 'utf8')
+  assert.match(source, /\}, \{ preserveDraft: true, retryConflict: true \}\)/)
+  assert.match(source, /disabled: busy \|\| blocking, onClick: savePolicy/)
+  assert.doesNotMatch(source, /disabled: busy \|\| loading \|\| blocking/)
+  assert.match(source, /const blocking = enabled && issues\.length > 0/)
+  assert.match(source, /const send = \(baseUpdatedAt, retried\) => fetch/)
+  assert.match(source, /if \(shouldApplyState\(action, res, opts\)\)/)
+
+  // 模型目录失败/未启用时校验直接放行（不阻塞预算与运行护栏保存）；已启用时仍校验白名单
+  const resolveTierValue = extractClientFn('resolveTierValue')
+  const policyRouteIssues = extractClientFn('policyRouteIssues',
+    ['resolveTierValue', 'TIER_LABEL'],
+    [resolveTierValue, { strong: '强推理', standard: '标准', economy: '经济' }])
+  const tiersAll = { modelTiers: { strong: 'p-a/m', standard: 'p-a/m', economy: 'p-a/m' } }
+  assert.deepEqual(policyRouteIssues(tiersAll, { ok: false, error: '读取失败', routes: [] }), [])
+  assert.deepEqual(policyRouteIssues(tiersAll, { ok: true, selection: { enabled: false }, routes: [] }), [])
+  assert.deepEqual(policyRouteIssues(tiersAll, { ok: true, selection: { enabled: true }, routes: [{ label: 'p-a/m', available: true }] }), [])
+  const badTiers = { modelTiers: { strong: 'p-b/other', standard: 'p-a/m', economy: 'p-a/m' } }
+  const issues = policyRouteIssues(badTiers, { ok: true, selection: { enabled: true }, routes: [{ label: 'p-a/m', available: true }] })
+  assert.equal(issues.length, 1)
+  assert.match(issues[0], /强推理档/)
 })
 
 test.after(() => {
