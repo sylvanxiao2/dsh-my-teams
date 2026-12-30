@@ -1669,7 +1669,7 @@ async function buildModelCatalog (ctx) {
   }
   result.selection = {
     enabled: selectionEnabled,
-    hasAllowedRoutes: Array.isArray(allowed),
+    hasAllowedRoutes: Array.isArray(allowed) && allowed.length > 0,
     allowedCount: Array.isArray(allowed) ? allowed.length : 0,
     error: selectionError
   }
@@ -1729,7 +1729,7 @@ async function buildModelCatalog (ctx) {
   }
   result.failures = Array.isArray(catalog.failures) ? catalog.failures : []
   result.selection.catalogCount = result.routes.length
-  result.selection.allowedCount = result.routes.filter((r) => r.available).length
+  result.selection.availableCount = result.routes.filter((r) => r.available).length
   result.ok = true
   if (!selectionEnabled) {
     result.error = selectionError || 'Host 未启用子 Agent 模型选择：子 Agent 只能继承父 Agent 当前路由，无法显式指定档位。'

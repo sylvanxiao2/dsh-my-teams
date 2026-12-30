@@ -1344,10 +1344,12 @@ window.__ModuleLoader__.load({
                   else if (!routes.some((r) => r.label === value)) options.push(h('option', { key: 'legacy', value, disabled: true }, value + '（旧格式，建议重选）'))
                   Array.from(byProvider.entries()).forEach(([pid, group]) => {
                     options.push(h('optgroup', { key: 'g-' + pid, label: group.name },
-                      group.routes.map((r) => {
-                        const dis = enabled && r.available === false
-                        return h('option', { key: r.label, value: r.label, disabled: dis }, `${r.model} · ${r.effortName}` + (dis ? '（Host 未允许）' : ''))
-                      })
+                      group.routes
+                        .filter((r) => !(unavailable && r.label === value))
+                        .map((r) => {
+                          const dis = enabled && r.available === false
+                          return h('option', { key: r.label, value: r.label, disabled: dis }, `${r.model} · ${r.effortName}` + (dis ? '（Host 未允许）' : ''))
+                        })
                     ))
                   })
                 }
