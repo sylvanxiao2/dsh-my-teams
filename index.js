@@ -1,0 +1,1539 @@
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { dirname, join } from 'node:path'
+
+/**
+ * @local/dsh-my-teams — Host side (v3.2)
+ *
+ * Dynamic AI team orchestration:
+ *  - Universal working constitution applied to every subagent, always.
+ *  - Six built-in methodology playbooks + user-defined playbooks.
+ *  - Industry detection → standard library lookup → web search on miss → user confirmation.
+ *  - Domain detection / automatic playbook matching; free formation by default.
+ *  - Role-card composition (constitution + domain principles + role duties + DoD).
+ *  - Run state, live agent/task reporting, decision log and user intervention.
+ *  - Backward-compatible with the v2 static roster and @mention dispatch.
+ */
+
+const ROUTE = '/plugins/my-teams/state'
+const ROUTE_TEAM = '/plugins/my-teams/team'
+const SECTION = 'my-teams:active'
+const SCHEMA = 6
+const MAX_RUNS = 12
+
+const COLORS = ['blue', 'violet', 'emerald', 'amber', 'rose', 'cyan']
+const LIMITS = {
+  teams: 40,
+  name: 80,
+  description: 600,
+  tags: 8,
+  tag: 24,
+  instructions: 800,
+  members: 24,
+  memberName: 60,
+  memberRole: 80,
+  memberDescription: 300,
+  goal: 600,
+  log: 800,
+  task: 300
+}
+
+/** Universal constitution: always applied, even in free formation with no playbook. */
+const CONSTITUTION = [
+  '先读后改：修改任何文件前先读取现状与既有约定，不凭猜测覆盖。',
+  '最小变更：只做被分配范围内必要的改动，不擅自扩大范围、不引入无关依赖。',
+  '严格边界：只在主 Agent 指定的 write_scopes 内写文件；跨范围需求先回报，不自行处理。',
+  '事实与推断分离：结论、数据与引用必须可溯源；不确定处显式标注「待验证」，不臆造事实或能力。',
+  '结构化汇报：交付时给出「产出 / 依据 / 未完成或风险 / 待确认项」，便于主 Agent 验收。',
+  '阻塞即上报：遇到权限、依赖或信息缺失时立即通过任务板或消息回报，不静默硬编或空转。',
+  '可追溯与可回滚：重要决策与改动留痕；高风险动作先确认，保证可回退。',
+  '遵循平台原生能力：优先复用 DSH 的 subagent、共享任务板与投影机制，不重复造调度器。'
+]
+
+const TIER_DEFAULT = {
+  strong: 'deepseek-reasoner · high',
+  standard: 'deepseek-chat · medium',
+  economy: 'deepseek-chat · low'
+}
+
+/** Six built-in methodology playbooks. */
+const BUILTIN_PLAYBOOKS = [
+  {
+    id: 'software-engineering',
+    name: '软件工程',
+    builtin: true,
+    description: '需求确认 → 架构 → 实现 → 测试 → 评审，强调最小改动、可回滚与可验证。',
+    keywords: ['代码', '编程', '开发', '修复', 'bug', '重构', '插件', '接口', '实现', '测试', '部署', 'code', 'refactor', 'debug', 'api', 'issue', 'pr'],
+    principles: [
+      '先定位边界与影响面，再给最小改动方案；不引入无必要依赖。',
+      '实现前先确认现有约定与配置键，保持向后兼容。',
+      '测试与评审独立进行：先复现再报告，给出可定位的失败证据。',
+      '每次改动都要有可回滚点与明确的验收命令。'
+    ],
+    roles: [
+      { name: 'analyst', role: '需求分析', tier: 'economy', responsibilities: ['拆解需求与验收标准', '列出边界与例外场景'], deliverables: ['验收清单'], doD: ['每条验收标准可验证'] },
+      { name: 'architect', role: '架构设计', tier: 'strong', responsibilities: ['确定最小改动方案与接口契约', '列出风险与回滚点'], deliverables: ['架构与契约说明'], doD: ['契约与现有约定一致'] },
+      { name: 'coder', role: '代码实现', tier: 'strong', responsibilities: ['按契约实现并补齐边界与错误处理', '仅在 write_scopes 内改动'], deliverables: ['可运行代码与变更说明'], doD: ['通过语法与功能验证'] },
+      { name: 'reviewer', role: '代码评审', tier: 'strong', responsibilities: ['审查安全、权限、配置键与兼容性', '按严重程度分级'], deliverables: ['可执行评审意见'], doD: ['每条意见可定位到文件行'] },
+      { name: 'qa', role: '测试验收', tier: 'economy', responsibilities: ['按验收清单执行功能与自动化验证', '复现并记录失败证据'], deliverables: ['测试报告'], doD: ['失败项附带复现步骤'] }
+    ],
+    checklist: ['改动范围已限定', '向后兼容已确认', '测试与评审证据齐全', '回滚方案明确']
+  },
+  {
+    id: 'ai-product-design',
+    name: 'AI 产品开发',
+    builtin: true,
+    description: '在产品设计之上叠加可评测性、非确定性交互、模型成本与安全治理，并落到可交付的工程实现。',
+    keywords: ['ai产品', 'ai 产品', '智能体', 'agent', '大模型', 'llm', '提示词', 'prompt', '评测', '幻觉', '模型路由', 'ai 客服', 'ai 功能', 'mcp', '上下文', 'ai开发', 'ai 开发', '模型应用', '落地'],
+    principles: [
+      '先定义「可评测的成功」：golden set、准确率/拒答率/幻觉率/延迟/成本基线；改动后跑回归。',
+      '非确定性是设计对象：必须设计置信度呈现、人工确认、撤销、降级与人工接管。',
+      '成本与延迟是一等约束：模型分级路由、上下文预算与缓存策略须显式说明。',
+      '默认最小权限：工具白名单、输入不可信、提示注入防护与敏感操作确认。',
+      '不臆造能力：严格区分模型能做与产品承诺做，能力边界对外可见。',
+      '可观测可追溯：记录模型、token、决策日志与失败原因。'
+    ],
+    roles: [
+      { name: 'ai-pm', role: '场景与边界', tier: 'strong', responsibilities: ['判断该不该用 AI', '明确能力边界与人机分工', '列出风险清单'], deliverables: ['能力边界说明', '风险清单'], doD: ['边界与不可承诺项清晰'] },
+      { name: 'eval', role: '评测设计', tier: 'standard', responsibilities: ['构建 golden set 与评测指标', '建立基线与回归门槛'], deliverables: ['评测集与基线报告'], doD: ['指标可自动复测'] },
+      { name: 'orchestrator', role: '编排与提示', tier: 'strong', responsibilities: ['设计提示词与上下文策略', '定义工具/技能边界与模型档位', '设计降级与兜底路径'], deliverables: ['编排与模型路由规范'], doD: ['每个失败分支都有兜底'] },
+      { name: 'ux-ai', role: 'AI 交互设计', tier: 'standard', responsibilities: ['设计置信度与来源呈现', '设计确认/撤销/接管与流式反馈'], deliverables: ['交互与兜底规范'], doD: ['失败可恢复、结果可追溯'] },
+      { name: 'safety', role: '安全与合规', tier: 'standard', responsibilities: ['最小权限与输入校验', '提示注入防护与审计'], deliverables: ['安全与权限清单'], doD: ['高风险动作有确认机制'] },
+      { name: 'engineer', role: '工程落地', tier: 'strong', responsibilities: ['优先复用平台原生能力', '实现可观测与可回滚'], deliverables: ['实现代码与观测口径'], doD: ['可观测、可回滚'] }
+    ],
+    checklist: ['评测集与基线已定义', '降级与人工接管已设计', '模型成本与延迟已评估', '权限与注入防护已检查']
+  },
+  {
+    id: 'internet-product-design',
+    name: '互联网产品开发',
+    builtin: true,
+    description: '用户价值优先、状态闭环、验收标准先行的产品与开发交付方法论。',
+    keywords: ['产品', 'prd', '需求', '交互', 'ui', 'ux', '原型', '流程', '功能设计', '用户', '体验', '设计', '页面', '界面', 'mrd', '后台', '开发', '研发', '编码', '实现', '前端', '后端', '上线'],
+    principles: [
+      '先定义问题再给方案；区分「用户说的」与「用户做的」。',
+      '状态闭环：空态、加载、成功、失败、权限不足、超长文本都要有设计。',
+      '一致性优先于创意；遵循既有设计系统与组件规范。',
+      '先写可验证的验收标准，再进入实现；成功标准必须可量化。',
+      '关键路径操作步骤最小化，破坏性操作必须可逆或可确认。'
+    ],
+    roles: [
+      { name: 'analyst', role: '需求分析', tier: 'standard', responsibilities: ['拆解用户故事与优先级', '梳理验收标准、边界与例外'], deliverables: ['PRD / 验收清单'], doD: ['每条需求有可验证标准'] },
+      { name: 'ux', role: '交互设计', tier: 'standard', responsibilities: ['用户流程与信息架构', '完整状态闭环与异常恢复'], deliverables: ['流程图 / 交互说明'], doD: ['所有异常态均有设计'] },
+      { name: 'ui', role: '视觉设计', tier: 'standard', responsibilities: ['遵循设计系统与组件规范', '关注可读性、响应式与可访问性'], deliverables: ['视觉稿 / 组件规范'], doD: ['与既有规范一致'] },
+      { name: 'data', role: '指标设计', tier: 'economy', responsibilities: ['定义北极星指标与埋点口径', '设计验证实验'], deliverables: ['指标与埋点方案'], doD: ['口径无歧义、可采集'] },
+      { name: 'engineer', role: '工程实现', tier: 'strong', responsibilities: ['按契约实现功能并补齐异常状态与自测', '在 write_scopes 内保持可回滚'], deliverables: ['可运行实现与验证记录'], doD: ['核心路径与异常态均可验证'] },
+      { name: 'reviewer', role: '交付评审', tier: 'standard', responsibilities: ['核对可实现性、一致性与遗漏场景'], deliverables: ['评审结论'], doD: ['阻塞项已明确'] }
+    ],
+    checklist: ['用户价值与问题定义清晰', '状态闭环完整', '验收标准可量化', '设计系统一致']
+  },
+  {
+    id: 'marketing',
+    name: '营销推广',
+    builtin: true,
+    description: '定位 → 调研 → 内容 → 小步实验 → 归因复盘，先验证再放大。',
+    keywords: ['营销', '推广', '增长', '投放', '文案', '品牌', '拉新', '转化', '渠道', '广告', '活动', '内容运营', 'seo', '获客', 'campaign'],
+    principles: [
+      '目标必须可量化：明确北极星指标、转化路径与成功阈值。',
+      '定位基于事实与用户证据，不靠想象；卖点对应真实痛点。',
+      '合规优先：遵守广告法、平台规则与禁用词，品牌调性一致。',
+      '先小预算 A/B 实验再放大，单变量对照，预设止损线。',
+      '归因口径统一，结论必须落到下一轮具体动作。'
+    ],
+    roles: [
+      { name: 'strategist', role: '定位与策略', tier: 'strong', responsibilities: ['定义目标人群、核心卖点与北极星指标', '明确转化路径'], deliverables: ['定位与策略方案'], doD: ['目标可量化、路径可跟踪'] },
+      { name: 'researcher', role: '竞品与用户调研', tier: 'economy', responsibilities: ['收集竞品定价/渠道/话术与用户反馈', '多信源交叉验证'], deliverables: ['调研简报'], doD: ['标注来源与可信度'] },
+      { name: 'content', role: '内容生产', tier: 'standard', responsibilities: ['产出文案/素材脚本', '每条内容绑定明确转化目标'], deliverables: ['内容与素材包'], doD: ['合规检查通过、调性一致'] },
+      { name: 'growth', role: '实验与投放', tier: 'standard', responsibilities: ['设计小预算 A/B 实验与归因口径', '设定成功阈值与止损线'], deliverables: ['实验方案'], doD: ['变量单一、指标可归因'] },
+      { name: 'analyst', role: '复盘分析', tier: 'economy', responsibilities: ['核对口径与数据', '输出下一轮行动建议'], deliverables: ['复盘报告'], doD: ['结论对应具体动作'] }
+    ],
+    checklist: ['目标与转化路径可量化', '合规与禁用词已检查', '实验变量与止损线明确', '归因口径一致']
+  },
+  {
+    id: 'market-research',
+    name: '市场调研',
+    builtin: true,
+    description: '问题与假设 → 行业/用户/竞品三路并行 → 交叉验证 → MRD。',
+    keywords: ['调研', '市场', '竞品', '行业', '用户研究', '问卷', '访谈', '规模', 'mrd', '分析', '报告', '趋势'],
+    principles: [
+      '先澄清调研问题与可证伪假设，再设计数据收集计划。',
+      '多信源交叉验证，逐条标注来源与可信度。',
+      '严格区分事实、推断与建议；样本与时间范围必须说明。',
+      '结论必须可落地：给出机会、优先级、成功指标、风险与排期建议。'
+    ],
+    roles: [
+      { name: 'res-scope', role: '调研规划', tier: 'standard', responsibilities: ['澄清问题与假设', '设计行业/用户/竞品收集计划'], deliverables: ['调研计划'], doD: ['假设可证伪'] },
+      { name: 'res-industry', role: '行业研究', tier: 'standard', responsibilities: ['市场规模、供需、政策与技术趋势', '多信源校验'], deliverables: ['行业分析'], doD: ['关键数据有来源'] },
+      { name: 'res-competitor', role: '竞品分析', tier: 'economy', responsibilities: ['拆解竞品定位、功能、定价与差异化'], deliverables: ['竞争格局'], doD: ['对比维度一致'] },
+      { name: 'res-user', role: '用户研究', tier: 'economy', responsibilities: ['访谈/问卷方案与画像', '提炼痛点与未满足需求'], deliverables: ['用户画像与痛点'], doD: ['样本说明完整'] },
+      { name: 'res-mrd', role: 'MRD 撰写', tier: 'strong', responsibilities: ['汇总结论并给出可落地建议'], deliverables: ['MRD'], doD: ['含优先级、指标、风险与排期'] },
+      { name: 'res-review', role: '评审顾问', tier: 'standard', responsibilities: ['商业化和产品视角补齐论证缺口'], deliverables: ['评审意见'], doD: ['论证缺口已列出'] }
+    ],
+    checklist: ['信源与可信度已标注', '事实与推断已分离', '样本与口径已说明', '结论可落地执行']
+  },
+  {
+    id: 'general-writing',
+    name: '通用写作与整理',
+    builtin: true,
+    description: '受众 → 结构 → 初稿 → 事实核查 → 校对，适用于文档、总结与方案整理。',
+    keywords: ['文档', '写作', '总结', '整理', '方案', '说明', '报告', '邮件', '翻译', '润色', '纪要', 'wiki'],
+    principles: [
+      '先确认受众、使用场景与期望篇幅，再定结构。',
+      '结论先行，层次清晰；标题与目录能独立表达逻辑。',
+      '事实、数据与引用逐条核对；未确认处明确标注。',
+      '术语与命名全文一致，交付前做一次可读性校对。'
+    ],
+    roles: [
+      { name: 'outline', role: '结构与提纲', tier: 'economy', responsibilities: ['明确受众与目标', '拟定结构与关键信息'], deliverables: ['提纲'], doD: ['结构覆盖全部目标'] },
+      { name: 'drafter', role: '初稿撰写', tier: 'standard', responsibilities: ['按提纲展开完整内容', '保持术语一致'], deliverables: ['初稿'], doD: ['无遗漏章节'] },
+      { name: 'fact-check', role: '事实核查', tier: 'economy', responsibilities: ['核对数据、引用与命名'], deliverables: ['核查清单'], doD: ['存疑项已标注'] },
+      { name: 'editor', role: '校对定稿', tier: 'standard', responsibilities: ['润色可读性与一致性'], deliverables: ['定稿'], doD: ['可直接交付目标受众'] }
+    ],
+    checklist: ['受众与目标明确', '事实引用已核查', '术语一致', '格式可直接使用']
+  }
+]
+
+/** Industry catalog: used to infer which domain's standards apply to the user's goal. */
+/** Cross-industry generic words that should not outweigh a specific domain keyword. */
+const GENERIC_INDUSTRY_WORDS = new Set([
+  'ai', 'llm', 'agent', 'app', 'o2o', 'api', 'saas', 'mes',
+  '产品', '平台', '系统', '内容', '网站', '代码', '开发', '编程',
+  '接口', '架构', '研发', '程序', '测试', '部署', '插件'
+])
+
+function keywordHit (text, kw) {
+  if (!kw) return false
+  if (/^[a-z0-9]+$/i.test(kw)) {
+    const escaped = kw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    return new RegExp(`(^|[^a-z0-9])${escaped}([^a-z0-9]|$)`, 'i').test(text)
+  }
+  return text.includes(kw)
+}
+
+function normalizeStandardId (raw) {
+  return clip(raw, 80).trim().replace(/[^a-zA-Z0-9_\u4e00-\u9fa5-]/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '')
+}
+
+const INDUSTRIES = [
+  { id: 'ai', name: '人工智能与大模型', keywords: ['ai', '人工智能', '大模型', 'llm', '智能体', 'agent', '提示词', '生成式', '机器学习', '模型评测', 'rag'], query: '人工智能 大模型 国家标准 行业标准 治理 合规 最新' },
+  { id: 'finance', name: '金融与支付', keywords: ['金融', '支付', '银行', '保险', '证券', '基金', '理财', '信贷', '收单', '银行卡', '交易清算', '风控'], query: '金融 支付 国家标准 行业标准 监管合规 数据安全 最新' },
+  { id: 'healthcare', name: '医疗与健康', keywords: ['医疗', '医院', '病历', '诊疗', '药品', '临床', '患者', '健康', '健康档案', '健康数据', '医疗器械', '医美'], query: '医疗健康 健康数据 医疗器械 国家标准 行业标准 合规 最新' },
+  { id: 'ecommerce', name: '电商与零售', keywords: ['电商', '购物', '零售', '订单', '商品', '店铺', '物流', '履约', '供应链', '促销'], query: '电子商务 零售 国家标准 行业标准 消费者权益 合规 最新' },
+  { id: 'education', name: '教育与培训', keywords: ['教育', '教学', '课程', '学生', '考试', '培训', '校园', '在线学习'], query: '教育 在线培训 国家标准 行业标准 未成年人保护 合规 最新' },
+  { id: 'automotive', name: '汽车与出行', keywords: ['汽车', '车机', '自动驾驶', '智能驾驶', '车联网', '出行', '网约车', '车载'], query: '汽车 智能网联 自动驾驶 国家标准 行业标准 最新' },
+  { id: 'government', name: '政务与公共服务', keywords: ['政务', '政府', '公文', '审批', '公共服务', '智慧城市', '电子政务'], query: '电子政务 公共服务 国家标准 行业标准 无障碍 最新' },
+  { id: 'legal', name: '法务与数据合规', keywords: ['法务', '合同', '合规', '隐私', '个人信息', '数据保护', '法律', '著作权', '跨境数据'], query: '个人信息保护 数据安全 合规 国家标准 行业标准 最新' },
+  { id: 'manufacturing', name: '工业与制造', keywords: ['制造', '工厂', '工业', '设备', '产线', 'mes', '质量体系', '生产管理'], query: '工业制造 质量管理 国家标准 行业标准 最新' },
+  { id: 'software', name: '软件与信息技术', keywords: ['软件', '插件', '代码', '开发', '编程', '系统', 'api', 'saas', '平台', '接口', '架构', '研发', '程序', '测试', '部署'], query: '软件工程 信息技术 国家标准 行业标准 文档 安全 最新' },
+  { id: 'internet', name: '互联网与内容服务', keywords: ['互联网', 'app', '小程序', '社交', '内容', '社区', '用户增长', '直播', 'o2o', '网站', '产品'], query: '互联网信息服务 移动应用 国家标准 行业标准 合规 最新' },
+  { id: 'general', name: '通用与跨行业', keywords: [], query: '通用 国家标准 行业标准 数据安全 合规 最新' }
+]
+
+/**
+ * Built-in confirmed standards library (working index; clauses must be verified against
+ * the official published version before any compliance claim).
+ */
+const BUILTIN_STANDARDS = [
+  {
+    id: 'gb-t-35273', code: 'GB/T 35273—2020', name: '信息安全技术 个人信息安全规范',
+    industry: '法务与数据合规', industries: ['internet', 'ai', 'ecommerce', 'finance', 'legal', 'software'],
+    keywords: ['个人信息', '隐私', '授权同意', '最小必要', '数据主体', '数据安全'],
+    source: '国家市场监督管理总局 / 国家标准化管理委员会', url: 'https://openstd.samr.gov.cn/',
+    scope: '处理个人信息的产品与服务，覆盖收集、存储、使用、共享与删除全生命周期。',
+    principles: ['收集个人信息须明示目的、方式与范围并取得授权同意，遵循最小必要。', '敏感个人信息单独同意并加强保护；提供查询、更正、删除与撤回同意通道。'],
+    checklist: ['隐私政策与授权时机一致', '权限申请与功能目的对应', '个人信息留存与删除策略明确'],
+    builtin: true, status: 'confirmed', confirmedByUser: false
+  },
+  {
+    id: 'iso-iec-42001', code: 'ISO/IEC 42001:2023', name: '人工智能管理体系（AIMS）',
+    industry: '人工智能与大模型', industries: ['ai'],
+    keywords: ['ai', '人工智能', '大模型', '智能体', '模型治理', '风险管理', '评测'],
+    source: 'ISO/IEC', url: 'https://www.iso.org/standard/81230.html',
+    scope: '组织级 AI 生命周期治理，覆盖风险评估、数据治理、透明性与持续监控。',
+    principles: ['建立 AI 风险清单与影响评估，明确责任人与人工监督节点。', '对模型能力边界、评测基线与变更回归保留可追溯记录。'],
+    checklist: ['AI 风险与责任矩阵已定义', '评测基线与上线门槛明确', '人工接管与事件响应流程可追溯'],
+    builtin: true, status: 'confirmed', confirmedByUser: false
+  },
+  {
+    id: 'iso-iec-27001', code: 'ISO/IEC 27001:2022', name: '信息安全管理体系（ISMS）',
+    industry: '软件与信息技术', industries: ['software', 'internet', 'finance', 'healthcare', 'general'],
+    keywords: ['信息安全', '安全', '权限', '审计', '访问控制', '风险管理'],
+    source: 'ISO/IEC', url: 'https://www.iso.org/standard/27001',
+    scope: '信息系统与数据的保密性、完整性、可用性保护及安全治理。',
+    principles: ['基于风险评估选择控制措施，落实最小权限与职责分离。', '保留审计日志与事件响应记录，定期复核有效性。'],
+    checklist: ['访问控制与最小权限已落实', '审计日志与告警可追溯', '变更与事件响应流程已定义'],
+    builtin: true, status: 'confirmed', confirmedByUser: false
+  },
+  {
+    id: 'wcag-22', code: 'WCAG 2.2', name: 'Web 内容无障碍指南',
+    industry: '互联网与内容服务', industries: ['internet', 'software', 'government', 'education'],
+    keywords: ['无障碍', '可访问性', 'a11y', '界面', 'ui', '键盘导航', '对比度'],
+    source: 'W3C WAI', url: 'https://www.w3.org/TR/WCAG22/',
+    scope: 'Web 与交互界面的可感知、可操作、可理解与健壮性要求。',
+    principles: ['所有关键功能支持键盘操作与清晰焦点态，文本与控件对比度达标。', '为图片、表单错误与动态状态提供可替代文本与可读提示。'],
+    checklist: ['键盘完整可达', '对比度与字号达标', '错误提示与标签语义清晰'],
+    builtin: true, status: 'confirmed', confirmedByUser: false
+  },
+  {
+    id: 'gb-t-8567', code: 'GB/T 8567—2006', name: '计算机软件文档编制规范',
+    industry: '软件与信息技术', industries: ['software'],
+    keywords: ['文档', '需求规格', '设计文档', '测试报告', '软件交付', '开发'],
+    source: '国家市场监督管理总局 / 国家标准化管理委员会', url: 'https://openstd.samr.gov.cn/',
+    scope: '软件生命周期各阶段文档的种类、内容与编制要求。',
+    principles: ['需求、设计、测试与验收文档与代码版本保持一致。', '文档粒度与项目规模匹配，避免空泛或滞后。'],
+    checklist: ['需求与验收标准可追溯', '接口与契约文档与实现一致', '交付物清单完整'],
+    builtin: true, status: 'confirmed', confirmedByUser: false
+  },
+  {
+    id: 'pci-dss-v4', code: 'PCI DSS v4.0', name: '支付卡行业数据安全标准',
+    industry: '金融与支付', industries: ['finance', 'ecommerce'],
+    keywords: ['支付', '支付卡', '银行卡', '卡号', '收单', '信用卡'],
+    source: 'PCI SSC', url: 'https://www.pcisecuritystandards.org/',
+    scope: '涉及支付卡持卡人数据与支付传输、存储的系统。',
+    principles: ['不存储敏感认证数据，传输与存储加密，网络分段隔离。', '定期漏洞扫描、访问控制与日志审计。'],
+    checklist: ['卡数据不落明文日志', '传输与存储加密已确认', '支付链路权限与审计齐全'],
+    builtin: true, status: 'confirmed', confirmedByUser: false
+  },
+  {
+    id: 'iso-13485', code: 'ISO 13485:2016', name: '医疗器械 质量管理体系 用于法规的要求',
+    industry: '医疗与健康', industries: ['healthcare'],
+    keywords: ['医疗器械', '质量体系', '临床', '注册', '生产质量管理'],
+    source: 'ISO', url: 'https://www.iso.org/standard/59752.html',
+    scope: '医疗器械设计开发、生产、安装与服务全过程质量管理。',
+    principles: ['设计输入输出与验证确认形成闭环，风险管理与变更控制留痕。', '全过程可追溯，满足适用法规注册与不良事件报告要求。'],
+    checklist: ['设计验证与确认记录完整', '风险与变更控制可追溯', '法规适用清单已核对'],
+    builtin: true, status: 'confirmed', confirmedByUser: false
+  },
+  {
+    id: 'gdpr', code: 'EU GDPR (2016/679)', name: '欧盟通用数据保护条例',
+    industry: '法务与数据合规', industries: ['internet', 'ai', 'ecommerce', 'legal', 'general'],
+    keywords: ['欧盟', 'gdpr', '跨境', '数据保护', '个人隐私', '被遗忘权'],
+    source: 'European Union', url: 'https://eur-lex.europa.eu/eli/reg/2016/679/oj',
+    scope: '面向欧盟居民的个人数据处理与跨境传输活动。',
+    principles: ['明确处理合法性基础与数据主体权利响应流程。', '跨境传输与处理协议需有合法机制并记录影响评估。'],
+    checklist: ['合法性基础与同意记录明确', '数据主体权利响应路径可用', '跨境传输机制已评估'],
+    builtin: true, status: 'confirmed', confirmedByUser: false
+  }
+]
+
+function clip (value, max) {
+  return String(value ?? '').trim().slice(0, max)
+}
+
+function stamp () {
+  return new Date().toISOString()
+}
+
+function nextStamp (previous) {
+  const now = Date.now()
+  const prev = previous ? Date.parse(previous) : 0
+  return new Date(Number.isFinite(prev) && now <= prev ? prev + 1 : now).toISOString()
+}
+
+function dataFile () {
+  return join(homedir(), '.dsh', 'my-teams.json')
+}
+
+function seed () {
+  return {
+    version: SCHEMA,
+    mode: 'single',
+    activeTeamIds: [],
+    teams: [
+      {
+        id: 'dev',
+        name: 'AI 产品开发团队',
+        description: '负责需求分析、架构设计、代码实现与代码评审。',
+        tags: ['产品', '研发'],
+        color: 'blue',
+        instructions: '',
+        members: [
+          { name: 'dev-analyst', role: '需求分析师', description: '拆解需求、梳理验收标准。' },
+          { name: 'dev-architect', role: '架构师', description: '设计系统架构与技术选型。' },
+          { name: 'dev-coder', role: '开发工程师', description: '实现功能并补充单元测试。' },
+          { name: 'dev-reviewer', role: '代码评审', description: '审查代码质量与安全。' }
+        ]
+      },
+      {
+        id: 'ops',
+        name: 'AI 产品运营团队',
+        description: '负责用户增长、内容运营、数据分析与反馈闭环。',
+        tags: ['运营', '增长'],
+        color: 'violet',
+        instructions: '',
+        members: [
+          { name: 'ops-growth', role: '增长运营', description: '设计增长实验与拉新策略。' },
+          { name: 'ops-content', role: '内容运营', description: '策划并生产运营内容。' },
+          { name: 'ops-data', role: '数据分析', description: '搭建指标体系与归因分析。' }
+        ]
+      },
+      {
+        id: 'sre',
+        name: 'AI 产品运维团队',
+        description: '负责部署发布、监控告警、稳定性与故障响应。',
+        tags: ['运维', '稳定性'],
+        color: 'emerald',
+        instructions: '',
+        members: [
+          { name: 'sre-release', role: '发布工程师', description: '管理发布流水线与回滚。' },
+          { name: 'sre-monitor', role: '监控告警', description: '配置监控与告警规则。' },
+          { name: 'sre-oncall', role: '故障响应', description: '值班处置与故障复盘。' }
+        ]
+      },
+      {
+        id: 'research',
+        name: '市场调研团队',
+        description: '对目标市场做深度调研（行业、用户、竞品），并产出可落地执行的 MRD。',
+        tags: ['调研', '市场'],
+        color: 'amber',
+        instructions: '',
+        members: [
+          { name: 'res-scope', role: '调研规划负责人', description: '澄清调研问题与假设，设计行业/用户/竞品的数据收集计划。' },
+          { name: 'res-industry', role: '行业研究员', description: '市场规模、供需、政策与技术趋势调研，多信源交叉验证并标注数据可信度。' },
+          { name: 'res-competitor', role: '竞品分析师', description: '拆解竞品定位、功能、定价与差异化，输出竞争格局结论。' },
+          { name: 'res-user', role: '用户研究员', description: '设计访谈/问卷方案，构建用户画像，提炼痛点与未满足需求。' },
+          { name: 'res-mrd', role: 'MRD 撰写人', description: '汇总调研结论，产出可落地执行的 MRD：市场机会、目标用户、需求优先级、成功指标、风险与排期建议。' },
+          { name: 'res-review', role: '评审顾问', description: '用产品/商业化视角评审 MRD，补齐论证缺口并确认可执行性。' }
+        ]
+      }
+    ],
+    policy: {
+      maxAgents: 8,
+      maxConcurrent: 4,
+      budgetK: 100,
+      bindPlaybookByDefault: false,
+      modelTiers: { ...TIER_DEFAULT }
+    },
+    constitution: [...CONSTITUTION],
+    customPlaybooks: [],
+    customStandards: [],
+    pendingStandards: [],
+    runs: [],
+    updatedAt: stamp()
+  }
+}
+
+function normalizePlaybook (raw, builtin = false) {
+  if (!raw || typeof raw !== 'object') return null
+  const id = clip(raw.id, 80).replace(/[^a-zA-Z0-9_-]/g, '-')
+  const name = clip(raw.name, 80)
+  if (!id || !name) return null
+  const roles = Array.isArray(raw.roles) ? raw.roles.slice(0, 16).map((r) => ({
+    name: clip(r?.name, 60),
+    role: clip(r?.role, 80),
+    tier: ['strong', 'standard', 'economy'].includes(r?.tier) ? r.tier : 'standard',
+    responsibilities: (Array.isArray(r?.responsibilities) ? r.responsibilities : []).map((x) => clip(x, 300)).filter(Boolean),
+    deliverables: (Array.isArray(r?.deliverables) ? r.deliverables : []).map((x) => clip(x, 200)).filter(Boolean),
+    doD: (Array.isArray(r?.doD) ? r.doD : []).map((x) => clip(x, 200)).filter(Boolean)
+  })).filter((r) => r.name) : []
+  return {
+    id,
+    name,
+    builtin,
+    description: clip(raw.description, 400),
+    keywords: (Array.isArray(raw.keywords) ? raw.keywords : []).map((x) => clip(x, 40).toLowerCase()).filter(Boolean).slice(0, 40),
+    principles: (Array.isArray(raw.principles) ? raw.principles : []).map((x) => clip(x, 300)).filter(Boolean).slice(0, 16),
+    roles,
+    checklist: (Array.isArray(raw.checklist) ? raw.checklist : []).map((x) => clip(x, 200)).filter(Boolean).slice(0, 16)
+  }
+}
+
+function normalizeRun (raw) {
+  if (!raw || typeof raw !== 'object') return null
+  const id = clip(raw.id, 80)
+  if (!id) return null
+  return {
+    id,
+    goal: clip(raw.goal, LIMITS.goal),
+    playbookId: raw.playbookId ? clip(raw.playbookId, 80) : null,
+    playbookName: raw.playbookName ? clip(raw.playbookName, 80) : null,
+    industry: raw.industry ? clip(raw.industry, 80) : null,
+    standardIds: (Array.isArray(raw.standardIds) ? raw.standardIds : []).map((x) => clip(x, 80)).filter(Boolean).slice(0, 12),
+    standardNames: (Array.isArray(raw.standardNames) ? raw.standardNames : []).map((x) => clip(x, 160)).filter(Boolean).slice(0, 12),
+    standardStatus: ['library', 'pending_confirmation', 'none'].includes(raw.standardStatus) ? raw.standardStatus : 'none',
+    confidence: typeof raw.confidence === 'number' ? raw.confidence : null,
+    status: ['running', 'done', 'stopped'].includes(raw.status) ? raw.status : 'running',
+    decision: clip(raw.decision, 500),
+    agents: Array.isArray(raw.agents) ? raw.agents.slice(0, 40) : [],
+    tasks: Array.isArray(raw.tasks) ? raw.tasks.slice(0, 120) : [],
+    logs: Array.isArray(raw.logs) ? raw.logs.slice(-100) : [],
+    createdAt: raw.createdAt || stamp(),
+    updatedAt: raw.updatedAt || stamp()
+  }
+}
+
+function normalize (raw) {
+  if (!raw || typeof raw !== 'object' || !Array.isArray(raw.teams)) return null
+  const ids = new Set()
+  const memberNames = new Set()
+  const seenNames = new Set()
+  const teams = []
+
+  for (let i = 0; i < Math.min(raw.teams.length, LIMITS.teams); i++) {
+    const t = raw.teams[i]
+    if (!t || typeof t !== 'object') continue
+    let id = clip(t.id, 100)
+    if (!id) id = `team-${i + 1}`
+    let n = 2
+    while (ids.has(id)) id = `${clip(t.id, 100) || `team-${i + 1}`}-${n++}`
+    ids.add(id)
+
+    let name = clip(t.name, LIMITS.name) || `未命名团队 ${i + 1}`
+    const base = name
+    n = 2
+    while (seenNames.has(name.toLowerCase())) {
+      const suffix = ` (${n++})`
+      name = clip(base, LIMITS.name - suffix.length) + suffix
+    }
+    seenNames.add(name.toLowerCase())
+
+    const tags = []
+    if (Array.isArray(t.tags)) {
+      for (const tag of t.tags) {
+        const clean = clip(tag, LIMITS.tag)
+        if (clean && !tags.some((x) => x.toLowerCase() === clean.toLowerCase())) tags.push(clean)
+        if (tags.length >= LIMITS.tags) break
+      }
+    } else if (typeof t.tags === 'string' && t.tags.trim()) {
+      for (const tag of t.tags.split(/[,，]/)) {
+        const clean = clip(tag, LIMITS.tag)
+        if (clean && !tags.some((x) => x.toLowerCase() === clean.toLowerCase())) tags.push(clean)
+        if (tags.length >= LIMITS.tags) break
+      }
+    }
+
+    const members = []
+    if (Array.isArray(t.members)) {
+      for (const m of t.members) {
+        if (!m || typeof m !== 'object') continue
+        const memberName = clip(m.name, LIMITS.memberName)
+        if (!memberName || memberNames.has(memberName.toLowerCase())) continue
+        memberNames.add(memberName.toLowerCase())
+        members.push({
+          name: memberName,
+          role: clip(m.role, LIMITS.memberRole),
+          description: clip(m.description, LIMITS.memberDescription)
+        })
+        if (members.length >= LIMITS.members) break
+      }
+    }
+
+    teams.push({
+      ...t,
+      id,
+      name,
+      description: clip(t.description, LIMITS.description),
+      tags,
+      color: COLORS.includes(t.color) ? t.color : COLORS[i % COLORS.length],
+      instructions: clip(t.instructions, LIMITS.instructions),
+      members
+    })
+  }
+
+  const legacyId = raw.activeTeamId != null && raw.activeTeamId !== '' ? [String(raw.activeTeamId)] : []
+  let activeTeamIds = Array.isArray(raw.activeTeamIds)
+    ? raw.activeTeamIds.map((x) => String(x ?? '').trim())
+    : legacyId
+  activeTeamIds = [...new Set(activeTeamIds)].filter((id) => ids.has(id))
+
+  const mode = raw.mode === 'multi' || (raw.mode !== 'single' && activeTeamIds.length > 1)
+    ? 'multi'
+    : 'single'
+  if (mode === 'single') activeTeamIds = activeTeamIds.slice(0, 1)
+
+  const p = raw.policy && typeof raw.policy === 'object' ? raw.policy : {}
+  const tiers = p.modelTiers && typeof p.modelTiers === 'object' ? p.modelTiers : {}
+  const policy = {
+    maxAgents: clampInt(p.maxAgents, 1, 32, 8),
+    maxConcurrent: clampInt(p.maxConcurrent, 1, 8, 4),
+    budgetK: clampInt(p.budgetK, 5, 1000, 100),
+    bindPlaybookByDefault: p.bindPlaybookByDefault === true,
+    modelTiers: {
+      strong: clip(tiers.strong, 120) || TIER_DEFAULT.strong,
+      standard: clip(tiers.standard, 120) || TIER_DEFAULT.standard,
+      economy: clip(tiers.economy, 120) || TIER_DEFAULT.economy
+    }
+  }
+
+  const customPlaybooks = (Array.isArray(raw.customPlaybooks) ? raw.customPlaybooks : [])
+    .map((x) => normalizePlaybook(x, false))
+    .filter(Boolean)
+    .slice(0, 20)
+
+  const customStandards = (Array.isArray(raw.customStandards) ? raw.customStandards : [])
+    .map((x) => normalizeStandard(x, false))
+    .filter((x) => x && !BUILTIN_STANDARDS.some((b) => b.id === x.id))
+    .slice(0, 40)
+  const pendingStandards = (Array.isArray(raw.pendingStandards) ? raw.pendingStandards : [])
+    .map((x) => normalizeStandard(x, false))
+    .filter(Boolean)
+    .slice(0, 20)
+
+  return {
+    version: SCHEMA,
+    mode,
+    activeTeamIds,
+    teams,
+    policy,
+    constitution: (Array.isArray(raw.constitution) && raw.constitution.length
+      ? raw.constitution.map((x) => clip(x, 300)).filter(Boolean)
+      : [...CONSTITUTION]).slice(0, 24),
+    customPlaybooks,
+    customStandards,
+    pendingStandards,
+    runs: (Array.isArray(raw.runs) ? raw.runs : []).map(normalizeRun).filter(Boolean).slice(0, MAX_RUNS),
+    updatedAt: typeof raw.updatedAt === 'string' && raw.updatedAt ? raw.updatedAt : stamp()
+  }
+}
+
+function clampInt (value, min, max, fallback) {
+  const n = Number(value)
+  return Number.isInteger(n) && n >= min && n <= max ? n : fallback
+}
+
+function load () {
+  try {
+    const file = dataFile()
+    if (!existsSync(file)) return seed()
+    const raw = JSON.parse(readFileSync(file, 'utf8'))
+    const next = normalize(raw)
+    if (!next) return seed()
+    if (raw.version !== SCHEMA || !Array.isArray(raw.customStandards) || !Array.isArray(raw.pendingStandards)
+      || typeof raw.updatedAt !== 'string' || !raw.updatedAt) {
+      try { save(next) } catch { /* keep normalized next */ }
+    }
+    return next
+  } catch {
+    return seed()
+  }
+}
+
+function save (next) {
+  const file = dataFile()
+  mkdirSync(dirname(file), { recursive: true })
+  const lock = `${file}.lock`
+  let fd = -1
+  for (let i = 0; i < 6; i++) {
+    try { fd = openSync(lock, 'wx'); break }
+    catch {
+      try { if (Date.now() - statSync(lock).mtimeMs > 10000) unlinkSync(lock); continue }
+      catch { /* lock vanished */ }
+      const until = Date.now() + 15
+      while (Date.now() < until) { /* brief wait for the other writer */ }
+    }
+  }
+  if (fd < 0) throw new Error('data file lock busy')
+  const tmp = `${file}.tmp-${process.pid}-${++saveSeq}`
+  try {
+    const payload = JSON.stringify(next, null, 2)
+    writeFileSync(tmp, payload, 'utf8')
+    try { renameSync(tmp, file) }
+    catch { writeFileSync(file, payload, 'utf8') }
+  } finally {
+    try { closeSync(fd) } catch { /* non-fatal */ }
+    try { if (existsSync(tmp)) unlinkSync(tmp) } catch { /* non-fatal */ }
+    try { unlinkSync(lock) } catch { /* non-fatal */ }
+  }
+}
+
+let saveSeq = 0
+let lastSaveError = null
+let state = load()
+
+function commit (raw) {
+  const next = normalize(raw)
+  if (!next) return null
+  next.updatedAt = nextStamp(state.updatedAt)
+  try { save(next); lastSaveError = null }
+  catch (e) { lastSaveError = String(e?.message || e); console.error('[my-teams] save failed:', e) }
+  state = next
+  return next
+}
+
+function allPlaybooks (current = state) {
+  return [...BUILTIN_PLAYBOOKS, ...current.customPlaybooks]
+}
+
+function normalizeStandard (raw, builtin = false) {
+  if (!raw || typeof raw !== 'object') return null
+  const id = normalizeStandardId(raw.id)
+  const name = clip(raw.name, 160)
+  if (!id || !name) return null
+  const industry = clip(raw.industry, 80)
+  const industries = (Array.isArray(raw.industries) ? raw.industries : []).map((x) => clip(x, 40)).filter(Boolean)
+  const matched = INDUSTRIES.find((x) => x.name === industry)
+  if (matched) industries.push(matched.id)
+  return {
+    id,
+    code: clip(raw.code, 80),
+    name,
+    industry,
+    industries: [...new Set(industries)].slice(0, 12),
+    keywords: (Array.isArray(raw.keywords) ? raw.keywords : []).map((x) => clip(x, 40).toLowerCase()).filter(Boolean).slice(0, 40),
+    source: clip(raw.source, 160),
+    url: clip(raw.url, 300),
+    scope: clip(raw.scope, 500),
+    principles: (Array.isArray(raw.principles) ? raw.principles : []).map((x) => clip(x, 300)).filter(Boolean).slice(0, 12),
+    checklist: (Array.isArray(raw.checklist) ? raw.checklist : []).map((x) => clip(x, 200)).filter(Boolean).slice(0, 12),
+    builtin,
+    status: raw.status === 'draft' ? 'draft' : 'confirmed',
+    confirmedByUser: builtin ? false : raw.confirmedByUser === true,
+    origin: builtin ? 'builtin' : (raw.confirmedByUser === true ? 'user' : 'draft'),
+    createdAt: typeof raw.createdAt === 'string' ? raw.createdAt : stamp()
+  }
+}
+
+function allStandards (current = state) {
+  return [...BUILTIN_STANDARDS.map((s) => ({ ...s, origin: 'builtin' })), ...current.customStandards]
+}
+
+/** Infer the industry from the user's goal using keyword scoring. */
+function detectIndustry (goal, workspaceHint = '') {
+  const text = `${goal || ''} ${workspaceHint || ''}`.toLowerCase()
+  const scores = INDUSTRIES.filter((ind) => ind.id !== 'general').map((ind) => {
+    let score = 0
+    const hits = []
+    for (const kw of ind.keywords) {
+      if (keywordHit(text, kw)) {
+        // 行业专属词优先；app / 产品 / 平台 / 开发 等泛词仅作兜底弱信号，避免误判医疗 App 之类的复合目标。
+        if (GENERIC_INDUSTRY_WORDS.has(kw)) continue
+        score += kw.length >= 3 ? 3 : 2
+        hits.push(kw)
+      }
+    }
+    return { industry: ind, score, hits }
+  }).sort((a, b) => b.score - a.score)
+  let best = scores[0] && scores[0].score > 0 ? scores[0] : null
+  if (!best) {
+    const generic = INDUSTRIES.filter((ind) => ind.id !== 'general').map((ind) => {
+      const hits = ind.keywords.filter((kw) => GENERIC_INDUSTRY_WORDS.has(kw) && keywordHit(text, kw))
+      return { industry: ind, score: hits.length, hits }
+    }).sort((a, b) => b.score - a.score)
+    best = generic[0] && generic[0].score > 0 ? generic[0] : null
+  }
+  const second = scores[1]
+  const margin = best ? best.score - (second ? second.score : 0) : 0
+  const tied = !!(best && second && best.score > 0 && best.score === second.score)
+  const confidence = !best ? 0
+    : (tied || best.score <= 1 ? 0.35 : Math.min(0.98, 0.5 + best.score * 0.05 + Math.min(0.15, margin * 0.03)))
+  return {
+    industry: best ? { id: best.industry.id, name: best.industry.name, query: best.industry.query, hits: best.hits } : null,
+    confidence: Number(confidence.toFixed(2)),
+    candidates: scores.filter((s) => s.score >= 1).slice(0, 4).map((s) => ({ id: s.industry.id, name: s.industry.name, score: s.score }))
+  }
+}
+
+/**
+ * Industry → standard library lookup. On a miss, return search queries so the main
+ * Agent can use web_search/web_fetch and submit a draft for user confirmation.
+ */
+function matchStandards (goal, workspaceHint = '', industryId = '') {
+  const detected = detectIndustry(goal, workspaceHint)
+  const chosen = industryId ? INDUSTRIES.find((x) => x.id === industryId) : null
+  const industry = chosen ? { id: chosen.id, name: chosen.name, query: chosen.query, hits: detected.industry?.hits || [] } : detected.industry
+  const text = `${goal || ''} ${workspaceHint || ''}`.toLowerCase()
+  const library = allStandards().map((s) => {
+    const industryMatch = industry ? (s.industries.includes(industry.id) || s.industry === industry.name) : false
+    const kwHits = s.keywords.filter((kw) => kw.length >= (/[\u4e00-\u9fa5]/.test(kw) ? 2 : 3) && keywordHit(text, kw)).length
+    return { s, industryMatch, kwHits, general: s.industries.includes('general') }
+  }).filter((x) => industry
+    ? (industry.id === 'general' || x.industryMatch || x.kwHits > 0)
+    : x.kwHits > 0
+  ).sort((a, b) =>
+    (Number(b.industryMatch) - Number(a.industryMatch)) ||
+    (b.kwHits - a.kwHits) ||
+    (Number(a.general) - Number(b.general))
+  ).map((x) => x.s)
+  const shortGoal = clip(goal, 60)
+  const searchQueries = industry
+    ? [industry.query, `${industry.name} 强制性国家标准 行业标准 官方发布`, shortGoal ? `${shortGoal} 适用标准 合规要求` : `${industry.name} 合规标准 清单`]
+    : [shortGoal ? `${shortGoal} 国家标准 行业标准 合规要求` : '国家标准 行业标准 检索']
+  return {
+    status: library.length ? 'hit' : 'miss',
+    industry,
+    confidence: detected.confidence,
+    candidates: detected.candidates,
+    standards: library.slice(0, 8),
+    pending: state.pendingStandards,
+    searchQueries,
+    note: library.length
+      ? '标准库已命中；具体条款以官方发布版本为准。'
+      : '标准库暂无对应标准：请主 Agent 用 web_search / web_fetch 检索权威来源，整理草案后经用户明确确认再入库。'
+  }
+}
+
+function findPlaybook (id, current = state) {
+  return allPlaybooks(current).find((p) => p.id === id) || null
+}
+
+/** Domain detection: keyword scoring over goal + optional workspace hint. */
+function matchPlaybook (goal, workspaceHint = '') {
+  const text = `${goal || ''} ${workspaceHint || ''}`.toLowerCase()
+  const scores = allPlaybooks().map((p) => {
+    let score = 0
+    const hits = []
+    for (const kw of p.keywords) {
+      if (kw && text.includes(kw)) {
+        score += kw.length >= 3 ? 2 : 1
+        hits.push(kw)
+      }
+    }
+    return { playbook: p, score, hits }
+  }).sort((a, b) => b.score - a.score)
+
+  const best = scores[0]
+  const margin = best && scores[1] ? best.score - scores[1].score : (best ? best.score : 0)
+  const confidence = best && best.score >= 2 ? Math.min(0.98, 0.55 + best.score * 0.05 + Math.min(0.15, margin * 0.03)) : 0
+  if (!best || best.score < 2) {
+    return { playbook: null, confidence: 0, candidates: scores.slice(0, 3).map((s) => ({ id: s.playbook.id, name: s.playbook.name, score: s.score })), constitution: state.constitution }
+  }
+  return { playbook: best.playbook, confidence: Number(confidence.toFixed(2)), candidates: scores.slice(0, 3).map((s) => ({ id: s.playbook.id, name: s.playbook.name, score: s.score, hits: s.hits })), constitution: state.constitution }
+}
+
+/** Compose a role card: constitution + domain principles + confirmed standards + role duties + DoD. */
+function roleCard (playbook, roleName, current = state, standards = []) {
+  const role = playbook?.roles?.find((r) => r.name === roleName) || null
+  const lines = [
+    `## 角色卡：${role ? role.role : roleName}${playbook ? ` · ${playbook.name}` : ' · 自由编队'}`,
+    '',
+    '### 通用工作宪法（所有子 Agent 必须遵守）'
+  ]
+  for (const c of current.constitution) lines.push(`- ${c}`)
+  if (playbook) {
+    lines.push('', `### 领域方法论：${playbook.name}`)
+    for (const p of playbook.principles) lines.push(`- ${p}`)
+  }
+  if (standards.length) {
+    lines.push('', '### 适用行业标准（须以官方发布版本核对具体条款）')
+    for (const s of standards) {
+      lines.push(`- ${s.code ? s.code + ' ' : ''}${s.name}${s.source ? `（来源：${s.source}${s.url ? `，${s.url}` : ''}）` : ''}`)
+      for (const p of s.principles || []) lines.push(`  - ${p}`)
+    }
+  }
+  if (role) {
+    lines.push('', '### 本角色职责')
+    for (const r of role.responsibilities) lines.push(`- ${r}`)
+    if (role.deliverables.length) lines.push('', '### 交付物', role.deliverables.map((x) => `- ${x}`).join('\n'))
+    if (role.doD.length) lines.push('', '### 完成定义（DoD）', role.doD.map((x) => `- ${x}`).join('\n'))
+    lines.push('', `### 建议模型档位：${role.tier}（${current.policy.modelTiers[role.tier] || TIER_DEFAULT[role.tier]}）`)
+  }
+  return lines.join('\n')
+}
+
+function activeTeams (current = state) {
+  const ids = new Set(current.activeTeamIds)
+  return current.teams.filter((t) => ids.has(t.id))
+}
+
+/** Exact text registered with ctx.systemPrompt.section. */
+function sectionText (current = state) {
+  const teams = activeTeams(current)
+  const p = current.policy
+  const lines = [
+    '## 星阵 · 动态编队协议（v3.4 · 自动启用）',
+    '',
+    '### 自动启用（最高优先级，无需用户触发）',
+    '- 本协议对本会话中用户的每一次请求默认自动生效。主 Agent 必须自行完成行业识别、标准匹配、方法论选择、任务拆解、成员命名与编队执行；**不得要求用户 @ 团队或成员、写出团队名称、成员名称、方法论名称，也不得要求用户先手动开启、选择或配置任何内容**。',
+    '- 除非用户明确说「不需要团队 / 只要简短回答 / 不要创建子 Agent」，凡涉及开发、设计、调研、分析、写作、规划、验证等需要实际交付的任务，一律直接按下方动态编队流程执行，不需要用户先说明要用「星阵」；简单闲聊或单步事实问答可简短直接回答。',
+    '- 团队名称、成员名称由主 Agent 自动生成并在运行报告中说明；用户无需知道或提供任何名字。',
+    '- **可见启用标记（必须执行）**：每次实际启动星阵编队（创建 1 名及以上子 Agent）时，主 Agent 必须在调用 `start_run` 后、创建第一个子 Agent 前的第一条用户可见回复（或首条进度更新）开头另起一行输出：`星阵已启用 · 本次编队：N 名成员（角色1 / 角色2 / …）`。成员角色按本次规划填写；实际创建后如有增减或改名，在后续进度更新中说明。该标记必须出现在用户可见回复中，**不能只写在内部思考过程里**；若最终未创建子 Agent（简单问答或用户明确跳过团队），不得输出该标记。',
+    '- **自动留痕（必须执行）**：启动编队时，在创建子 Agent 之前先调用 POST ' + ROUTE_TEAM + ' 的 `start_run`（`goal` 填本次目标，可选 `playbookId`），随后调用 `log_decision` 写入编队决策（行业、采用的标准、方法论、任务拆分、成员角色与模型档位），使「星阵」面板同步出现本次运行与决策日志；编队结束调用 `finish_run` 并附结果摘要。',
+    '',
+    '### 编程任务收尾：自动只读代码审查（v3.4 新增）',
+    '- **触发条件**：本次任务属于编程任务（新增或修改代码、脚本、配置、补丁）且编码与必要验证完成后，主 Agent 必须执行代码审查收尾；纯问答、纯调研、纯文档/文案任务，或用户明确说「不审查 / 跳过代码审查」时不触发。',
+    '- **先检查插件**：检查用户自研的代码审查插件 `dsh-plugin-codex-review` 是否已安装、已启用，且 `codex_review_start` 工具可用。若未安装：先询问用户「是否安装代码审查插件并用它做只读审查？」，**不得静默安装**；只有用户明确同意后才安装、启用并重载，再按下方权限规则调用。若已安装但未启用或工具不可用：先询问用户是否启用该插件做只读审查，得到同意后再启用。',
+    '- **权限判断（关键）**：已安装且已启用时，查看当前会话的 DSH 文件权限策略（上下文中的 `Current DSH file policy`）。仅当权限为 `danger-full-access`（完全权限）或更高权限级别时，主 Agent 可直接调用 `codex_review_start` 做只读审查，无需再询问；若为 `workspace-write`、`read-only`、其他较低权限或无法确认权限级别，则必须先询问用户「是否使用代码审查插件做只读审查？」，得到用户明确同意后才可调用；用户拒绝或未回复时跳过审查，并如实说明未审查。',
+    '- **只读边界（必须执行）**：自动调用只使用 `codex_review_start`（`repoPath` 指向包含本次改动的仓库或工作副本，默认审查未提交改动 `scope:"uncommitted"`；如改动已提交或需比较分支，按工具参数传 `scope:"commit"` / `scope:"branch"` 等）并轮询 `codex_review_status` 至完成。`codex_review_start` 固定只读，不修改文件、不提交、不推送、不合并。**禁止**自动调用 `codex_review_merge`、`codex_review_skip`、任何自动修复、PR 自动修复或其他写入类操作；发现 blocker/high 问题时向用户汇报并询问是否修复，由用户决定后续。',
+    '- **结果汇报**：审查结束后向用户报告审查范围、结论与 blocker/high 问题摘要；在拿到完成状态前不得宣称审查通过。',
+    '',
+    '### 通用工作宪法（所有子 Agent 无条件遵守，自由编队同样生效）',
+    ...current.constitution.map((c) => `- ${c}`),
+    '',
+    '### 主 Agent 的动态编队流程',
+    '1. 理解用户目标，先拆解为有依赖关系的任务 DAG（每个任务给出验收标准与 write_scopes）。',
+    '2. **行业识别与标准确认（优先于编队）**：调用 POST ' + ROUTE_TEAM + ' 的 `match_standard`（参数 `goal`，可选 `industryId`）先判断行业并查标准库。库内命中则采用并核验官方条款；库内未命中则必须用 `web_search` / `web_fetch` 自动检索该行业的权威标准（国家标准、行业标准、监管规范），整理为草案（行业、标准名称与编号、发布机构、适用范围、关键条款、来源链接），先调用 `propose_standard` 提交到「星阵 → 标准库」的待确认草案区，**向用户展示并等待明确回复确认**；用户确认后才调用 `confirm_standard`（传 `draftId` 与 `confirmed: true`）入库。内置标准随插件启用（origin=builtin，非用户确认），用户确认的外部标准才是 origin=user；用户未确认前不得把库外未核实的标准当作既定约束写入角色卡。',
+    '3. 识别领域并调用 POST ' + ROUTE_TEAM + ' 的 `match_playbook` 匹配方法论（也可由用户指定 playbookId）；置信度不足时采用自由编队，但通用宪法始终生效。',
+    '4. 按任务并行度实时决定子 Agent 数量与分工，通过原生 `subagent` 工具创建，显式传入 `provider` / `model` / `reasoning_effort`；可用 `list_subagent_models` 查询当前可用路由。',
+    '5. 每个子 Agent 的 prompt 必须包含角色卡：通用宪法 + 所选方法论原则 + 已确认的适用标准 + 该角色职责 + 交付物 + 完成定义（DoD）；可用 `role_card` 动作生成（`standardIds` 可指定标准）。',
+    '6. 以 DSH 共享任务板（team_task_create/list/get/update）为任务唯一事实来源派发与验收任务，每个成员任务绑定负责人、模型与写范围；任务状态变更后调用 `sync_tasks`（传 `team_task_list` 的快照数组）同步到「星阵」面板，插件面板只是该任务板的只读镜像，不要再手工维护第二套任务 id。',
+    '7. 运行中持续监控状态，按需增补/缩编或调整模型；完成后汇总产出并归档运行记录。',
+    '',
+    `### 运行护栏：最大子 Agent ${p.maxAgents}（服务端硬上限）· 建议最大并发 ${p.maxConcurrent} · 预算参考 ${p.budgetK}k token · 默认${p.bindPlaybookByDefault ? '绑定方法论（必选 playbookId）' : '自由编队（不强制绑定方法论）'}`,
+    `模型档位：强推理=${p.modelTiers.strong}；标准=${p.modelTiers.standard}；经济=${p.modelTiers.economy}。规划/架构/终审用强推理，批量执行/验证用经济档。`,
+    '',
+    '### 方法论库（自动匹配或按 id 选用）'
+  ]
+  for (const pb of allPlaybooks(current)) {
+    const roles = pb.roles.map((r) => `${r.name}(${r.role}/${r.tier})`).join('、')
+    lines.push(`- ${pb.id} · ${pb.name}：${pb.description} 角色：${roles || '自由定义'}`)
+  }
+  lines.push(
+    '',
+    '### 标准库（内置条目随插件启用，仅作工作索引，不代表用户已逐条确认；库外须联网检索并请用户确认）'
+  )
+  for (const s of allStandards(current)) {
+    lines.push(`- ${s.id} · ${s.code ? s.code + ' ' : ''}${s.name}｜行业：${s.industry || '通用'}${s.url ? `｜来源：${s.url}` : ''}`)
+  }
+  lines.push(
+    '',
+    '### 编队状态上报（让「星阵」面板实时显示每个 Agent 的状态、任务与模型）',
+    '在关键节点用 bash 调 curl POST http://127.0.0.1:<GUI端口>' + ROUTE_TEAM + '，JSON 体：',
+    '- `{"action":"start_run","goal":"...","playbookId":"..."}` 启动运行；',
+    '- `{"action":"report_agent","name":"...","role":"...","task":"...","model":"...","effort":"...","status":"running|waiting|done|stopped","tokens":"...","scopes":"..."}` 创建或更新子 Agent；',
+    '- `{"action":"sync_tasks","tasks":[...]}` 用 `team_task_list` 的完整快照同步镜像任务板（首选；也兼容单条 `report_task` 更新）；',
+    '- `{"action":"propose_standard","standard":{...}}` 把库外检索到的标准草案提交用户待确认；`{"action":"confirm_standard","draftId":"...","confirmed":true}` 用户明确确认后按草案 id 入库；',
+    '- `{"action":"log_decision","text":"..."}` 记录编队决策；`{"action":"intervene","text":"..."}` 记录用户干预；`{"action":"finish_run","summary":"..."}` 结束运行。',
+    '<GUI端口> 取本场对话已知的 GUI 地址端口；若不确定，先 curl -s http://127.0.0.1:<GUI端口>' + ROUTE + ' 探测。'
+  )
+  if (teams.length) {
+    lines.push('', '### 可选：已激活的静态名册（v2，仅显式 @ 时路由）', `激活模式：${current.mode === 'single' ? '单队模式' : '多队协同'}。已激活：${teams.map((t) => `"${t.name}"`).join('、')}。`)
+    for (const team of teams) {
+      lines.push(`- ${team.name}：${team.members.map((m) => `${m.name}(${m.role})`).join('、') || '（暂无成员）'}`)
+    }
+    lines.push('只有用户明确写出 @TeamName 或 @member-name 时才按 v2 名册路由；其余所有请求一律按上面的动态编队协议自动执行，用户不需要 @ 或写出任何名字。')
+  }
+  return lines.join('\n')
+}
+
+function stateView (current = state) {
+  return {
+    ...current,
+    version: SCHEMA,
+    playbooks: allPlaybooks(current),
+    standards: allStandards(current),
+    industries: INDUSTRIES.map(({ id, name, query }) => ({ id, name, query })),
+    storage: { ok: !lastSaveError, error: lastSaveError },
+    promptText: sectionText(current)
+  }
+}
+
+function json (res, status, body) {
+  const payload = JSON.stringify(body)
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Content-Length': Buffer.byteLength(payload),
+    'Cache-Control': 'no-store'
+  })
+  res.end(payload)
+}
+
+function readableBody (req, res) {
+  const type = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase()
+  if (type && type !== 'application/json' && type !== 'text/plain') {
+    json(res, 415, { error: 'unsupported content type' })
+    return Promise.resolve(undefined)
+  }
+  const max = 2 * 1024 * 1024
+  let bytes = 0
+  const chunks = []
+  return new Promise((resolve) => {
+    req.on('data', (c) => {
+      bytes += c.length
+      if (bytes > max) {
+        json(res, 413, { error: 'payload too large' })
+        resolve(undefined)
+        req.destroy()
+        return
+      }
+      chunks.push(c)
+    })
+    req.on('end', () => {
+      try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}')) }
+      catch { resolve(null) }
+    })
+    req.on('error', () => resolve(null))
+  })
+}
+
+function headerValue (headers, name) {
+  if (!headers) return ''
+  if (typeof headers.get === 'function') {
+    const v = headers.get(name)
+    return v == null ? '' : String(v)
+  }
+  const key = name.toLowerCase()
+  for (const k of Object.keys(headers)) {
+    if (k.toLowerCase() === key) {
+      const v = headers[k]
+      return Array.isArray(v) ? v.map(String).join(', ') : String(v ?? '')
+    }
+  }
+  return ''
+}
+
+function trustedHeaders (headers, fallbackHost = '') {
+  const origin = headerValue(headers, 'origin')
+  if (origin) {
+    let oh
+    try { oh = new URL(origin).hostname.toLowerCase() }
+    catch { return false }
+    if (oh !== 'localhost' && oh !== '127.0.0.1' && oh !== '::1') return false
+  }
+  if (headerValue(headers, 'sec-fetch-site').toLowerCase() === 'cross-site') return false
+  const host = (headerValue(headers, 'host') || fallbackHost).toLowerCase()
+  const hostname = host.replace(/:\d+$/, '').replace(/^\[/, '').replace(/\]$/, '')
+  return hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '::1'
+}
+
+function trusted (req) {
+  const origin = headerValue(req.headers, 'origin')
+  if (origin) {
+    let oh
+    try { oh = new URL(origin).hostname.toLowerCase() }
+    catch { return false }
+    if (oh !== 'localhost' && oh !== '127.0.0.1' && oh !== '::1') return false
+  }
+  if (headerValue(req.headers, 'sec-fetch-site').toLowerCase() === 'cross-site') return false
+  const host = (headerValue(req.headers, 'host') || '').toLowerCase()
+  const hostname = host.replace(/:\d+$/, '').replace(/^\[/, '').replace(/\]$/, '')
+  if (hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '::1') return true
+  const local = (req.socket?.localAddress || '').toLowerCase()
+  return local !== '' && (hostname === local || hostname === local.replace(/^::ffff:/, ''))
+}
+
+/** Host-level auth gate: only loopback / same-origin requests reach the handlers. */
+function authRule (authReq) {
+  return trustedHeaders(authReq.headers, authReq.url?.hostname || '') ? 'anonymous' : 'deny'
+}
+
+function slug (s) {
+  const base = String(s ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9\u4e00-\u9fa5]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+  return base || `team-${Date.now().toString(36)}`
+}
+
+function parseMembers (list) {
+  if (!Array.isArray(list)) return []
+  return list
+    .map((entry) => String(entry ?? ''))
+    .filter((entry) => entry.trim() !== '')
+    .map((entry) => {
+      const [name, role = '', description = ''] = entry.split('|')
+      return {
+        name: clip(name, LIMITS.memberName),
+        role: clip(role, LIMITS.memberRole),
+        description: clip(description, LIMITS.memberDescription)
+      }
+    })
+    .filter((m) => m.name !== '')
+}
+
+function parseTags (value) {
+  if (value == null) return []
+  return Array.isArray(value) ? value : String(value).split(/[,，]/)
+}
+
+function findTeam (key) {
+  const k = String(key ?? '').trim().toLowerCase()
+  if (!k) return null
+  return state.teams.find((t) => t.id.toLowerCase() === k || t.name.toLowerCase() === k) || null
+}
+
+function currentRun (current = state) {
+  return current.runs.find((r) => r.status === 'running') || null
+}
+
+function stampTime () {
+  return new Date().toTimeString().slice(0, 8)
+}
+
+function appendLog (run, text, kind = 'system') {
+  if (!run) return
+  run.logs.push({ time: stampTime(), text: clip(text, LIMITS.log), kind })
+  if (run.logs.length > 100) run.logs = run.logs.slice(-100)
+  run.updatedAt = stamp()
+}
+
+function validateRoster (raw) {
+  if (!raw || !Array.isArray(raw.teams)) return 'teams 必须是数组。'
+  if (raw.teams.length > LIMITS.teams) return `团队数量超过上限 ${LIMITS.teams} 支。`
+  const names = new Set()
+  const ids = new Set()
+  const members = new Set()
+  for (const team of raw.teams) {
+    if (!team || typeof team !== 'object') return '存在无效的团队对象。'
+    const name = clip(team.name, LIMITS.name).toLowerCase()
+    if (name && names.has(name)) return `团队名称 "${team.name}" 重复，请改名后再保存。`
+    names.add(name)
+    const id = clip(team.id, 100).toLowerCase()
+    if (id && ids.has(id)) return `团队 id "${team.id}" 重复。`
+    ids.add(id)
+    const list = Array.isArray(team.members) ? team.members : []
+    if (list.length > LIMITS.members) return `团队 "${team.name}" 成员超过上限 ${LIMITS.members} 人。`
+    for (const m of list) {
+      const mn = clip(m?.name, LIMITS.memberName).toLowerCase()
+      if (!mn) continue
+      if (members.has(mn)) return `成员名 "${m.name}" 已被其他团队占用（成员名需全局唯一）。`
+      members.add(mn)
+    }
+  }
+  return null
+}
+
+function applyTeamAction (body) {
+  body = body || {}
+  const action = String(body.action ?? '').trim()
+  const ok = (message, extra) => ({ ok: true, message, state: extra ?? stateView() })
+  const fail = (message) => ({ ok: false, message, state: stateView() })
+  const READ_ACTIONS = new Set(['list', 'preview', 'v3', 'match_playbook', 'match_standard', 'role_card'])
+  if (body.baseUpdatedAt != null && !READ_ACTIONS.has(action) && body.baseUpdatedAt !== state.updatedAt) {
+    return { ok: false, conflict: true, message: '配置已在别处更新，请刷新后再操作。', state: stateView() }
+  }
+
+  switch (action) {
+    case 'list':
+      return ok(`共 ${state.teams.length} 支团队，${state.runs.length} 次团队运行。`)
+
+    case 'preview':
+      return { ok: true, message: '当前注入提示预览', promptText: sectionText(), state: stateView() }
+
+    case 'v3':
+      return ok('v3 状态已读取。')
+
+    case 'match_playbook': {
+      const m = matchPlaybook(body.goal, body.workspaceHint)
+      return { ok: true, message: m.playbook ? `匹配方法论：${m.playbook.name}（置信度 ${m.confidence}）` : '未匹配到明确领域，采用自由编队（仍遵守通用工作宪法）。', match: m, state: stateView() }
+    }
+
+    case 'match_standard': {
+      const m = matchStandards(body.goal, body.workspaceHint, body.industryId)
+      return {
+        ok: true,
+        message: m.status === 'hit'
+          ? `识别行业「${m.industry?.name || '通用'}」，标准库命中 ${m.standards.length} 项。`
+          : `识别行业「${m.industry?.name || '未确定'}」，标准库暂无匹配：请联网检索后提交草案请用户确认。`,
+        match: m, state: stateView()
+      }
+    }
+
+    case 'propose_standard': {
+      const s = normalizeStandard(body.standard, false)
+      if (!s) return fail('标准草案无效：需要 id 与 name。')
+      if (!s.source && !s.url) return fail('标准草案无效：需要发布机构或来源链接。')
+      if (!s.principles.length && !s.checklist.length) return fail('标准草案无效：需要关键条款或核查清单。')
+      if (BUILTIN_STANDARDS.some((x) => x.id === s.id) || state.customStandards.some((x) => x.id === s.id)) {
+        return fail(`标准 id "${s.id}" 已在标准库中，请勿重复提交。`)
+      }
+      s.status = 'draft'
+      s.confirmedByUser = false
+      s.proposedAt = stamp()
+      const list = state.pendingStandards.filter((x) => x.id !== s.id)
+      list.unshift(s)
+      const next = commit({ ...state, pendingStandards: list.slice(0, 20) })
+      return ok(`已提交标准草案「${s.name}」，等待用户确认后入库。`, stateView(next))
+    }
+
+    case 'confirm_standard': {
+      if (body.confirmed !== true) return fail('必须经用户明确确认（confirmed: true）才能入库。')
+      const draftId = normalizeStandardId(body.draftId || (body.standard && body.standard.id))
+      const draft = state.pendingStandards.find((x) => x.id === draftId)
+      if (!draft) return fail('未找到对应的待确认草案：请先调用 propose_standard 提交草案，待用户确认后再携 draftId 入库。')
+      const s = normalizeStandard(body.standard || draft, false)
+      if (!s || s.id !== draft.id) return fail('提交的标准数据与待确认草案不一致。')
+      if (BUILTIN_STANDARDS.some((x) => x.id === s.id)) return fail('内置标准不可覆盖，请使用新的 id。')
+      s.status = 'confirmed'
+      s.confirmedByUser = true
+      const list = state.customStandards.filter((x) => x.id !== s.id)
+      list.unshift(s)
+      const next = commit({
+        ...state,
+        customStandards: list.slice(0, 40),
+        pendingStandards: state.pendingStandards.filter((x) => x.id !== s.id)
+      })
+      return ok(`用户已确认，标准「${s.name}」已入库。`, stateView(next))
+    }
+
+    case 'add_standard': {
+      const s = normalizeStandard(body.standard, false)
+      if (!s) return fail('标准数据无效：需要 id 与 name。')
+      if (BUILTIN_STANDARDS.some((x) => x.id === s.id)) return fail('内置标准不可覆盖，请使用新的 id。')
+      s.status = 'confirmed'
+      s.confirmedByUser = true
+      const list = state.customStandards.filter((x) => x.id !== s.id)
+      list.unshift(s)
+      const next = commit({
+        ...state,
+        customStandards: list.slice(0, 40),
+        pendingStandards: state.pendingStandards.filter((x) => x.id !== s.id)
+      })
+      return ok(`标准「${s.name}」已手动确认并入库。`, stateView(next))
+    }
+
+    case 'reject_standard': {
+      const id = normalizeStandardId(body.id)
+      const next = commit({ ...state, pendingStandards: state.pendingStandards.filter((x) => x.id !== id) })
+      return ok('已驳回标准草案。', stateView(next))
+    }
+
+    case 'delete_standard': {
+      const id = normalizeStandardId(body.id)
+      if (BUILTIN_STANDARDS.some((x) => x.id === id)) return fail('内置标准不可删除。')
+      const next = commit({ ...state, customStandards: state.customStandards.filter((x) => x.id !== id) })
+      return ok('已删除自定义标准。', stateView(next))
+    }
+
+    case 'role_card': {
+      const pb = body.playbookId ? findPlaybook(body.playbookId) : null
+      const ids = Array.isArray(body.standardIds) ? new Set(body.standardIds.map((x) => normalizeStandardId(x))) : null
+      const goalStandards = body.goal ? matchStandards(body.goal, body.workspaceHint, body.industryId).standards : []
+      const selected = ids ? allStandards().filter((s) => ids.has(s.id)) : []
+      const standards = [...selected, ...goalStandards].filter((s, i, arr) => arr.findIndex((x) => x.id === s.id) === i)
+      const card = roleCard(pb, String(body.roleName || '').trim() || '自由角色', state, standards)
+      return { ok: true, message: '角色卡已生成', roleCard: card, state: stateView() }
+    }
+
+    case 'start_run': {
+      const goal = clip(body.goal, LIMITS.goal)
+      if (!goal) return fail('缺少目标 goal。')
+      let pb = body.playbookId ? findPlaybook(body.playbookId) : null
+      let confidence = null
+      if (!pb && body.autoMatch !== false) {
+        const m = matchPlaybook(goal, body.workspaceHint)
+        if (m.playbook) { pb = m.playbook; confidence = m.confidence }
+      }
+      if (!pb && state.policy.bindPlaybookByDefault) {
+        return fail('当前策略要求每次运行绑定方法论，请先选择 playbookId 或在「策略设置」中改为自由编队。')
+      }
+      const std = matchStandards(goal, body.workspaceHint, body.industryId)
+      const draftRelated = state.pendingStandards.some((d) =>
+        !std.industry || d.industry === std.industry.name || d.industries.includes(std.industry.id)
+      )
+      const standardStatus = std.status === 'hit' ? 'library'
+        : (draftRelated ? 'pending_confirmation' : 'none')
+      const run = {
+        id: `run-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+        goal,
+        playbookId: pb?.id || null,
+        playbookName: pb?.name || null,
+        industry: std.industry ? std.industry.name : null,
+        standardIds: std.standards.map((s) => s.id),
+        standardNames: std.standards.map((s) => s.code ? `${s.code} ${s.name}` : s.name),
+        standardStatus,
+        confidence,
+        status: 'running',
+        decision: pb
+          ? `匹配方法论「${pb.name}」（置信度 ${confidence}），按角色卡动态编队。`
+          : '自由编队：主 Agent 按目标实时决定子 Agent 数量、分工与模型，全员遵守通用工作宪法。',
+        agents: [], tasks: [], logs: [],
+        createdAt: stamp(), updatedAt: stamp()
+      }
+      appendLog(run, `创建团队运行 <b>${goal}</b>；${pb ? `选用方法论 <b>${pb.name}</b>` : '未绑定方法论（通用工作宪法生效）'}。`, 'system')
+      appendLog(run, std.status === 'hit'
+        ? `识别行业 <b>${std.industry?.name || '通用'}</b>，标准库命中：${std.standards.map((s) => s.code || s.name).join('、')}（具体条款以官方发布版本为准）。`
+        : `识别行业 <b>${std.industry?.name || '未确定'}</b>，标准库暂无匹配；主 Agent 须联网检索权威标准并经用户确认后入库。`, 'system')
+      const next = commit({ ...state, runs: [run, ...state.runs].slice(0, MAX_RUNS) })
+      return ok(`已启动团队运行（${pb ? pb.name : '自由编队'}）。`, stateView(next))
+    }
+
+    case 'report_agent': {
+      const run = body.runId ? state.runs.find((r) => r.id === body.runId) : currentRun()
+      const name = clip(body.name, LIMITS.memberName)
+      if (!name) return fail('缺少子 Agent 名称 name。')
+      if (!run) return fail('没有进行中的团队运行，请先调用 start_run。')
+      const status = ['planning', 'running', 'waiting', 'done', 'stopped'].includes(body.status) ? body.status : 'running'
+      const agent = {
+        name,
+        role: clip(body.role, LIMITS.memberRole),
+        task: clip(body.task, LIMITS.task),
+        model: clip(body.model, 120),
+        effort: clip(body.effort, 40),
+        status,
+        tokens: clip(body.tokens, 40),
+        scopes: clip(body.scopes, 160),
+        playbookId: clip(body.playbookId, 80),
+        updatedAt: stampTime()
+      }
+      const idx = run.agents.findIndex((a) => a.name === name)
+      const created = idx < 0
+      if (created) {
+        if (run.agents.length >= state.policy.maxAgents) {
+          return fail(`已达到最大子 Agent 上限 ${state.policy.maxAgents}，请先结束或合并已有 Agent。`)
+        }
+        run.agents.push(agent)
+        appendLog(run, `实时创建 <code>${name}</code>${agent.role ? `（${agent.role}）` : ''}${agent.model ? ` → 分配 <b>${agent.model}${agent.effort ? ` · ${agent.effort}` : ''}</b>` : ''}。`, 'system')
+      } else {
+        const prevStatus = run.agents[idx].status
+        run.agents[idx] = { ...run.agents[idx], ...agent, updatedAt: stampTime() }
+        if (status === 'done' && prevStatus !== 'done') appendLog(run, `<code>${name}</code> 完成任务，主 Agent 验收通过。`, 'system')
+      }
+      if (body.decision) run.decision = clip(body.decision, 500)
+      run.updatedAt = stamp()
+      const next = commit({ ...state, runs: state.runs.map((r) => r.id === run.id ? run : r) })
+      return ok(created ? `已记录新子 Agent ${name}。` : `已更新子 Agent ${name}。`, stateView(next))
+    }
+
+    case 'report_task': {
+      const run = body.runId ? state.runs.find((r) => r.id === body.runId) : currentRun()
+      const id = clip(body.id, 60)
+      if (!id || !run) return fail('需要任务 id 与进行中的团队运行。')
+      const status = ['pending', 'waiting', 'running', 'done'].includes(body.status) ? body.status : 'pending'
+      const task = {
+        id,
+        title: clip(body.title, LIMITS.task),
+        status,
+        owner: clip(body.owner, LIMITS.memberName),
+        model: clip(body.model, 120),
+        dep: clip(body.dep, 120),
+        scope: clip(body.scope, 160)
+      }
+      const idx = run.tasks.findIndex((t) => t.id === id)
+      if (idx < 0) {
+        if (run.tasks.length >= 80) return fail('任务板条目已达上限 80。')
+        run.tasks.push(task)
+      }
+      else run.tasks[idx] = { ...run.tasks[idx], ...task }
+      run.updatedAt = stamp()
+      const next = commit({ ...state, runs: state.runs.map((r) => r.id === run.id ? run : r) })
+      return ok(`已更新任务 ${id}。`, stateView(next))
+    }
+
+    case 'sync_tasks': {
+      const run = body.runId ? state.runs.find((r) => r.id === body.runId) : currentRun()
+      if (!run) return fail('需要 sync_tasks 的目标运行（无进行中的运行）。')
+      const list = Array.isArray(body.tasks) ? body.tasks : null
+      if (!list) return fail('sync_tasks 需要 tasks 数组（来自 team_task_list 的快照）。')
+      const tasks = []
+      const seen = new Set()
+      for (const raw of list) {
+        if (!raw || typeof raw !== 'object') continue
+        const id = clip(raw.id, 60)
+        if (!id || seen.has(id)) continue
+        seen.add(id)
+        tasks.push({
+          id,
+          title: clip(raw.title || raw.subject, LIMITS.task),
+          status: ['pending', 'waiting', 'running', 'done'].includes(raw.status) ? raw.status : 'pending',
+          owner: clip(raw.owner, LIMITS.memberName),
+          model: clip(raw.model, 120),
+          dep: Array.isArray(raw.blocked_by) ? clip(raw.blocked_by.join(','), 120) : clip(raw.dep, 120),
+          scope: Array.isArray(raw.write_scopes) ? clip(raw.write_scopes.join(','), 160) : clip(raw.scope, 160)
+        })
+        if (tasks.length >= 80) break
+      }
+      run.tasks = tasks
+      run.updatedAt = stamp()
+      const next = commit({ ...state, runs: state.runs.map((r) => r.id === run.id ? run : r) })
+      return ok(`已同步 ${tasks.length} 条任务快照。`, stateView(next))
+    }
+
+    case 'log_decision': {
+      const run = body.runId ? state.runs.find((r) => r.id === body.runId) : currentRun()
+      const text = clip(body.text, LIMITS.log)
+      if (!text || !run) return fail('需要决策文本与进行中的团队运行。')
+      appendLog(run, text, body.kind === 'user' ? 'user' : 'system')
+      if (body.decision) run.decision = clip(body.decision, 500)
+      const next = commit({ ...state, runs: state.runs.map((r) => r.id === run.id ? run : r) })
+      return ok('已记录编队决策。', stateView(next))
+    }
+
+    case 'intervene': {
+      const run = body.runId ? state.runs.find((r) => r.id === body.runId) : currentRun()
+      const text = clip(body.text, LIMITS.log)
+      if (!text) return fail('缺少干预内容 text。')
+      if (!run) return fail('没有进行中的团队运行，无法记录干预。')
+      appendLog(run, `用户插话：${text}`, 'user')
+      if (body.decision) run.decision = clip(body.decision, 500)
+      const next = commit({ ...state, runs: state.runs.map((r) => r.id === run.id ? run : r) })
+      return ok('干预已记录，将在下一轮注入主 Agent 上下文。', stateView(next))
+    }
+
+    case 'finish_run': {
+      const run = body.runId ? state.runs.find((r) => r.id === body.runId) : currentRun()
+      if (!run) return fail('没有进行中的团队运行。')
+      run.status = body.status === 'stopped' ? 'stopped' : 'done'
+      run.decision = clip(body.summary, 500) || (run.status === 'done' ? '编队完成，运行已归档。' : '团队运行已停止。')
+      appendLog(run, run.decision, 'system')
+      const next = commit({ ...state, runs: state.runs.map((r) => r.id === run.id ? run : r) })
+      return ok(run.decision, stateView(next))
+    }
+
+    case 'update_policy': {
+      const p = { ...state.policy }
+      if (body.maxAgents != null) p.maxAgents = clampInt(body.maxAgents, 1, 32, p.maxAgents)
+      if (body.maxConcurrent != null) p.maxConcurrent = clampInt(body.maxConcurrent, 1, 8, p.maxConcurrent)
+      if (body.budgetK != null) p.budgetK = clampInt(body.budgetK, 5, 1000, p.budgetK)
+      if (body.bindPlaybookByDefault != null) p.bindPlaybookByDefault = body.bindPlaybookByDefault === true
+      if (body.modelTiers && typeof body.modelTiers === 'object') {
+        p.modelTiers = { ...p.modelTiers }
+        for (const k of ['strong', 'standard', 'economy']) {
+          if (body.modelTiers[k] != null) p.modelTiers[k] = clip(body.modelTiers[k], 120) || p.modelTiers[k]
+        }
+      }
+      const next = commit({ ...state, policy: p })
+      return ok('策略已更新。', stateView(next))
+    }
+
+    case 'save_playbook': {
+      const pb = normalizePlaybook(body.playbook, false)
+      if (!pb) return fail('方法论数据无效：需要 id 与 name。')
+      if (BUILTIN_PLAYBOOKS.some((x) => x.id === pb.id)) return fail('内置方法论不可覆盖，请使用新的 id。')
+      const list = state.customPlaybooks.filter((x) => x.id !== pb.id)
+      list.push(pb)
+      const next = commit({ ...state, customPlaybooks: list.slice(0, 20) })
+      return ok(`已保存自定义方法论「${pb.name}」。`, stateView(next))
+    }
+
+    case 'delete_playbook': {
+      const id = clip(body.id, 80)
+      const next = commit({ ...state, customPlaybooks: state.customPlaybooks.filter((x) => x.id !== id) })
+      return ok('已删除自定义方法论。', stateView(next))
+    }
+
+    case 'create_team': {
+      const name = clip(body.name, LIMITS.name)
+      if (!name) return fail('缺少团队名称 name。')
+      if (state.teams.length >= LIMITS.teams) return fail(`团队数量已达上限 ${LIMITS.teams} 支。`)
+      if (state.teams.some((t) => t.name.toLowerCase() === name.toLowerCase())) return fail(`团队名称 "${name}" 已存在。`)
+      let id = slug(body.name)
+      if (state.teams.some((t) => t.id === id)) {
+        let n = 2
+        while (state.teams.some((t) => t.id === `${id}-${n}`)) n++
+        id = `${id}-${n}`
+      }
+      const team = {
+        id,
+        name,
+        description: clip(body.description, LIMITS.description),
+        tags: parseTags(body.tags),
+        color: COLORS.includes(body.color) ? body.color : COLORS[state.teams.length % COLORS.length],
+        instructions: clip(body.instructions, LIMITS.instructions),
+        members: parseMembers(body.members)
+      }
+      const next = commit({ ...state, teams: [...state.teams, team] })
+      return ok(`已新建团队 "${team.name}" (id: ${id})。`, stateView(next))
+    }
+
+    case 'update_team': {
+      const team = findTeam(body.id ?? body.name)
+      if (!team) return fail(`找不到 id 或名称为 "${body.id ?? body.name}" 的团队。`)
+      const patch = { ...team }
+      if (body.name != null) patch.name = clip(body.name, LIMITS.name) || team.name
+      if (body.description != null) patch.description = clip(body.description, LIMITS.description)
+      if (body.members != null) patch.members = parseMembers(body.members)
+      if (body.tags != null) patch.tags = parseTags(body.tags)
+      if (body.color != null && COLORS.includes(body.color)) patch.color = body.color
+      if (body.instructions != null) patch.instructions = clip(body.instructions, LIMITS.instructions)
+      const invalid = validateRoster({ teams: state.teams.map((t) => t.id === team.id ? patch : t) })
+      if (invalid) return fail(invalid)
+      const next = commit({ ...state, teams: state.teams.map((t) => t.id === team.id ? patch : t) })
+      return ok(`已更新团队 "${patch.name}" (id: ${team.id})。`, stateView(next))
+    }
+
+    case 'delete_team': {
+      const team = findTeam(body.id ?? body.name)
+      if (!team) return fail(`找不到 id 或名称为 "${body.id ?? body.name}" 的团队。`)
+      const next = commit({
+        ...state,
+        teams: state.teams.filter((t) => t.id !== team.id),
+        activeTeamIds: state.activeTeamIds.filter((x) => x !== team.id)
+      })
+      return ok(`已删除团队 "${team.name}" (id: ${team.id})。`, stateView(next))
+    }
+
+    case 'activate': {
+      const team = findTeam(body.id ?? body.name)
+      if (!team) return fail(`找不到 id 或名称为 "${body.id ?? body.name}" 的团队。`)
+      const activeTeamIds = state.mode === 'single'
+        ? [team.id]
+        : (state.activeTeamIds.includes(team.id) ? state.activeTeamIds : [...state.activeTeamIds, team.id])
+      const next = commit({ ...state, activeTeamIds })
+      return ok(`已激活团队 "${team.name}"。`, stateView(next))
+    }
+
+    case 'deactivate': {
+      const team = findTeam(body.id ?? body.name)
+      if (!team) return fail(`找不到 id 或名称为 "${body.id ?? body.name}" 的团队。`)
+      const next = commit({ ...state, activeTeamIds: state.activeTeamIds.filter((x) => x !== team.id) })
+      return ok(`已取消激活团队 "${team.id}"。`, stateView(next))
+    }
+
+    case 'set_mode': {
+      if (body.mode !== 'multi' && body.mode !== 'single') return fail('mode 必须是 "single" 或 "multi"。')
+      const activeTeamIds = body.mode === 'single' ? state.activeTeamIds.slice(0, 1) : state.activeTeamIds
+      const next = commit({ ...state, mode: body.mode, activeTeamIds })
+      return ok(`已切换为${body.mode === 'single' ? '单队模式' : '多队协同'}。`, stateView(next))
+    }
+
+    case 'import': {
+      if (!Array.isArray(body.teams)) return fail('导入需要 teams 数组。')
+      const invalid = validateRoster({ teams: body.teams })
+      if (invalid) return fail(`导入失败：${invalid}`)
+      const imported = normalize({
+        version: SCHEMA,
+        mode: body.mode ?? state.mode,
+        activeTeamIds: body.activeTeamIds ?? state.activeTeamIds,
+        updatedAt: state.updatedAt,
+        teams: body.teams,
+        policy: state.policy,
+        constitution: state.constitution,
+        customPlaybooks: state.customPlaybooks,
+        customStandards: state.customStandards,
+        pendingStandards: state.pendingStandards,
+        runs: state.runs
+      })
+      if (!imported) return fail('导入数据格式不正确。')
+      const next = commit(imported)
+      return ok(`已导入 ${next.teams.length} 支团队。`, stateView(next))
+    }
+
+    case 'reset': {
+      if (body.confirm !== true) return fail('恢复默认会清空标准库、方法论与运行记录，请携带 confirm: true 二次确认。')
+      const next = commit(seed())
+      return ok('已恢复默认配置。', stateView(next))
+    }
+
+    default:
+      return fail(`未知 action "${action}"。`)
+  }
+}
+
+async function teamHandler (req, res) {
+  if (!trusted(req)) return json(res, 403, { error: 'forbidden' })
+  if (req.method !== 'POST') return json(res, 405, { error: 'method not allowed' })
+  const body = await readableBody(req, res)
+  if (body === undefined) return
+  if (body === null) return json(res, 400, { error: 'invalid json' })
+  const result = applyTeamAction(body)
+  return json(res, result.ok ? 200 : (result.conflict ? 409 : 400), result)
+}
+
+async function handler (req, res) {
+  if (!trusted(req)) return json(res, 403, { error: 'forbidden' })
+  if (req.method === 'GET') return json(res, 200, stateView())
+  if (req.method !== 'POST') return json(res, 405, { error: 'method not allowed' })
+  const body = await readableBody(req, res)
+  if (body === undefined) return
+  if (body === null) return json(res, 400, { error: 'invalid json' })
+
+  const payload = body && typeof body === 'object' && body.state && typeof body.state === 'object'
+    ? body.state
+    : body
+  if (body && body.baseUpdatedAt != null && body.baseUpdatedAt !== state.updatedAt) {
+    return json(res, 409, { error: 'conflict', message: '配置已在别处更新，请刷新后再编辑。', current: stateView() })
+  }
+  const invalid = validateRoster(payload)
+  if (invalid) return json(res, 400, { error: invalid })
+  const next = commit(payload)
+  if (!next) return json(res, 400, { error: 'invalid state: teams must be an array' })
+  return json(res, 200, stateView(next))
+}
+
+export const name = 'my-teams'
+
+export function apply (ctx) {
+  try { if (!existsSync(dataFile())) save(state) } catch { /* non-fatal */ }
+  ctx.inject(['webServer', 'systemPrompt'], (c) => {
+    // 本地回环路由：按 WebAuthenticationRule 函数先做来源准入，再由 trusted(req) 二次兜底，
+    // 使主 Agent 在 bash 中通过 curl 上报编队状态正常，同时拒绝跨站/非回环请求。
+    c.effect(() => c.webServer.register({ kind: 'exact', path: ROUTE, auth: authRule, handler }))
+    c.effect(() => c.webServer.register({ kind: 'exact', path: ROUTE_TEAM, auth: authRule, handler: teamHandler }))
+    c.effect(() => c.systemPrompt.section({
+      name: SECTION,
+      order: 8500,
+      text: () => sectionText(),
+      interpolate: false
+    }))
+  })
+}

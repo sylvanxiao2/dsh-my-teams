@@ -1,0 +1,33 @@
+{
+  "name": "@local/dsh-my-teams",
+  "version": "3.4.0",
+  "private": true,
+  "type": "module",
+  "description": "星阵 (my-teams): automatic AI team orchestration in conversation without @mentions or team names; industry recognition, confirmed standards library, methodology playbooks, role-card composition and live observability.",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "README.md",
+    "locale/*.json",
+    "icon.svg"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-layout"
+      ]
+    }
+  }
+}

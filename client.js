@@ -1,0 +1,1697 @@
+/* global window, document */
+window.__ModuleLoader__.load({
+  id: '@local/dsh-my-teams',
+  factory (require) {
+    const React = require('react')
+    const h = React.createElement
+    const useState = React.useState
+    const useEffect = React.useEffect
+    const useRef = React.useRef
+
+    const PANEL_ID = 'my-teams'
+    const ROUTE = '/plugins/my-teams/state'
+    const ROUTE_TEAM = '/plugins/my-teams/team'
+    const NS = 'my-teams'
+
+    const ICON_SVG =
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" ' +
+      'stroke="#60708f" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">' +
+      '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/>' +
+      '<circle cx="9" cy="7" r="4"/>' +
+      '<path d="M22 21v-2a4 4 0 0 0-3-3.87"/>' +
+      '<path d="M16 3.13a4 4 0 0 1 0 7.75"/>' +
+      '</svg>'
+    const ICON_URI = 'data:image/svg+xml,' + encodeURIComponent(ICON_SVG)
+
+    function Icon (props) {
+      const edge = typeof props.size === 'number' && props.size > 0 ? props.size : 18
+      return h('img', {
+        src: ICON_URI,
+        alt: '',
+        width: edge,
+        height: edge,
+        'aria-hidden': 'true',
+        style: { display: 'block', width: edge, height: edge }
+      })
+    }
+
+    const zh = {
+      'panel.label': '星阵',
+      'nav.live': '实时编队',
+      'nav.tasks': '任务板',
+      'nav.blueprints': '蓝图与历史',
+      'nav.standards': '标准库',
+      'nav.playbooks': '方法论库',
+      'nav.roster': '静态名册',
+      'nav.settings': '策略设置',
+      'nav.policy': '⚙ 模型与预算',
+      'nav.newTeam': '＋ 新建团队',
+      'back': '返回对话',
+      'refresh': '刷新',
+      'error': '加载失败，请重试'
+    }
+    const en = {
+      'panel.label': 'Star Formation',
+      'nav.live': 'Live Formation',
+      'nav.tasks': 'Task Board',
+      'nav.blueprints': 'Blueprints & History',
+      'nav.standards': 'Standards',
+      'nav.playbooks': 'Playbooks',
+      'nav.roster': 'Static Roster',
+      'nav.settings': 'Policy',
+      'nav.policy': '⚙ Model & Budget',
+      'nav.newTeam': '＋ New Team',
+      'back': 'Back to chat',
+      'refresh': 'Refresh',
+      'error': 'Failed to load, please retry'
+    }
+
+    const CSS = `
+.mt3-wrap{--mt3-line:rgba(128,140,165,.22);--mt3-soft:rgba(128,140,165,.08);--mt3-soft2:rgba(128,140,165,.14);
+  --mt3-blue:#4a86e8;--mt3-violet:#8b6cf0;--mt3-green:#12a67a;--mt3-amber:#e5a028;--mt3-rose:#e5687c;
+  box-sizing:border-box;height:100%;overflow:hidden;padding:0;display:flex;flex-direction:column;color:var(--text-primary,#1f2937);
+  font:13px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif}
+.mt3-wrap *{box-sizing:border-box}
+.mt3-wrap h1{font-size:21px;font-weight:700;letter-spacing:-.02em;margin:0 0 5px}
+.mt3-wrap h2{font-size:14px;font-weight:650;margin:0 0 10px}
+.mt3-wrap h3{font-size:12.5px;font-weight:650;margin:0 0 6px}
+.mt3-wrap p{margin:0}
+.mt3-top{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;margin-bottom:18px}
+.mt3-sub{color:var(--text-secondary,#6b7280);font-size:12px}
+.mt3-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.mt3-tabs{display:flex;gap:4px;border-bottom:1px solid var(--mt3-line);margin-bottom:18px}
+.mt3-tab{border:0;background:transparent;padding:9px 14px;cursor:pointer;font-size:12.5px;font-weight:600;
+  color:var(--text-secondary,#6b7280);border-bottom:2px solid transparent;margin-bottom:-1px}
+.mt3-tab.on{color:var(--mt3-blue);border-bottom-color:var(--mt3-blue)}
+.mt3-card{background:var(--mt3-soft);border:1px solid var(--mt3-line);border-radius:12px;padding:16px;margin-bottom:14px}
+.mt3-card.flat{background:transparent}
+.mt3-btn{border:1px solid var(--mt3-line);background:var(--mt3-soft2);color:inherit;border-radius:8px;
+  padding:7px 12px;font-size:12px;font-weight:600;cursor:pointer;display:inline-flex;align-items:center;gap:6px}
+.mt3-btn:hover{filter:brightness(1.06)}
+.mt3-btn:disabled{opacity:.5;cursor:not-allowed}
+.mt3-btn.primary{background:var(--mt3-blue);border-color:var(--mt3-blue);color:#fff}
+.mt3-btn.ghost{background:transparent}
+.mt3-btn.sm{padding:4px 9px;font-size:11px;border-radius:6px}
+.mt3-btn.danger{color:var(--mt3-rose);border-color:rgba(229,104,124,.35)}
+.mt3-input,.mt3-textarea,.mt3-select{width:100%;border:1px solid var(--mt3-line);border-radius:8px;
+  background:var(--surface-1,rgba(128,140,165,.06));color:inherit;padding:8px 10px;font:inherit;font-size:12.5px;outline:none}
+.mt3-input:focus,.mt3-textarea:focus,.mt3-select:focus{border-color:var(--mt3-blue)}
+.mt3-textarea{resize:vertical;min-height:62px}
+.mt3-grid{display:grid;grid-template-columns:1.45fr 1fr;gap:14px;align-items:start}
+@media(max-width:1080px){.mt3-grid{grid-template-columns:1fr}}
+.mt3-kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:14px}
+.mt3-kpi{background:var(--mt3-soft);border:1px solid var(--mt3-line);border-radius:10px;padding:10px 12px}
+.mt3-kpi b{display:block;font-size:18px;line-height:1.2;margin-bottom:2px}
+.mt3-kpi span{font-size:11px;color:var(--text-secondary,#6b7280)}
+.mt3-lead{border:1px solid var(--mt3-line);border-radius:10px;padding:11px 13px;background:var(--mt3-soft2);margin-bottom:12px}
+.mt3-lead .mt3-tag{background:var(--mt3-blue);color:#fff}
+.mt3-agents{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:10px}
+.mt3-agent{border:1px solid var(--mt3-line);border-radius:10px;padding:11px 12px;background:var(--mt3-soft)}
+.mt3-agent .mt3-head{display:flex;align-items:center;gap:7px;margin-bottom:6px}
+.mt3-dot{width:8px;height:8px;border-radius:50%;flex:none}
+.mt3-name{font-weight:650;font-size:12.5px}
+.mt3-role{font-size:11px;color:var(--text-secondary,#6b7280)}
+.mt3-task{font-size:12px;margin:6px 0 8px;line-height:1.45}
+.mt3-chips{display:flex;flex-wrap:wrap;gap:5px}
+.mt3-tag{font-size:10.5px;font-weight:600;padding:2px 7px;border-radius:5px;background:var(--mt3-soft2);white-space:nowrap}
+.mt3-tag.green{background:rgba(18,166,122,.15);color:var(--mt3-green)}
+.mt3-tag.amber{background:rgba(229,160,40,.16);color:var(--mt3-amber)}
+.mt3-tag.rose{background:rgba(229,104,124,.16);color:var(--mt3-rose)}
+.mt3-tag.violet{background:rgba(139,108,240,.15);color:var(--mt3-violet)}
+.mt3-log{display:flex;flex-direction:column;gap:8px;max-height:260px;overflow:auto}
+.mt3-log-item{display:flex;gap:9px;font-size:12px;align-items:flex-start}
+.mt3-log-time{color:var(--text-secondary,#6b7280);font-size:10.5px;font-variant-numeric:tabular-nums;flex:none;padding-top:2px}
+.mt3-log-dot{width:7px;height:7px;border-radius:50%;background:var(--mt3-blue);flex:none;margin-top:6px}
+.mt3-log-item.user .mt3-log-dot{background:var(--mt3-amber)}
+.mt3-log-item code{background:var(--mt3-soft2);padding:1px 4px;border-radius:4px;font-size:11px}
+.mt3-board{display:flex;flex-direction:column;gap:7px}
+.mt3-taskrow{border:1px solid var(--mt3-line);border-radius:8px;padding:8px 10px;background:var(--mt3-soft)}
+.mt3-taskrow .mt3-row{display:flex;justify-content:space-between;gap:8px;align-items:center}
+.mt3-taskrow .mt3-meta{font-size:10.5px;color:var(--text-secondary,#6b7280);margin-top:4px}
+.mt3-quick{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.mt3-quick button{border:1px solid var(--mt3-line);background:var(--mt3-soft);border-radius:999px;padding:4px 10px;
+  font-size:11px;cursor:pointer;color:inherit}
+.mt3-quick button:hover{border-color:var(--mt3-blue)}
+.mt3-pills{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}
+.mt3-pill{border:1px solid var(--mt3-line);border-radius:999px;padding:5px 11px;font-size:11.5px;cursor:pointer;
+  background:var(--mt3-soft);color:inherit;font-weight:600}
+.mt3-pill.on{background:var(--mt3-blue);color:#fff;border-color:var(--mt3-blue)}
+.mt3-list{list-style:none;padding:0;margin:0;display:flex;flex-direction:column;gap:6px}
+.mt3-list li{font-size:12px;line-height:1.5;padding-left:14px;position:relative}
+.mt3-list li:before{content:"";position:absolute;left:2px;top:7px;width:5px;height:5px;border-radius:50%;background:var(--mt3-blue)}
+.mt3-roleline{border-top:1px solid var(--mt3-line);padding:10px 0}
+.mt3-roleline:first-of-type{border-top:0}
+.mt3-note{font-size:11px;color:var(--text-secondary,#6b7280);margin-top:8px}
+.mt3-modal{position:fixed;inset:0;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;z-index:9999;padding:20px}
+.mt3-modal-box{background:var(--surface-1,#fff);border:1px solid var(--mt3-line);border-radius:14px;max-width:640px;width:100%;
+  max-height:82vh;overflow:auto;padding:18px 20px;color:var(--text-primary,#1f2937)}
+.mt3-pre{white-space:pre-wrap;word-break:break-word;font:11.5px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace;
+  background:var(--mt3-soft);border:1px solid var(--mt3-line);border-radius:8px;padding:12px;max-height:360px;overflow:auto}
+.mt3-err{background:rgba(229,104,124,.12);border:1px solid rgba(229,104,124,.3);color:var(--mt3-rose);
+  border-radius:8px;padding:8px 12px;font-size:12px;margin-bottom:12px}
+.mt3-form{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.mt3-form .full{grid-column:1/-1}
+.mt3-label{display:block;font-size:11px;font-weight:600;color:var(--text-secondary,#6b7280);margin-bottom:4px}
+.mt3-swatches{display:flex;gap:6px}
+.mt3-swatch{width:20px;height:20px;border-radius:50%;cursor:pointer;border:2px solid transparent}
+.mt3-swatch.on{border-color:var(--text-primary,#1f2937)}
+
+/* ---------- prototype layout (mtp-*) ---------- */
+.mt3-wrap{--mtp-bg:var(--surface-1,#fff);--mtp-line:var(--mt3-line);--mtp-text:var(--text-primary,#1f2937);
+  --mtp-text2:var(--text-secondary,#6b7280);--mtp-gray-soft:var(--mt3-soft2);--mtp-accent:#10a37f;
+  --mtp-blue:#2563eb;--mtp-amber:#d97706;--mtp-purple:#7c3aed;--mtp-red:#dc2626;
+  --mtp-green-soft:rgba(16,163,127,.14);--mtp-blue-soft:rgba(37,99,235,.11);--mtp-amber-soft:rgba(217,119,6,.13);
+  --mtp-purple-soft:rgba(124,58,237,.12);--mtp-red-soft:rgba(220,38,38,.11)}
+.mtp-spacer{flex:1}
+.mtp-top{display:flex;align-items:center;gap:10px;padding:12px 22px;border-bottom:1px solid var(--mtp-line);
+  background:var(--mtp-bg);flex-wrap:wrap;flex:0 0 auto}
+.mtp-top h1{font-size:16px;font-weight:650;margin:0;letter-spacing:-.2px}
+.mtp-sub{font-size:12px;color:var(--mtp-text2)}
+.mtp-tabs{display:flex;gap:4px;background:var(--mtp-gray-soft);padding:3px;border-radius:9px;flex-wrap:wrap}
+.mtp-tab{border:0;background:transparent;color:var(--mtp-text2);padding:5px 11px;border-radius:6px;font-size:12px;cursor:pointer;font-weight:600;white-space:nowrap}
+.mtp-tab.on{background:var(--mtp-bg);color:var(--mtp-text);box-shadow:0 1px 2px rgba(0,0,0,.08)}
+.mtp-top .mt3-btn{padding:5px 10px;font-size:11.5px;border-radius:7px}
+.mtp-main{flex:1;display:flex;min-height:0;overflow:hidden}
+.mtp-stage{flex:1;min-width:0;overflow:auto;padding:20px 24px 32px}
+.mtp-inspector{width:328px;flex:0 0 328px;background:var(--mtp-bg);border-left:1px solid var(--mtp-line);
+  display:flex;flex-direction:column;min-height:0}
+.mtp-inspector-head{padding:14px 16px;border-bottom:1px solid var(--mtp-line);display:flex;align-items:center;justify-content:space-between;gap:8px}
+.mtp-inspector-head strong{font-size:13px}
+.mtp-timeline{flex:1;overflow:auto;padding:14px 16px;display:flex;flex-direction:column;gap:12px}
+.mtp-log{position:relative;padding-left:18px}
+.mtp-log:before{content:"";position:absolute;left:5px;top:8px;bottom:-12px;width:1px;background:var(--mtp-line)}
+.mtp-log:last-child:before{display:none}
+.mtp-log:after{content:"";position:absolute;left:1px;top:4px;width:9px;height:9px;border-radius:50%;
+  background:var(--mtp-accent);border:2px solid var(--mtp-bg);box-shadow:0 0 0 1px var(--mtp-accent)}
+.mtp-log.user:after{background:var(--mtp-blue);box-shadow:0 0 0 1px var(--mtp-blue)}
+.mtp-log.warn:after{background:var(--mtp-amber);box-shadow:0 0 0 1px var(--mtp-amber)}
+.mtp-log time{font-size:10px;color:var(--mtp-text2);margin-right:6px;font-variant-numeric:tabular-nums}
+.mtp-log .txt{font-size:12px;line-height:1.55;color:var(--mtp-text2);word-break:break-word}
+.mtp-log .txt b{color:var(--mtp-text);font-weight:600}
+.mtp-log .txt code{background:var(--mtp-gray-soft);border-radius:4px;padding:1px 4px;font-size:11px;font-family:ui-monospace,SFMono-Regular,Consolas,monospace}
+.mtp-intervene{border-top:1px solid var(--mtp-line);padding:12px 14px}
+.mtp-intervene .label{font-size:11px;color:var(--mtp-text2);margin-bottom:7px}
+.mtp-intervene-box{display:flex;gap:6px}
+.mtp-intervene input{flex:1;min-width:0;border:1px solid var(--mtp-line);border-radius:7px;padding:7px 9px;font:inherit;
+  font-size:12px;outline:none;background:transparent;color:inherit}
+.mtp-intervene input:focus{border-color:var(--mtp-blue);box-shadow:0 0 0 3px var(--mtp-blue-soft)}
+.mtp-quick{margin-top:8px;display:flex;gap:6px;flex-wrap:wrap}
+.mtp-chip{font-size:11px;color:var(--mtp-text2);background:var(--mtp-gray-soft);border:1px solid transparent;border-radius:20px;
+  padding:3px 9px;cursor:pointer}
+.mtp-chip:hover:not(:disabled){background:var(--mtp-blue-soft);border-color:rgba(37,99,235,.3);color:var(--mtp-blue)}
+.mtp-chip:disabled,.mtp-intervene input:disabled{opacity:.5;cursor:not-allowed}
+.mtp-goal{background:linear-gradient(135deg,var(--mtp-bg) 0%,rgba(16,163,127,.09) 100%);border:1px solid rgba(16,163,127,.28);
+  border-radius:12px;padding:16px 18px;margin-bottom:16px}
+.mtp-goal-top{display:flex;align-items:flex-start;gap:12px}
+.mtp-goal-icon{width:32px;height:32px;flex:0 0 32px;border-radius:9px;background:var(--mtp-accent);color:#fff;
+  display:grid;place-items:center;font-size:15px}
+.mtp-goal-title{font-size:14px;font-weight:650;margin:0 0 4px;line-height:1.45;word-break:break-word}
+.mtp-goal-desc{color:var(--mtp-text2);font-size:12px;line-height:1.6;word-break:break-word}
+.mtp-pill{display:inline-flex;align-items:center;gap:5px;font-size:11px;padding:2px 8px;border-radius:20px;font-weight:600;
+  white-space:nowrap;background:var(--mtp-gray-soft);color:var(--mtp-text2)}
+.mtp-pill.green{background:var(--mtp-green-soft);color:var(--mtp-accent)}
+.mtp-pill.blue{background:var(--mtp-blue-soft);color:var(--mtp-blue)}
+.mtp-pill.amber{background:var(--mtp-amber-soft);color:var(--mtp-amber)}
+.mtp-pill.purple{background:var(--mtp-purple-soft);color:var(--mtp-purple)}
+.mtp-pill.red{background:var(--mtp-red-soft);color:var(--mtp-red)}
+.mtp-pill.gray{background:var(--mtp-gray-soft);color:var(--mtp-text2)}
+.mtp-dot{width:6px;height:6px;border-radius:50%;background:currentColor;display:inline-block;flex:none}
+.mtp-dot.pulse{animation:mtpPulse 1.4s infinite}
+@keyframes mtpPulse{0%,100%{opacity:1}50%{opacity:.25}}
+.mtp-metrics{display:grid;grid-template-columns:repeat(5,1fr);gap:10px;margin-bottom:16px}
+.mtp-metric{background:var(--mtp-bg);border:1px solid var(--mtp-line);border-radius:10px;padding:11px 14px}
+.mtp-metric .k{font-size:11px;color:var(--mtp-text2);margin-bottom:5px}
+.mtp-metric .v{font-size:18px;font-weight:700;letter-spacing:-.4px;font-variant-numeric:tabular-nums;line-height:1.25}
+.mtp-metric .v small{font-size:11px;color:var(--mtp-text2);font-weight:500;margin-left:3px}
+.mtp-metric .bar{height:3px;background:var(--mtp-gray-soft);border-radius:3px;margin-top:7px;overflow:hidden}
+.mtp-metric .bar i{display:block;height:100%;background:var(--mtp-blue);border-radius:3px}
+.mtp-sec{display:flex;align-items:center;gap:8px;margin:18px 0 10px;flex-wrap:wrap}
+.mtp-sec h2{font-size:13px;margin:0;font-weight:650}
+.mtp-note{font-size:11px;color:var(--mtp-text2);line-height:1.5}
+.mtp-lead{background:var(--mtp-bg);border:1px solid rgba(37,99,235,.3);border-radius:12px;padding:14px 16px;
+  box-shadow:0 1px 2px rgba(16,24,40,.04),0 4px 16px rgba(16,24,40,.04);margin-bottom:12px}
+.mtp-lead-row{display:flex;align-items:center;gap:11px;flex-wrap:wrap}
+.mtp-lead-avatar{width:34px;height:34px;border-radius:10px;background:var(--mtp-blue);color:#fff;display:grid;place-items:center;
+  font-size:14px;font-weight:700;flex:none}
+.mtp-lead-name{font-weight:650;font-size:13px}
+.mtp-lead-role{font-size:11px;color:var(--mtp-text2);margin-top:2px}
+.mtp-lead-decision{margin-top:11px;padding:9px 12px;background:var(--mtp-blue-soft);border-radius:8px;font-size:12px;
+  color:var(--mtp-text);line-height:1.55;word-break:break-word}
+.mtp-lead-decision b{font-weight:650}
+.mtp-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.mtp-agent{background:var(--mtp-bg);border:1px solid var(--mtp-line);border-radius:12px;padding:14px 15px;
+  box-shadow:0 1px 2px rgba(16,24,40,.04),0 4px 16px rgba(16,24,40,.04);transition:.18s;min-width:0}
+.mtp-agent:hover{border-color:rgba(37,99,235,.35);box-shadow:0 4px 18px rgba(16,24,40,.08)}
+.mtp-agent-top{display:flex;align-items:center;gap:10px}
+.mtp-avatar{width:32px;height:32px;flex:0 0 32px;border-radius:9px;display:grid;place-items:center;font-size:13px;font-weight:700;color:#fff}
+.mtp-agent-name{font-weight:650;font-size:13px;word-break:break-all}
+.mtp-agent-role{font-size:11px;color:var(--mtp-text2);margin-top:2px}
+.mtp-agent-task{margin:11px 0;background:var(--mtp-gray-soft);border-radius:8px;padding:8px 10px}
+.mtp-agent-task .l{display:flex;justify-content:space-between;gap:8px;font-size:10.5px;color:var(--mtp-text2);margin-bottom:3px}
+.mtp-agent-task .t{font-size:12px;font-weight:600;line-height:1.45;word-break:break-word}
+.mtp-agent-meta{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.mtp-model{display:inline-flex;align-items:center;gap:5px;font-size:11px;color:var(--mtp-text2);word-break:break-all}
+.mtp-tier{font-size:10px;font-weight:700;padding:1px 5px;border-radius:4px;background:var(--mtp-gray-soft);color:var(--mtp-text2);white-space:nowrap}
+.mtp-tier.strong{background:var(--mtp-purple-soft);color:var(--mtp-purple)}
+.mtp-tier.standard{background:var(--mtp-blue-soft);color:var(--mtp-blue)}
+.mtp-tier.economy{background:var(--mtp-green-soft);color:var(--mtp-accent)}
+.mtp-progress{height:4px;background:var(--mtp-gray-soft);border-radius:4px;overflow:hidden;margin:10px 0 8px}
+.mtp-progress i{display:block;height:100%;border-radius:4px;background:var(--mtp-blue);transition:width .4s}
+.mtp-progress i.green{background:var(--mtp-accent)}
+.mtp-progress i.amber{background:var(--mtp-amber)}
+.mtp-progress i.gray{background:var(--mtp-text2)}
+.mtp-agent-foot{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--mtp-text2);flex-wrap:wrap}
+.mtp-agent-foot code{background:var(--mtp-gray-soft);padding:1px 5px;border-radius:4px;font-size:10.5px;word-break:break-all}
+.mtp-link{border:0;background:transparent;color:var(--mtp-blue);font-size:11px;cursor:pointer;font-weight:600;padding:0;margin-left:auto}
+.mtp-empty{grid-column:1/-1;text-align:center;padding:30px 16px;border:1px dashed var(--mtp-line);border-radius:12px;color:var(--mtp-text2);font-size:12px}
+.mtp-empty .big{font-size:24px;margin-bottom:6px}
+.mtp-panel{background:var(--mtp-bg);border:1px solid var(--mtp-line);border-radius:12px;overflow:auto}
+.mtp-table{width:100%;border-collapse:collapse;font-size:12px}
+.mtp-table th{text-align:left;font-size:11px;color:var(--mtp-text2);font-weight:600;padding:10px 14px;border-bottom:1px solid var(--mtp-line);
+  background:var(--mtp-gray-soft);white-space:nowrap}
+.mtp-table td{padding:10px 14px;border-bottom:1px solid var(--mtp-line);vertical-align:top;line-height:1.5}
+.mtp-table tr:last-child td{border-bottom:0}
+.mtp-table code{background:var(--mtp-gray-soft);padding:1px 5px;border-radius:4px;font-size:11px;word-break:break-all}
+.mtp-blueprints{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px}
+.mtp-bp{background:var(--mtp-bg);border:1px solid var(--mtp-line);border-radius:12px;padding:14px 16px;display:flex;flex-direction:column;gap:8px;min-width:0}
+.mtp-bp h3{font-size:13px;margin:0;font-weight:650}
+.mtp-bp p{font-size:12px;color:var(--mtp-text2);line-height:1.55;margin:0}
+.mtp-roles{display:flex;flex-wrap:wrap;gap:5px}
+.mtp-role{font-size:10.5px;background:var(--mtp-gray-soft);border-radius:5px;padding:2px 6px;color:var(--mtp-text2)}
+.mtp-bp .mt3-btn{align-self:flex-start;margin-top:auto}
+.mtp-history-row{display:flex;align-items:center;gap:12px;padding:12px 16px;border-bottom:1px solid var(--mtp-line);flex-wrap:wrap}
+.mtp-history-row:last-child{border-bottom:0}
+.mtp-history-row .title{font-size:12.5px;font-weight:650;line-height:1.45;word-break:break-word}
+.mtp-history-row .meta{font-size:11px;color:var(--mtp-text2);margin-top:3px}
+.mtp-modal-mask{position:fixed;inset:0;background:rgba(15,23,42,.45);display:flex;align-items:center;justify-content:center;z-index:9999;padding:20px}
+.mtp-modal{background:var(--mtp-bg);border:1px solid var(--mtp-line);border-radius:14px;max-width:680px;width:100%;max-height:86vh;overflow:auto;
+  padding:18px 20px;color:var(--mtp-text);box-shadow:0 20px 50px rgba(0,0,0,.25)}
+.mtp-modal h3{font-size:15px;margin:0 0 4px;font-weight:650}
+.mtp-modal .desc{font-size:12px;color:var(--mtp-text2);margin:0 0 14px;line-height:1.55}
+.mtp-field{margin-bottom:14px}
+.mtp-field>label{display:block;font-size:11px;font-weight:650;color:var(--mtp-text2);margin-bottom:6px}
+.mtp-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px;line-height:1.6}
+.mtp-row input[type=number],.mtp-row input[type=text]{border:1px solid var(--mtp-line);border-radius:7px;padding:6px 8px;font:inherit;
+  font-size:12px;background:transparent;color:inherit;outline:none;width:78px}
+.mtp-row input:focus{border-color:var(--mtp-blue)}
+.mtp-hint{font-size:11px;color:var(--mtp-text2);margin-top:6px;line-height:1.5}
+.mtp-tier-row{display:flex;align-items:center;gap:10px;margin-bottom:8px}
+.mtp-tier-row .name{width:72px;font-size:12px;color:var(--mtp-text2);flex:none}
+.mtp-tier-row input{flex:1;min-width:0;border:1px solid var(--mtp-line);border-radius:7px;padding:7px 9px;font:inherit;font-size:12px;
+  background:transparent;color:inherit;outline:none}
+.mtp-tier-row input:focus{border-color:var(--mtp-blue)}
+.mtp-modal-foot{display:flex;justify-content:flex-end;gap:8px;margin-top:18px;flex-wrap:wrap}
+.mtp-kv{display:flex;gap:8px;font-size:12px;line-height:1.7;padding:3px 0;flex-wrap:wrap}
+.mtp-kv .k{color:var(--mtp-text2);flex:0 0 72px}
+.mtp-kv .v{flex:1;min-width:0;word-break:break-word}
+@media(max-width:1180px){.mtp-metrics{grid-template-columns:repeat(3,1fr)}}
+@media(max-width:980px){
+  .mtp-main{flex-direction:column}
+  .mtp-inspector{width:auto;flex:0 0 auto;max-height:320px;border-left:0;border-top:1px solid var(--mtp-line)}
+  .mtp-grid{grid-template-columns:1fr}
+}
+@media(max-width:680px){.mtp-metrics{grid-template-columns:repeat(2,1fr)}}
+`
+
+    function ensureStyle () {
+      if (typeof document === 'undefined' || !document.head) return
+      let el = document.getElementById('mt3-style')
+      if (!el) {
+        el = document.createElement('style')
+        el.id = 'mt3-style'
+        document.head.appendChild(el)
+      }
+      if (el.textContent !== CSS) el.textContent = CSS
+    }
+
+    const ACCENTS = {
+      blue: '#4a86e8', violet: '#8b6cf0', emerald: '#12a67a',
+      amber: '#e5a028', rose: '#e5687c', cyan: '#28b6c8'
+    }
+    const COLORS = Object.keys(ACCENTS)
+    const QUICK = [
+      '做一个面向欧盟用户的健康数据 App，识别适用标准并动态编队',
+      '做一个 AI 客服产品，包含评测与兜底方案',
+      '修复插件升级后加载失败的问题并补充测试',
+      '调研国内 AI 编程助手市场并输出 MRD'
+    ]
+    const STATUS_LABEL = {
+      planning: '规划中', running: '进行中', waiting: '等待依赖', done: '已完成', stopped: '已停止'
+    }
+    const TASK_LABEL = { pending: '待开始', waiting: '等待', running: '进行中', done: '已完成' }
+    const TIER_LABEL = { strong: '强推理', standard: '标准', economy: '经济' }
+    const AGENT_COLORS = ['#10a37f', '#7c3aed', '#2563eb', '#d97706', '#dc2626', '#0891b2', '#db2777', '#65a30d']
+
+    function nowTime () {
+      const d = new Date()
+      return d.toTimeString().slice(0, 8)
+    }
+
+    function parseTokenK (tokens) {
+      const s = String(tokens == null ? '' : tokens).trim().toLowerCase().replace(/,/g, '')
+      if (!s) return 0
+      const m = s.match(/([\d.]+)\s*(k|m)?/)
+      if (!m) return 0
+      let n = parseFloat(m[1]) || 0
+      if (m[2] === 'm') n *= 1000
+      else if (!m[2] && n > 1000) n = n / 1000
+      return n
+    }
+
+    function formatTokens (tokens) {
+      const s = String(tokens == null ? '' : tokens).trim()
+      if (!s) return '0 tok'
+      return /tok/i.test(s) ? s : s + ' tok'
+    }
+
+    function agentTime (a) {
+      if (a && a.time) return a.time
+      if (a && a.updatedAt) return String(a.updatedAt).slice(11, 19) || '—'
+      return '—'
+    }
+
+    function tierOf (a) {
+      if (a && ['strong', 'standard', 'economy'].includes(a.tier)) return a.tier
+      const eff = String((a && a.effort) || '').toLowerCase()
+      if (eff.includes('high') || eff.includes('max')) return 'strong'
+      if (eff.includes('low') || eff.includes('minimal')) return 'economy'
+      if (eff.includes('medium')) return 'standard'
+      const m = String((a && a.model) || '').toLowerCase()
+      if (m.includes('reasoner') || m.includes('opus')) return 'strong'
+      if (m.includes('mini') || m.includes('flash') || m.includes('haiku')) return 'economy'
+      return 'standard'
+    }
+
+    function agentIcon (a) {
+      if (a && a.icon) return a.icon
+      const role = String((a && a.role) || '')
+      const table = [
+        ['安全', '安'], ['需求', '需'], ['分析', '析'], ['架构', '架'], ['设计', '设'], ['代码', '码'], ['实现', '码'],
+        ['开发', '码'], ['测试', '测'], ['验收', '验'], ['调研', '研'], ['评审', '评'], ['文档', '文'], ['运营', '运'],
+        ['数据', '数'], ['发布', '发'], ['监控', '监'], ['故障', '故'], ['增长', '增'], ['内容', '内'], ['用户', '用']
+      ]
+      for (const [k, v] of table) if (role.includes(k)) return v
+      const name = String((a && a.name) || 'A').trim()
+      return name ? name[0].toUpperCase() : 'A'
+    }
+
+    function pctOf (a) {
+      if (a && typeof a.pct === 'number') return Math.max(0, Math.min(100, a.pct))
+      const st = a && a.status
+      if (st === 'done') return 100
+      if (st === 'running') return 60
+      if (st === 'planning') return 20
+      return 0
+    }
+
+    function agentStatusInfo (status) {
+      switch (status) {
+        case 'done': return { cls: 'green', text: '✓ 已完成', pulse: false }
+        case 'running': return { cls: 'blue', text: '运行中', pulse: true }
+        case 'waiting': return { cls: 'amber', text: '等待依赖', pulse: false }
+        case 'planning': return { cls: 'purple', text: '规划中', pulse: true }
+        case 'stopped': return { cls: 'gray', text: '已停止', pulse: false }
+        default: return { cls: 'gray', text: status || '未知', pulse: false }
+      }
+    }
+
+    function taskStatusPill (status) {
+      const map = {
+        done: ['green', '已完成', false],
+        running: ['blue', '运行中', true],
+        pending: ['gray', '待处理', false],
+        waiting: ['amber', '等待依赖', false]
+      }
+      const info = map[status] || ['gray', status || '未知', false]
+      return h('span', { className: 'mtp-pill ' + info[0] },
+        info[2] && h('span', { className: 'mtp-dot pulse' }),
+        info[1]
+      )
+    }
+
+    function runStatusPill (status) {
+      const map = {
+        running: ['green', '执行中', true],
+        done: ['green', '✓ 已完成', false],
+        stopped: ['amber', '已停止', false]
+      }
+      const info = map[status] || ['gray', status || '未知', false]
+      return h('span', { className: 'mtp-pill ' + info[0] },
+        info[2] && h('span', { className: 'mtp-dot pulse' }),
+        info[1]
+      )
+    }
+
+    function formatDateTime (iso) {
+      if (!iso) return '—'
+      return String(iso).slice(0, 16).replace('T', ' ')
+    }
+
+    function totalTokensK (agents) {
+      return (Array.isArray(agents) ? agents : []).reduce((s, a) => s + parseTokenK(a && a.tokens), 0)
+    }
+
+    const DEMO_AGENTS = {
+      analyst: { name: 'analyst', role: '需求梳理', task: 'T1 · 梳理验收标准与边界条件', model: 'deepseek-chat', effort: 'low', status: 'done', tokens: '3.2k', time: '42s', scopes: '—', icon: '需', pct: 100 },
+      architect: { name: 'architect', role: '架构设计', task: 'T2 · 设计编排层、投影契约与插件结构', model: 'deepseek-reasoner', effort: 'high', status: 'done', tokens: '6.8k', time: '1m 18s', scopes: '—', icon: '架', pct: 100 },
+      coder: { name: 'coder', role: '代码实现', task: 'T3 · 实现 Host 编排服务与 Client 实时面板', model: 'deepseek-reasoner', effort: 'high', status: 'running', tokens: '11.4k', time: '2m 05s', scopes: 'index.js, client.js', icon: '码', pct: 68 },
+      qa: { name: 'qa', role: '测试验收', task: 'T5 · 联调与自动化回归测试', model: 'deepseek-chat', effort: 'medium', status: 'waiting', tokens: '0', time: '—', scopes: 'tests/*', icon: '测', pct: 0 }
+    }
+
+    const DEMO_TASKS = [
+      { id: 'T1', title: '梳理验收标准与边界条件', status: 'pending', owner: 'analyst', model: 'deepseek-chat · low', dep: '—', scope: '—' },
+      { id: 'T2', title: '设计编排层、投影契约与插件结构', status: 'pending', owner: 'architect', model: 'deepseek-reasoner · high', dep: 'T1', scope: '—' },
+      { id: 'T3', title: '实现 Host 编排服务与 Client 实时面板', status: 'pending', owner: 'coder', model: 'deepseek-reasoner · high', dep: 'T2', scope: 'index.js, client.js' },
+      { id: 'T4', title: '策略注入与共享任务板打通', status: 'pending', owner: 'coder', model: 'deepseek-reasoner · high', dep: 'T2', scope: 'index.js' },
+      { id: 'T5', title: '联调与自动化回归测试', status: 'waiting', owner: 'qa', model: 'deepseek-chat · medium', dep: 'T3, T4', scope: 'tests/*' }
+    ]
+
+    const DEMO_STEPS = [
+      { log: '主 Agent 拆解目标为 5 项任务，决定采用 <b>星形编队</b>（最多 4 个并行子 Agent）。', decision: '拆解出 5 项任务，准备按依赖与任务类型实时创建子 Agent。' },
+      { log: '实时创建 <code>analyst</code>（需求梳理）→ 分配 <b>deepseek-chat · low</b> 经济档。', add: 'analyst', decision: '需求梳理无需强推理，创建 analyst 并使用经济档模型。' },
+      { log: '实时创建 <code>architect</code>（架构设计）→ 分配 <b>deepseek-reasoner · high</b> 强推理档。', add: 'architect', decision: '架构决策影响全局，创建 architect 并分配强推理档。' },
+      { log: '实时创建 <code>coder</code>（Host/Client 实现）→ 分配 <b>deepseek-reasoner · high</b>；限定写范围 <code>index.js, client.js</code>。', add: 'coder', decision: '创建 coder 承担实现，通过 write_scopes 避免与其他成员写冲突。' },
+      { log: '<code>analyst</code> 完成任务 T1，主 Agent 验收通过；创建 <code>qa</code>（联调验收）依赖 coder。', add: 'qa', done: 'analyst', decision: '验收 T1 后增补 qa，等待 coder 产出后开始联调。' },
+      { log: '<code>architect</code> 完成任务 T2，输出编队策略与投影契约；<code>coder</code> 进入执行。', done: 'architect', decision: '架构已定稿，主 Agent 将契约同步给 coder，进入实现阶段。' },
+      { log: '全部任务完成，主 Agent 汇总产出并归档本次编队决策与用量。', finish: true, decision: '5/5 任务已验收，运行报告已归档为可复用模板。', decisionLabel: '编队完成' }
+    ]
+
+    const DEMO_GOAL = '重新设计「星阵」插件，并给出可运行版本'
+    const DEMO_DESC = '主 Agent 已拆解为 5 项任务，按任务并行度实时创建子 Agent；规划与实现使用强推理档位，验证与文档使用经济档位。'
+
+    function demoBaseTasks () {
+      return DEMO_TASKS.map((t) => Object.assign({}, t))
+    }
+
+    function demoStart () {
+      return {
+        goal: DEMO_GOAL,
+        desc: DEMO_DESC,
+        status: 'running',
+        decision: '等待开始演示。点击「播放编队演示」，观察主 Agent 如何按任务动态创建子 Agent 并分配模型。',
+        decisionLabel: '当前决策',
+        agents: {},
+        tasks: demoBaseTasks(),
+        logs: [{ time: nowTime(), text: '创建团队运行 <b>「重新设计星阵插件」</b>，Team 模式已开启。', kind: 'system' }],
+        idx: 0,
+        playing: false,
+        paused: false,
+        snapshot: false
+      }
+    }
+
+    function demoSnapshot () {
+      const agents = {}
+      Object.keys(DEMO_AGENTS).forEach((k) => { agents[k] = Object.assign({}, DEMO_AGENTS[k]) })
+      const tasks = demoBaseTasks()
+      tasks[0].status = 'done'
+      tasks[1].status = 'done'
+      tasks[2].status = 'running'
+      const logs = [{ time: nowTime(), text: '创建团队运行 <b>「重新设计星阵插件」</b>，Team 模式已开启。', kind: 'system' }]
+      for (let i = 0; i < 6; i++) logs.push({ time: nowTime(), text: DEMO_STEPS[i].log, kind: 'system' })
+      return {
+        goal: DEMO_GOAL,
+        desc: DEMO_DESC,
+        status: 'running',
+        decision: DEMO_STEPS[5].decision,
+        decisionLabel: '当前决策',
+        agents,
+        tasks,
+        logs,
+        idx: 6,
+        playing: false,
+        paused: true,
+        snapshot: true
+      }
+    }
+
+    function demoAdvance (prev) {
+      if (!prev || prev.idx >= DEMO_STEPS.length) return prev ? Object.assign({}, prev, { playing: false, paused: true }) : prev
+      const s = DEMO_STEPS[prev.idx]
+      const agents = {}
+      Object.keys(prev.agents || {}).forEach((k) => { agents[k] = Object.assign({}, prev.agents[k]) })
+      const tasks = (prev.tasks || []).map((t) => Object.assign({}, t))
+      const setTask = (id, patch) => { const t = tasks.find((x) => x.id === id); if (t) Object.assign(t, patch) }
+      if (s.add && !agents[s.add] && DEMO_AGENTS[s.add]) {
+        const base = Object.assign({}, DEMO_AGENTS[s.add])
+        if (s.add === 'analyst') { base.status = 'running'; base.pct = 30; base.tokens = '1.1k'; base.time = '12s'; setTask('T1', { status: 'running' }) }
+        else if (s.add === 'architect') { base.status = 'running'; base.pct = 20; base.tokens = '2.4k'; base.time = '35s'; setTask('T2', { status: 'running' }) }
+        else if (s.add === 'coder') { base.status = 'running'; base.pct = 20; base.tokens = '4.6k'; base.time = '1m 02s'; setTask('T3', { status: 'running' }) }
+        else if (s.add === 'qa') { base.status = 'waiting'; base.pct = 0; base.tokens = '0'; base.time = '—' }
+        agents[s.add] = base
+      }
+      if (s.done && agents[s.done]) {
+        agents[s.done] = Object.assign({}, agents[s.done], { status: 'done', pct: 100 })
+        if (s.done === 'analyst') setTask('T1', { status: 'done' })
+        if (s.done === 'architect') {
+          setTask('T2', { status: 'done' })
+          if (agents.coder) agents.coder = Object.assign({}, agents.coder, { status: 'running', pct: 68, tokens: '11.4k', time: '2m 05s' })
+        }
+      }
+      if (s.finish) {
+        Object.keys(agents).forEach((k) => { agents[k] = Object.assign({}, agents[k], { status: 'done', pct: 100 }) })
+        tasks.forEach((t) => { t.status = 'done' })
+      }
+      const logs = (prev.logs || []).concat([{ time: nowTime(), text: s.log, kind: 'system' }])
+      return Object.assign({}, prev, {
+        idx: prev.idx + 1,
+        agents,
+        tasks,
+        logs,
+        decision: s.decision,
+        decisionLabel: s.decisionLabel || '当前决策',
+        status: s.finish ? 'done' : prev.status,
+        playing: s.finish ? false : prev.playing,
+        paused: s.finish ? true : prev.paused,
+        snapshot: false
+      })
+    }
+
+    function demoIntervene (prev, text) {
+      if (!prev || !String(text || '').trim()) return prev
+      const t = String(text).trim()
+      const logs = (prev.logs || []).concat([{ time: nowTime(), text: '用户插话：' + t, kind: 'user' }])
+      const agents = {}
+      Object.keys(prev.agents || {}).forEach((k) => { agents[k] = Object.assign({}, prev.agents[k]) })
+      const tasks = (prev.tasks || []).map((x) => Object.assign({}, x))
+      const push = (txt) => logs.push({ time: nowTime(), text: txt, kind: 'system' })
+      const setTask = (id, patch) => { const x = tasks.find((y) => y.id === id); if (x) Object.assign(x, patch) }
+      let decision = prev.decision
+      let decisionLabel = prev.decisionLabel || '当前决策'
+      let playing = prev.playing
+      let paused = prev.paused
+      if (t.includes('经济') || t.includes('便宜')) {
+        if (agents.qa) agents.qa = Object.assign({}, agents.qa, { model: 'deepseek-chat', effort: 'low' })
+        setTask('T5', { model: 'deepseek-chat · low' })
+        push('主 Agent 响应：将 <code>qa</code> 的模型调整为 <b>deepseek-chat · low</b>（经济档），任务 T5 同步更新。')
+        decision = '已按用户要求将 qa 切换为经济档模型，其余编队不变。'
+      } else if (t.includes('安全')) {
+        if (!agents.security) {
+          agents.security = { name: 'security', role: '安全审查', task: 'T6 · 审查插件权限与输入安全', model: 'deepseek-reasoner', effort: 'high', status: 'running', tokens: '1.4k', time: '18s', scopes: 'index.js', icon: '安', pct: 25 }
+          tasks.push({ id: 'T6', title: '审查插件权限与输入安全', status: 'running', owner: 'security', model: 'deepseek-reasoner · high', dep: 'T3', scope: 'index.js' })
+          push('主 Agent 响应：实时增补 <code>security</code>（安全审查），分配 <b>deepseek-reasoner · high</b> 与新任务 T6。')
+          decision = '响应用户插话，实时扩编 1 名安全审查 Agent。'
+        } else push('主 Agent 响应：安全审查 Agent 已在编队中，无需重复创建。')
+      } else if (t.includes('暂停')) {
+        playing = false
+        paused = true
+        push('主 Agent 响应：暂停新增子 Agent，现有成员继续执行。')
+        decision = '已暂停扩编，现有成员继续执行。'
+      } else {
+        push('主 Agent 已收到插话，将结合当前编队状态在下一步决策中处理。')
+      }
+      return Object.assign({}, prev, { agents, tasks, logs, decision, decisionLabel, playing, paused, snapshot: false })
+    }
+
+    function statusTag (status) {
+      const cls = status === 'done' ? 'green' : status === 'running' ? '' : status === 'waiting' ? 'amber' : status === 'stopped' ? 'rose' : 'violet'
+      return h('span', { className: 'mt3-tag ' + cls }, STATUS_LABEL[status] || status || '进行中')
+    }
+
+    // 仅把受控的 <code>…</code> / <b>…</b> 标签还原为 React 元素，其余一律按纯文本渲染，避免 innerHTML 注入。
+    function richText (text) {
+      const src = String(text || '')
+      const out = []
+      const re = /<code>([\s\S]*?)<\/code>|<b>([\s\S]*?)<\/b>/g
+      let last = 0
+      let m
+      let k = 0
+      while ((m = re.exec(src)) !== null) {
+        if (m.index > last) out.push(src.slice(last, m.index))
+        if (m[1] !== undefined) out.push(h('code', { key: 'c' + k++ }, m[1]))
+        else out.push(h('b', { key: 'b' + k++ }, m[2]))
+        last = re.lastIndex
+      }
+      if (last < src.length) out.push(src.slice(last))
+      return out.length ? out : src
+    }
+
+    function Panel (props) {
+      const t = props.t || ((k) => zh[k] || k)
+      const backToConversation = props.backToConversation || (() => {})
+      const [data, setData] = useState(null)
+      const [tab, setTab] = useState('live')
+      const [busy, setBusy] = useState(false)
+      const [error, setError] = useState('')
+      const [goal, setGoal] = useState('')
+      const [match, setMatch] = useState(null)
+      const [standardMatch, setStandardMatch] = useState(null)
+      const [standardIndustry, setStandardIndustry] = useState('')
+      const [chosenPb, setChosenPb] = useState(null)
+      const [intervene, setIntervene] = useState('')
+      const [pbId, setPbId] = useState('ai-product-design')
+      const [modal, setModal] = useState(null)
+      const [policy, setPolicy] = useState(null)
+      const [showConstitution, setShowConstitution] = useState(true)
+      const [copied, setCopied] = useState('')
+      const [rosterEditor, setRosterEditor] = useState(null)
+      const [demo, setDemo] = useState(null)
+      const [newTeamOpen, setNewTeamOpen] = useState(false)
+      const [newPb, setNewPb] = useState('auto')
+      const [policyOpen, setPolicyOpen] = useState(false)
+      const [reportRun, setReportRun] = useState(null)
+      const [agentModal, setAgentModal] = useState(null)
+      const importRef = useRef(null)
+      const pendingRef = useRef(0)
+      const policyRevRef = useRef('')
+      const demoTouchedRef = useRef(false)
+      const autoDemoRef = useRef(null)
+      const timelineRef = useRef(null)
+      if (!autoDemoRef.current) autoDemoRef.current = demoSnapshot()
+
+      useEffect(() => { ensureStyle() }, [])
+
+      function load () {
+        return fetch(ROUTE, { cache: 'no-store' })
+          .then((r) => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json() })
+          .then((d) => {
+            setData(d)
+            if (d.updatedAt !== policyRevRef.current) setPolicy(d.policy)
+            setError('')
+            return d
+          })
+          .catch((e) => setError(t('error') + ': ' + e.message))
+      }
+
+      useEffect(() => {
+        load()
+        const timer = setInterval(() => {
+          load()
+        }, 2500)
+        return () => clearInterval(timer)
+      }, [!!(data && data.runs && data.runs.some((r) => r.status === 'running'))])
+
+      function api (action, extra) {
+        pendingRef.current += 1
+        setBusy(true)
+        setError('')
+        return fetch(ROUTE_TEAM, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(Object.assign({ action, baseUpdatedAt: data && data.updatedAt }, extra || {}))
+        }).then((r) => r.json()).then((res) => {
+          if (res && res.state) {
+            setData(res.state)
+            if (action === 'update_policy' || action === 'reset' || action === 'import') {
+              policyRevRef.current = res.state.updatedAt
+              setPolicy(res.state.policy)
+            }
+          }
+          if (res && !res.ok) setError(res.message || '操作失败')
+          else if (res && res.message) setCopied(res.message)
+          return res
+        }).catch((e) => { setError('请求失败: ' + e.message); return null })
+          .finally(() => {
+            pendingRef.current = Math.max(0, pendingRef.current - 1)
+            setBusy(pendingRef.current > 0)
+          })
+      }
+
+      function copy (text, label) {
+        return Promise.resolve(navigator.clipboard && navigator.clipboard.writeText(text))
+          .then(() => {
+          setCopied(label || '已复制到剪贴板')
+          setTimeout(() => setCopied(''), 2200)
+          })
+          .catch((e) => setError('复制失败：' + e.message))
+      }
+
+      const playbooks = (data && data.playbooks) || []
+      const constitution = (data && data.constitution) || []
+      const runs = (data && data.runs) || []
+      const active = runs.find((r) => r.status === 'running') || runs[0] || null
+      const p = (data && data.policy) || policy || { maxAgents: 8, maxConcurrent: 4, budgetK: 100, modelTiers: {} }
+      const currentPb = playbooks.find((x) => x.id === pbId) || playbooks[0]
+      const viewIsDemo = !!demo || (!runs.length && !demoTouchedRef.current)
+      const view = demo || (runs.length ? null : autoDemoRef.current)
+      const agentList = view ? (viewIsDemo ? Object.values(view.agents || {}) : (view.agents || [])) : []
+      const taskList = view ? (view.tasks || []) : []
+      const logList = view ? (view.logs || []) : []
+      const viewStatus = view ? view.status : 'idle'
+      const doneTasks = taskList.filter((x) => x.status === 'done').length
+      const totalK = agentList.reduce((s, a) => s + parseTokenK(a && a.tokens), 0)
+      const budgetK = Math.max(1, Number(p.budgetK) || 100)
+      const budgetPct = Math.min(100, Math.round(totalK / budgetK * 100))
+      const tierCount = new Set(agentList.map((a) => tierOf(a))).size
+      const canIntervene = viewIsDemo || !!(active && active.status === 'running')
+
+      useEffect(() => {
+        if (!demo || !demo.playing) return undefined
+        const timer = setInterval(() => {
+          setDemo((prev) => (prev && prev.playing ? demoAdvance(prev) : prev))
+        }, 1450)
+        return () => clearInterval(timer)
+      }, [demo && demo.playing])
+
+      useEffect(() => {
+        const el = timelineRef.current
+        if (el) el.scrollTop = el.scrollHeight
+      }, [logList.length, viewIsDemo])
+
+      function playDemo () {
+        demoTouchedRef.current = true
+        setDemo((prev) => {
+          if (prev && !prev.snapshot && prev.idx < DEMO_STEPS.length && !prev.playing) {
+            return Object.assign({}, prev, { playing: true, paused: false })
+          }
+          return Object.assign({}, demoStart(), { playing: true, paused: false })
+        })
+      }
+
+      function pauseDemo () {
+        demoTouchedRef.current = true
+        setDemo((prev) => (prev ? Object.assign({}, prev, { playing: false, paused: true, snapshot: false }) : prev))
+      }
+
+      function resetDemo () {
+        setError('')
+        setIntervene('')
+        if (runs.length) {
+          setDemo(null)
+          load()
+        } else {
+          setDemo(Object.assign({}, demoSnapshot(), { paused: true, playing: false }))
+        }
+      }
+
+      function doIntervene (textArg) {
+        const text = String(textArg !== undefined ? textArg : intervene).trim()
+        if (!text) return
+        if (viewIsDemo) {
+          const base = demo || autoDemoRef.current
+          setDemo(demoIntervene(base, text))
+          setIntervene('')
+          return
+        }
+        if (!active || active.status !== 'running') {
+          setError('当前没有进行中的团队运行，无法发送干预。')
+          return
+        }
+        api('intervene', { text, runId: active.id }).then((r) => { if (r && r.ok) setIntervene('') })
+      }
+
+      function openNewTeam (playbookId) {
+        setNewPb(playbookId || 'auto')
+        setNewTeamOpen(true)
+      }
+
+      function startRunFromModal () {
+        const g = goal.trim()
+        if (!g) return
+        const payload = { goal: g }
+        if (newPb === 'free') payload.autoMatch = false
+        else if (newPb !== 'auto') payload.playbookId = newPb
+        else payload.autoMatch = true
+        api('start_run', payload).then((res) => {
+          if (res && res.ok) {
+            demoTouchedRef.current = true
+            setDemo(null)
+            setNewTeamOpen(false)
+            setTab('live')
+            setGoal('')
+            setMatch(null)
+            setStandardMatch(null)
+          }
+        })
+      }
+
+      function openPolicy () {
+        setPolicy(Object.assign({}, p, { modelTiers: Object.assign({}, p.modelTiers || {}) }))
+        setPolicyOpen(true)
+      }
+
+      function savePolicy () {
+        const d = policy || p
+        api('update_policy', {
+          maxAgents: Number(d.maxAgents),
+          maxConcurrent: Number(d.maxConcurrent),
+          budgetK: Number(d.budgetK),
+          bindPlaybookByDefault: d.bindPlaybookByDefault === true,
+          modelTiers: d.modelTiers || {}
+        }).then((res) => { if (res && res.ok) setPolicyOpen(false) })
+      }
+
+      function startRun (playbookId) {
+        const free = chosenPb === 'free'
+        api('start_run', {
+          goal,
+          playbookId: free ? undefined : (playbookId || chosenPb || undefined),
+          autoMatch: !free && !chosenPb
+        })
+          .then((res) => { if (res && res.ok) { setChosenPb(null); setMatch(null); setTab('live') } })
+      }
+
+      function doMatch () {
+        if (!goal.trim()) return
+        api('match_playbook', { goal }).then((res) => {
+          if (res && res.ok) {
+            setMatch(res.match)
+            setChosenPb(res.match.playbook ? res.match.playbook.id : 'free')
+          }
+        })
+        api('match_standard', { goal }).then((res) => {
+          if (res && res.ok) setStandardMatch(res.match)
+        })
+      }
+
+      function openRoleCard (pb, roleName) {
+        const activeRun = runs.find((r) => r.status === 'running') || runs[0]
+        api('role_card', {
+          playbookId: pb ? pb.id : undefined,
+          roleName,
+          goal: goal || undefined,
+          standardIds: activeRun && activeRun.standardIds
+        }).then((res) => {
+          if (res && res.ok) setModal({ title: '角色卡 · ' + (pb ? pb.name : '自由编队'), text: res.roleCard })
+        })
+      }
+
+      function previewPrompt () {
+        api('preview').then((res) => {
+          if (res && res.ok) setModal({ title: '当前注入主 Agent 的提示词', text: res.promptText })
+        })
+      }
+
+      /* ---------- Live Formation (prototype layout) ---------- */
+      function renderAgentCard (a, i) {
+        const tier = tierOf(a)
+        const pct = pctOf(a)
+        const info = agentStatusInfo(a.status)
+        const modelLabel = [a.model, a.effort].filter(Boolean).join(' · ') || '未指定模型'
+        const barCls = a.status === 'done' ? 'green' : a.status === 'waiting' ? 'amber' : a.status === 'stopped' ? 'gray' : ''
+        return h('div', { className: 'mtp-agent', key: (a.name || 'agent') + i },
+          h('div', { className: 'mtp-agent-top' },
+            h('div', { className: 'mtp-avatar', style: { background: AGENT_COLORS[i % AGENT_COLORS.length] } }, agentIcon(a)),
+            h('div', { style: { minWidth: 0 } },
+              h('div', { className: 'mtp-agent-name' }, a.name || 'agent'),
+              h('div', { className: 'mtp-agent-role' }, (a.role || '子 Agent') + ' · 由主 Agent 实时创建')
+            ),
+            h('span', { className: 'mtp-spacer' }),
+            h('span', { className: 'mtp-pill ' + info.cls },
+              info.pulse && h('span', { className: 'mtp-dot pulse' }),
+              info.text
+            )
+          ),
+          h('div', { className: 'mtp-agent-task' },
+            h('div', { className: 'l' },
+              h('span', null, '分配任务'),
+              h('span', null, a.status === 'done' ? '已验收' : a.status === 'waiting' ? '阻塞中' : a.status === 'stopped' ? '已停止' : '执行中')
+            ),
+            h('div', { className: 't' }, a.task || '等待派发任务…')
+          ),
+          h('div', { className: 'mtp-agent-meta' },
+            h('span', { className: 'mtp-model' },
+              h('span', { className: 'mtp-tier ' + (TIER_LABEL[tier] ? tier : 'standard') }, TIER_LABEL[tier] || '标准'),
+              modelLabel
+            ),
+            h('span', { className: 'mtp-note' }, formatTokens(a.tokens) + ' · ' + agentTime(a))
+          ),
+          h('div', { className: 'mtp-progress' }, h('i', { className: barCls, style: { width: pct + '%' } })),
+          h('div', { className: 'mtp-agent-foot' },
+            h('span', null, '写范围'),
+            h('code', null, a.scopes || '—'),
+            h('span', { className: 'mtp-spacer' }),
+            h('button', {
+              className: 'mtp-link',
+              onClick: () => setAgentModal({ agent: a, logs: logList.filter((l) => String(l.text || '').includes(a.name)).slice(-6) })
+            }, '查看对话 ↗')
+          )
+        )
+      }
+
+      function renderLiveProto () {
+        const maxAgents = Number(p.maxAgents) || 8
+        const runInfo = viewStatus === 'done'
+          ? { cls: 'green', text: '✓ 已完成', pulse: false }
+          : viewStatus === 'stopped'
+            ? { cls: 'amber', text: '已停止', pulse: false }
+            : viewStatus === 'running'
+              ? { cls: 'green', text: '执行中', pulse: true }
+              : { cls: 'gray', text: '未开始', pulse: false }
+        const leadInfo = viewStatus === 'done'
+          ? { cls: 'green', text: '已完成' }
+          : viewStatus === 'stopped'
+            ? { cls: 'gray', text: '已停止' }
+            : viewStatus === 'running'
+              ? { cls: 'blue', text: '编排中' }
+              : { cls: 'gray', text: '待命' }
+        const metric = (label, value, small, pct, color) => h('div', { className: 'mtp-metric', key: label },
+          h('div', { className: 'k' }, label),
+          h('div', { className: 'v' }, String(value), h('small', null, small)),
+          typeof pct === 'number' && h('div', { className: 'bar' },
+            h('i', { style: { width: Math.max(0, Math.min(100, pct)) + '%', background: color || undefined } })
+          )
+        )
+        const playLabel = demo && demo.playing
+          ? '▶ 演示中…'
+          : demo && demo.paused && !demo.snapshot && demo.idx < DEMO_STEPS.length
+            ? '▶ 继续'
+            : '▶ 播放编队演示'
+        return h('div', null,
+          h('div', { className: 'mtp-goal' },
+            h('div', { className: 'mtp-goal-top' },
+              h('div', { className: 'mtp-goal-icon' }, '◈'),
+              h('div', { style: { flex: 1, minWidth: 0 } },
+                h('div', { className: 'mtp-goal-title' }, view ? '目标：' + view.goal : '尚未启动编队'),
+                h('div', { className: 'mtp-goal-desc' },
+                  view
+                    ? richText(view.desc || view.decision || '主 Agent 正在规划…')
+                    : '点击「＋ 新建团队」描述目标，主 Agent 会实时拆解任务、创建子 Agent 并分配模型；也可以先播放编队演示了解完整流程。'
+                )
+              ),
+              h('span', { className: 'mtp-pill ' + runInfo.cls },
+                runInfo.pulse && h('span', { className: 'mtp-dot pulse' }),
+                runInfo.text
+              )
+            )
+          ),
+          h('div', { className: 'mtp-metrics' },
+            metric('存活子 Agent', agentList.length, '/ ' + maxAgents, agentList.length / maxAgents * 100, 'var(--mtp-blue)'),
+            metric('任务进度', doneTasks, '/ ' + taskList.length, taskList.length ? doneTasks / taskList.length * 100 : 0, 'var(--mtp-blue)'),
+            metric('模型档位', tierCount, '档', undefined, undefined),
+            metric('累计 Token', totalK.toFixed(1), 'k tok', undefined, undefined),
+            metric('预算消耗', budgetPct, '%', budgetPct, 'var(--mtp-amber)')
+          ),
+          h('div', { className: 'mtp-sec' },
+            h('h2', null, '编队总控'),
+            h('span', { className: 'mtp-pill blue' }, '主 Agent = 当前会话'),
+            viewIsDemo && h('span', { className: 'mtp-pill amber' }, '演示模式'),
+            h('span', { className: 'mtp-spacer' }),
+            h('button', { className: 'mt3-btn sm', onClick: playDemo }, playLabel),
+            h('button', { className: 'mt3-btn sm', onClick: pauseDemo }, '⏸ 暂停'),
+            h('button', { className: 'mt3-btn sm', onClick: resetDemo }, '↺ 重置'),
+            !viewIsDemo && active && active.status === 'running' && h('button', {
+              className: 'mt3-btn sm ghost', disabled: busy,
+              onClick: () => api('finish_run', { runId: active.id, summary: '主 Agent 已结束本次编队。' })
+            }, '结束本次')
+          ),
+          h('div', { className: 'mtp-lead' },
+            h('div', { className: 'mtp-lead-row' },
+              h('div', { className: 'mtp-lead-avatar' }, '主'),
+              h('div', null,
+                h('div', { className: 'mtp-lead-name' }, 'lead（总控 Agent）'),
+                h('div', { className: 'mtp-lead-role' }, '拆解目标 · 实时决定子 Agent 数量、分工、模型与验收 · 向用户汇报')
+              ),
+              h('span', { className: 'mtp-spacer' }),
+              h('span', { className: 'mtp-pill ' + leadInfo.cls },
+                viewStatus === 'running' && h('span', { className: 'mtp-dot pulse' }),
+                leadInfo.text
+              )
+            ),
+            h('div', { className: 'mtp-lead-decision' },
+              h('b', null, (view ? (view.decisionLabel || '当前决策') : '当前决策') + '：'),
+              view
+                ? richText(view.decision || '等待主 Agent 决策…')
+                : '尚未启动编队。点击「＋ 新建团队」开始，或播放编队演示。'
+            )
+          ),
+          h('div', { className: 'mtp-sec' },
+            h('h2', null, '子 Agent 实时状态'),
+            h('span', { className: 'mtp-note' }, '状态 · 分配任务 · 模型与推理强度 · 用量（数据由宿主投影实时推送，无需刷新）')
+          ),
+          h('div', { className: 'mtp-grid' },
+            agentList.length
+              ? agentList.map((a, i) => renderAgentCard(a, i))
+              : h('div', { className: 'mtp-empty' },
+                h('div', { className: 'big' }, '◈'),
+                h('b', null, '尚未创建子 Agent'),
+                h('div', { style: { marginTop: 6 } }, '主 Agent 将在拆解目标后实时创建所需成员，并为其分配分工与模型。'),
+                h('div', { style: { marginTop: 12, display: 'flex', gap: 8, justifyContent: 'center', flexWrap: 'wrap' } },
+                  h('button', { className: 'mt3-btn sm primary', onClick: playDemo }, '▶ 播放编队演示'),
+                  h('button', { className: 'mt3-btn sm', onClick: () => openNewTeam('auto') }, '＋ 新建团队')
+                )
+              )
+          )
+        )
+      }
+
+      function renderTasksProto () {
+        return h('div', null,
+          h('div', { className: 'mtp-sec' },
+            h('h2', null, '共享任务板'),
+            h('span', { className: 'mtp-note' }, '复用 DSH Team 任务板，主 Agent 创建与分配，成员认领执行')
+          ),
+          h('div', { className: 'mtp-panel' },
+            taskList.length
+              ? h('table', { className: 'mtp-table' },
+                h('thead', null, h('tr', null,
+                  h('th', { style: { width: '42%' } }, '任务'),
+                  h('th', null, '状态'),
+                  h('th', null, '负责人'),
+                  h('th', null, '使用模型'),
+                  h('th', null, '依赖 / 写范围')
+                )),
+                h('tbody', null, taskList.map((tk) => h('tr', { key: tk.id },
+                  h('td', null, h('b', null, tk.id), ' · ', tk.title),
+                  h('td', null, taskStatusPill(tk.status)),
+                  h('td', null, h('b', null, tk.owner || '未分配')),
+                  h('td', null, h('code', null, tk.model || '—')),
+                  h('td', null, '依赖 ' + (tk.dep || '—') + ' · ', h('code', null, tk.scope || '—'))
+                )))
+              )
+              : h('div', { style: { padding: '28px 16px', textAlign: 'center' } },
+                h('p', { className: 'mtp-note' }, '暂无任务。启动团队运行后，主 Agent 会把共享任务板快照同步到这里。')
+              )
+          )
+        )
+      }
+
+      function renderBlueprintsProto () {
+        return h('div', null,
+          h('div', { className: 'mtp-sec' },
+            h('h2', null, '可选蓝图（主 Agent 可参考，不强制）'),
+            h('span', { className: 'mtp-note' }, '纯自由编队同样可用；蓝图只提供分工与模型档位经验')
+          ),
+          h('div', { className: 'mtp-blueprints' },
+            playbooks.map((pb) => h('div', { className: 'mtp-bp', key: pb.id },
+              h('h3', null, pb.name + (pb.builtin ? '' : ' · 自定义')),
+              h('p', null, pb.description || '—'),
+              h('div', { className: 'mtp-roles' },
+                (pb.roles || []).slice(0, 6).map((r) => h('span', { key: r.name, className: 'mtp-role' },
+                  (r.role || r.name) + ' · ' + (TIER_LABEL[r.tier] || r.tier || '标准')
+                ))
+              ),
+              h('button', { className: 'mt3-btn sm', onClick: () => openNewTeam(pb.id) }, '使用此蓝图')
+            )),
+            h('div', { className: 'mtp-bp' },
+              h('h3', null, '⚡ 自由编队（默认）'),
+              h('p', null, '不预设任何角色，完全由主 Agent 根据目标实时决定人数、分工与模型。'),
+              h('div', { className: 'mtp-roles' },
+                h('span', { className: 'mtp-role' }, '无预设角色'),
+                h('span', { className: 'mtp-role' }, '仅受预算与并发护栏约束')
+              ),
+              h('button', { className: 'mt3-btn sm', onClick: () => openNewTeam('free') }, '使用此蓝图')
+            )
+          ),
+          h('div', { className: 'mtp-sec', style: { marginTop: 22 } },
+            h('h2', null, '历史团队运行'),
+            h('span', { className: 'mtp-note' }, '可复盘编队决策、模型用量与结果，并沉淀为模板')
+          ),
+          h('div', { className: 'mtp-panel' },
+            runs.length
+              ? runs.map((r) => h('div', { className: 'mtp-history-row', key: r.id },
+                h('div', { style: { flex: 1, minWidth: 0 } },
+                  h('div', { className: 'title' }, r.goal),
+                  h('div', { className: 'meta' },
+                    (r.agents || []).length + ' 个子 Agent · ' + (r.tasks || []).length + ' 项任务 · ' +
+                    totalTokensK(r.agents).toFixed(1) + 'k token · ' + formatDateTime(r.createdAt) +
+                    (r.playbookName ? ' · ' + r.playbookName : ' · 自由编队')
+                  )
+                ),
+                runStatusPill(r.status),
+                h('span', { className: 'mtp-spacer' }),
+                h('button', { className: 'mt3-btn sm', onClick: () => setReportRun(r) }, '查看报告')
+              ))
+              : h('div', { style: { padding: '24px 16px', textAlign: 'center' } },
+                h('p', { className: 'mtp-note' }, '暂无历史运行。新建团队并完成一次编队后，可在这里复盘。')
+              )
+          )
+        )
+      }
+
+      function renderInspector () {
+        return h('aside', { className: 'mtp-inspector' },
+          h('div', { className: 'mtp-inspector-head' },
+            h('strong', null, '编队决策日志'),
+            h('span', { className: 'mtp-note' }, '主 Agent 实时动作')
+          ),
+          h('div', { className: 'mtp-timeline', ref: timelineRef },
+            logList.length
+              ? logList.map((l, i) => h('div', {
+                key: i,
+                className: 'mtp-log ' + (l.kind === 'user' ? 'user' : l.kind === 'warn' ? 'warn' : '')
+              },
+                h('time', null, l.time || ''),
+                h('div', { className: 'txt' }, richText(l.text))
+              ))
+              : h('p', { className: 'mtp-note' }, '暂无决策日志。启动团队运行或播放演示后，主 Agent 的编队动作会实时出现在这里。')
+          ),
+          h('div', { className: 'mtp-intervene' },
+            h('div', { className: 'label' }, viewIsDemo ? '向团队插话 / 干预编队（演示）' : '向团队插话 / 干预编队'),
+            h('div', { className: 'mtp-intervene-box' },
+              h('input', {
+                value: intervene,
+                placeholder: '例如：测试改用经济模型',
+                disabled: !canIntervene,
+                onChange: (e) => setIntervene(e.target.value),
+                onKeyDown: (e) => { if (e.key === 'Enter') { e.preventDefault(); doIntervene() } }
+              }),
+              h('button', {
+                className: 'mt3-btn primary sm',
+                disabled: !canIntervene || !intervene.trim(),
+                onClick: () => doIntervene()
+              }, '发送')
+            ),
+            h('div', { className: 'mtp-quick' },
+              ['测试改用经济模型', '再加一个安全审查 Agent', '暂停新增 Agent'].map((q) =>
+                h('button', { key: q, className: 'mtp-chip', disabled: !canIntervene, onClick: () => doIntervene(q) }, q)
+              )
+            )
+          )
+        )
+      }
+
+      function renderNewTeamModal () {
+        return h('div', { className: 'mtp-modal-mask', onClick: () => setNewTeamOpen(false) },
+          h('div', { className: 'mtp-modal', onClick: (e) => e.stopPropagation() },
+            h('h3', null, '新建团队运行'),
+            h('p', { className: 'desc' }, '描述要让 AI 团队完成的目标。主 Agent 会拆解任务、按需创建子 Agent 并分配模型；方法论与行业标准会自动匹配。'),
+            h('div', { className: 'mtp-field' },
+              h('label', null, '目标'),
+              h('textarea', {
+                className: 'mt3-textarea', value: goal, autoFocus: true,
+                placeholder: '例如：重新设计「星阵」插件，并给出可运行版本',
+                onChange: (e) => setGoal(e.target.value)
+              })
+            ),
+            h('div', { className: 'mtp-field' },
+              h('label', null, '方法论'),
+              h('select', { className: 'mt3-select', value: newPb, onChange: (e) => setNewPb(e.target.value) },
+                h('option', { value: 'auto' }, '自动匹配（推荐）'),
+                h('option', { value: 'free' }, '自由编队（不绑定方法论）'),
+                playbooks.map((pb) => h('option', { key: pb.id, value: pb.id }, pb.name + (pb.builtin ? '' : ' · 自定义')))
+              ),
+              h('div', { className: 'mtp-hint' },
+                newPb === 'auto'
+                  ? '将根据目标自动匹配方法论与行业标准；未命中时自由编队，通用工作宪法始终生效。'
+                  : newPb === 'free'
+                    ? '不预设角色，由主 Agent 按目标实时决定分工与模型，通用工作宪法始终生效。'
+                    : '使用所选方法论的角色分工与模型档位建议，主 Agent 仍可按需实时增删子 Agent。'
+              )
+            ),
+            h('div', { className: 'mtp-field' },
+              h('label', null, '快速目标'),
+              h('div', { className: 'mtp-quick', style: { marginTop: 0 } },
+                QUICK.map((q) => h('button', { key: q, className: 'mtp-chip', onClick: () => { setGoal(q); setNewPb('auto') } }, q))
+              )
+            ),
+            h('div', { className: 'mtp-modal-foot' },
+              h('button', { className: 'mt3-btn', onClick: () => setNewTeamOpen(false) }, '取消'),
+              h('button', { className: 'mt3-btn primary', disabled: busy || !goal.trim(), onClick: startRunFromModal }, busy ? '启动中…' : '▶ 启动编队')
+            )
+          )
+        )
+      }
+
+      function renderPolicyModal () {
+        const d = policy || p
+        const setField = (k, v) => setPolicy(Object.assign({}, d, { [k]: v }))
+        const setTier = (k, v) => setPolicy(Object.assign({}, d, { modelTiers: Object.assign({}, d.modelTiers || {}, { [k]: v }) }))
+        const placeholders = { strong: 'deepseek-reasoner · high', standard: 'deepseek-chat · medium', economy: 'deepseek-chat · low' }
+        return h('div', { className: 'mtp-modal-mask', onClick: () => setPolicyOpen(false) },
+          h('div', { className: 'mtp-modal', onClick: (e) => e.stopPropagation() },
+            h('h3', null, '模型与预算策略'),
+            h('p', { className: 'desc' }, '主 Agent 在白名单内自主选择模型；档位映射可由用户覆盖。'),
+            h('div', { className: 'mtp-field' },
+              h('label', null, '运行护栏'),
+              h('div', { className: 'mtp-row' },
+                '最大子 Agent', h('input', { type: 'number', min: 1, max: 32, value: d.maxAgents, onChange: (e) => setField('maxAgents', e.target.value) }),
+                '最大并发', h('input', { type: 'number', min: 1, max: 8, value: d.maxConcurrent, onChange: (e) => setField('maxConcurrent', e.target.value) }),
+                '预算上限', h('input', { type: 'number', min: 5, max: 1000, value: d.budgetK, onChange: (e) => setField('budgetK', e.target.value) }), 'k token'
+              ),
+              h('div', { className: 'mtp-hint' }, '受 DSH 原生限制：默认最大活跃子 Agent 8、最大递归深度 1（星形编队）。')
+            ),
+            h('div', { className: 'mtp-field' },
+              h('label', null, '模型档位映射（可选）'),
+              ['strong', 'standard', 'economy'].map((k) => h('div', { className: 'mtp-tier-row', key: k },
+                h('span', { className: 'name' }, TIER_LABEL[k] + '档'),
+                h('input', {
+                  type: 'text', value: (d.modelTiers || {})[k] || '', placeholder: placeholders[k],
+                  onChange: (e) => setTier(k, e.target.value)
+                })
+              )),
+              h('div', { className: 'mtp-hint' }, '主 Agent 也可直接通过 list_subagent_models 读取当前可用路由，不受档位限制。')
+            ),
+            h('div', { className: 'mtp-field' },
+              h('label', null, '默认方法论策略'),
+              h('select', {
+                className: 'mt3-select', value: d.bindPlaybookByDefault ? 'bind' : 'free',
+                onChange: (e) => setPolicy(Object.assign({}, d, { bindPlaybookByDefault: e.target.value === 'bind' }))
+              },
+                h('option', { value: 'free' }, '自由编队（不强制绑定，宪法生效）'),
+                h('option', { value: 'bind' }, '每次运行必须选一套方法论')
+              )
+            ),
+            h('div', { className: 'mtp-modal-foot' },
+              h('button', { className: 'mt3-btn', onClick: () => setPolicyOpen(false) }, '取消'),
+              h('button', { className: 'mt3-btn primary', disabled: busy, onClick: savePolicy }, '保存策略')
+            )
+          )
+        )
+      }
+
+      function renderAgentModal () {
+        const a = agentModal.agent
+        const info = agentStatusInfo(a.status)
+        const kv = (k, v) => h('div', { className: 'mtp-kv' }, h('span', { className: 'k' }, k), h('span', { className: 'v' }, v))
+        return h('div', { className: 'mtp-modal-mask', onClick: () => setAgentModal(null) },
+          h('div', { className: 'mtp-modal', onClick: (e) => e.stopPropagation() },
+            h('h3', null, '子 Agent · ' + a.name),
+            h('p', { className: 'desc' }, '该成员由主 Agent 在运行中实时创建；以下是编队档案与相关决策日志。'),
+            h('div', { className: 'mt3-card' },
+              kv('状态', h('span', { className: 'mtp-pill ' + info.cls }, info.text)),
+              kv('角色', a.role || '—'),
+              kv('分配任务', a.task || '—'),
+              kv('模型', [a.model, a.effort].filter(Boolean).join(' · ') || '—'),
+              kv('用量', formatTokens(a.tokens) + ' · ' + agentTime(a)),
+              kv('写范围', a.scopes || '—')
+            ),
+            agentModal.logs.length > 0 && h('div', { className: 'mt3-card' },
+              h('h2', null, '相关决策日志'),
+              agentModal.logs.map((l, i) => h('div', { key: i, className: 'mtp-log', style: { marginBottom: 10 } },
+                h('time', null, l.time || ''),
+                h('div', { className: 'txt' }, richText(l.text))
+              ))
+            ),
+            h('div', { className: 'mtp-modal-foot' },
+              h('button', { className: 'mt3-btn', onClick: () => setAgentModal(null) }, '关闭')
+            )
+          )
+        )
+      }
+
+      function renderReportModal () {
+        const r = reportRun
+        const ra = r.agents || []
+        const rt = r.tasks || []
+        const rl = r.logs || []
+        return h('div', { className: 'mtp-modal-mask', onClick: () => setReportRun(null) },
+          h('div', { className: 'mtp-modal', onClick: (e) => e.stopPropagation() },
+            h('h3', null, '运行报告'),
+            h('p', { className: 'desc' }, [r.playbookName || '自由编队', r.industry || '未识别行业', formatDateTime(r.createdAt)].join(' · ')),
+            h('div', { className: 'mt3-card' },
+              h('h2', null, '目标与决策'),
+              h('p', { style: { fontSize: 12.5, lineHeight: 1.6 } }, r.goal),
+              h('p', { style: { marginTop: 8, fontSize: 12, lineHeight: 1.6 } }, richText(r.decision || '—'))
+            ),
+            h('div', { className: 'mt3-card' },
+              h('h2', null, '子 Agent（' + ra.length + '）'),
+              ra.length
+                ? ra.map((a, i) => {
+                  const ai = agentStatusInfo(a.status)
+                  return h('div', { key: i, className: 'mtp-history-row', style: { padding: '8px 0' } },
+                    h('div', { style: { flex: 1, minWidth: 0 } },
+                      h('div', { className: 'title' }, (a.name || 'agent') + ' · ' + (a.role || '子 Agent')),
+                      h('div', { className: 'meta' }, [a.model ? a.model + (a.effort ? ' · ' + a.effort : '') : '', formatTokens(a.tokens), a.scopes ? '写范围 ' + a.scopes : ''].filter(Boolean).join(' · '))
+                    ),
+                    h('span', { className: 'mtp-pill ' + ai.cls }, ai.text)
+                  )
+                })
+                : h('p', { className: 'mt3-note' }, '无子 Agent 记录。')
+            ),
+            h('div', { className: 'mt3-card' },
+              h('h2', null, '任务板（' + rt.length + '）'),
+              rt.length
+                ? rt.map((tk) => h('div', { key: tk.id, className: 'mtp-history-row', style: { padding: '8px 0' } },
+                  h('div', { style: { flex: 1, minWidth: 0 } },
+                    h('div', { className: 'title' }, tk.id + ' · ' + tk.title),
+                    h('div', { className: 'meta' }, [tk.owner ? '@' + tk.owner : '未分配', tk.model || '', tk.dep ? '依赖 ' + tk.dep : '', tk.scope ? '写范围 ' + tk.scope : ''].filter(Boolean).join(' · '))
+                  ),
+                  taskStatusPill(tk.status)
+                ))
+                : h('p', { className: 'mt3-note' }, '无任务记录。')
+            ),
+            h('div', { className: 'mt3-card' },
+              h('h2', null, '决策日志（' + rl.length + '）'),
+              rl.length
+                ? rl.map((l, i) => h('div', { key: i, className: 'mtp-log', style: { marginBottom: 10 } },
+                  h('time', null, l.time || ''),
+                  h('div', { className: 'txt' }, richText(l.text))
+                ))
+                : h('p', { className: 'mt3-note' }, '无日志。')
+            ),
+            h('div', { className: 'mtp-modal-foot' },
+              h('button', { className: 'mt3-btn', onClick: () => setReportRun(null) }, '关闭')
+            )
+          )
+        )
+      }
+
+      /* ---------- Playbooks Tab ---------- */
+      function renderPlaybooks () {
+        return h('div', null,
+          h('div', { className: 'mt3-card' },
+            h('div', { className: 'mt3-bar', style: { justifyContent: 'space-between', marginBottom: 6 } },
+              h('h2', { style: { margin: 0 } }, '通用工作宪法 · 始终生效'),
+              h('span', { className: 'mt3-tag green' }, '自由编队同样适用')
+            ),
+            h('p', { className: 'mt3-sub' }, '无论是否绑定方法论，所有子 Agent 的 prompt 都无条件包含以下原则；它是自由编队的最低行为契约。'),
+            h('ul', { className: 'mt3-list', style: { marginTop: 10 } }, constitution.map((c, i) => h('li', { key: i }, c)))
+          ),
+          h('div', { className: 'mt3-card' },
+            h('h2', null, '方法论库（Playbooks）'),
+            h('p', { className: 'mt3-sub' }, '主 Agent 根据目标自动匹配；未命中时自由编队。也可手动选用或生成角色卡查看注入内容。'),
+            h('div', { className: 'mt3-pills', style: { marginTop: 12 } }, playbooks.map((pb) =>
+              h('button', { key: pb.id, className: 'mt3-pill ' + (currentPb && currentPb.id === pb.id ? 'on' : ''), onClick: () => setPbId(pb.id) },
+                pb.name + (pb.builtin ? '' : ' · 自定义')
+              )
+            )),
+            currentPb && h('div', null,
+              h('div', { className: 'mt3-bar', style: { justifyContent: 'space-between' } },
+                h('h3', { style: { fontSize: 15 } }, currentPb.name),
+                h('div', { className: 'mt3-bar' },
+                  h('button', { className: 'mt3-btn sm ghost', onClick: () => openRoleCard(currentPb, currentPb.roles[0] && currentPb.roles[0].name) }, '预览角色卡'),
+                  h('button', { className: 'mt3-btn sm primary', disabled: busy, onClick: () => { setGoal(''); setChosenPb(currentPb.id); setTab('live') } }, '选用此方法论')
+                )
+              ),
+              h('p', { className: 'mt3-sub', style: { margin: '6px 0 12px' } }, currentPb.description),
+              h('div', { className: 'mt3-chips', style: { marginBottom: 12 } },
+                (currentPb.keywords || []).slice(0, 12).map((k) => h('span', { key: k, className: 'mt3-tag' }, k))
+              ),
+              h('div', { className: 'mt3-grid' },
+                h('div', null,
+                  h('h3', null, '领域原则'),
+                  h('ul', { className: 'mt3-list' }, (currentPb.principles || []).map((x, i) => h('li', { key: i }, x))),
+                  h('h3', { style: { marginTop: 14 } }, '验收清单'),
+                  h('ul', { className: 'mt3-list' }, (currentPb.checklist || []).map((x, i) => h('li', { key: i }, x)))
+                ),
+                h('div', null,
+                  h('h3', null, '角色分工与模型档位'),
+                  (currentPb.roles || []).map((r) =>
+                    h('div', { className: 'mt3-roleline', key: r.name },
+                      h('div', { className: 'mt3-bar' },
+                        h('b', null, r.role),
+                        h('span', { className: 'mt3-tag violet' }, TIER_LABEL[r.tier] || r.tier),
+                        h('button', { className: 'mt3-btn sm ghost', style: { marginLeft: 'auto' }, onClick: () => openRoleCard(currentPb, r.name) }, '角色卡')
+                      ),
+                      h('p', { className: 'mt3-note' }, (r.responsibilities || []).join('；')),
+                      r.deliverables && r.deliverables.length && h('p', { className: 'mt3-note' }, '交付：' + r.deliverables.join(' / ')),
+                      r.doD && r.doD.length && h('p', { className: 'mt3-note' }, 'DoD：' + r.doD.join('；'))
+                    )
+                  )
+                )
+              ),
+              !currentPb.builtin && h('button', { className: 'mt3-btn sm danger', style: { marginTop: 10 }, disabled: busy, onClick: () => api('delete_playbook', { id: currentPb.id }).then(() => setPbId('software-engineering')) }, '删除此自定义方法论')
+            )
+          ),
+          h('div', { className: 'mt3-card' },
+            h('h2', null, '新建自定义方法论'),
+            h('div', { className: 'mt3-form', style: { marginTop: 10 } },
+              h('div', null, h('label', { className: 'mt3-label' }, '名称'), h('input', { className: 'mt3-input', id: 'mt3-pb-name', placeholder: '如：法务合规审查' })),
+              h('div', null, h('label', { className: 'mt3-label' }, 'id（英文）'), h('input', { className: 'mt3-input', id: 'mt3-pb-id', placeholder: 'legal-review' })),
+              h('div', { className: 'full' }, h('label', { className: 'mt3-label' }, '描述'), h('input', { className: 'mt3-input', id: 'mt3-pb-desc', placeholder: '适用什么任务、产出什么' })),
+              h('div', { className: 'full' }, h('label', { className: 'mt3-label' }, '触发关键词（逗号分隔）'), h('input', { className: 'mt3-input', id: 'mt3-pb-kw', placeholder: '合同, 合规, 法务, 风险' })),
+              h('div', { className: 'full' }, h('label', { className: 'mt3-label' }, '领域原则（每行一条）'), h('textarea', { className: 'mt3-textarea', id: 'mt3-pb-pr', placeholder: '先确认适用法域与生效版本\n逐条标注依据，不臆造法条' })),
+              h('div', { className: 'full' },
+                h('button', { className: 'mt3-btn primary', disabled: busy, onClick: () => {
+                  const val = (id) => { const el = document.getElementById(id); return el ? el.value.trim() : '' }
+                  const pb = {
+                    id: val('mt3-pb-id'), name: val('mt3-pb-name'), description: val('mt3-pb-desc'),
+                    keywords: val('mt3-pb-kw').split(/[,，]/).map((x) => x.trim()).filter(Boolean),
+                    principles: val('mt3-pb-pr').split('\n').map((x) => x.trim()).filter(Boolean),
+                    roles: []
+                  }
+                  if (!pb.id || !pb.name) { setError('请填写名称与 id。'); return }
+                  api('save_playbook', { playbook: pb }).then((r) => { if (r && r.ok) setPbId(pb.id) })
+                } }, '保存自定义方法论')
+              )
+            )
+          )
+        )
+      }
+
+      /* ---------- Static Roster (v2 compatible) ---------- */
+      function renderStandards () {
+        const standards = (data && data.standards) || []
+        const pending = (data && data.pendingStandards) || []
+        const industries = (data && data.industries) || []
+        const matchStd = standardMatch
+        return h('div', null,
+          h('div', { className: 'mt3-card' },
+            h('h2', null, '行业识别 → 标准库 → 联网检索 → 用户确认'),
+            h('p', { className: 'mt3-sub' }, '按用户目标自动识别行业并优先读标准库；库内没有时主 Agent 用 web_search 检索权威标准，整理草案后经你确认才入库并写入角色卡。'),
+            h('div', { className: 'mt3-bar', style: { marginTop: 10 } },
+              h('input', { className: 'mt3-input', style: { flex: 1 }, value: goal, placeholder: '输入目标，如：做一个面向欧盟用户的健康数据 App…', onChange: (e) => { setGoal(e.target.value); setStandardMatch(null) } }),
+              h('select', { className: 'mt3-select', style: { width: 160 }, value: standardIndustry, onChange: (e) => setStandardIndustry(e.target.value) },
+                h('option', { value: '' }, '自动识别行业'),
+                industries.map((ind) => h('option', { key: ind.id, value: ind.id }, ind.name))
+              ),
+              h('button', { className: 'mt3-btn primary', disabled: busy || !goal.trim(), onClick: () => api('match_standard', { goal, industryId: standardIndustry || undefined }).then((r) => { if (r && r.ok) setStandardMatch(r.match) }) }, '识别行业 / 查标准库')
+            ),
+            matchStd && h('div', { style: { marginTop: 12, padding: '10px 12px', border: '1px solid var(--mt3-line)', borderRadius: 9, background: 'var(--mt3-soft2)' } },
+              h('div', { className: 'mt3-bar' },
+                h('b', null, '行业：' + (matchStd.industry ? matchStd.industry.name : '未确定')),
+                matchStd.industry && h('span', { className: 'mt3-tag violet' }, '置信度 ' + matchStd.confidence),
+                h('span', { className: 'mt3-tag ' + (matchStd.status === 'hit' ? 'green' : 'amber') }, matchStd.status === 'hit' ? '命中 ' + matchStd.standards.length + ' 项' : '库内暂无')
+              ),
+              matchStd.candidates && matchStd.candidates.length > 1 && h('div', { className: 'mt3-chips', style: { marginTop: 6 } },
+                matchStd.candidates.map((c) => h('span', { key: c.id, className: 'mt3-tag' }, c.name + ' ' + c.score))
+              ),
+              matchStd.status === 'hit'
+                ? h('ul', { className: 'mt3-list', style: { marginTop: 8 } }, matchStd.standards.map((s) =>
+                  h('li', { key: s.id }, (s.code ? s.code + ' ' : '') + s.name + (s.source ? '（' + s.source + '）' : '') + '：' + (s.scope || ''))
+                ))
+                : h('div', null,
+                  h('p', { className: 'mt3-note', style: { marginTop: 8 } }, matchStd.note),
+                  h('div', { className: 'mt3-chips', style: { marginTop: 6 } }, (matchStd.searchQueries || []).map((q) =>
+                    h('button', { key: q, className: 'mt3-btn sm ghost', onClick: () => copy(q, '检索词已复制') }, '复制检索词：' + q)
+                  ))
+                )
+            )
+          ),
+
+          h('div', { className: 'mt3-card' },
+            h('div', { className: 'mt3-bar', style: { justifyContent: 'space-between' } },
+              h('h2', { style: { margin: 0 } }, '待确认标准草案（' + pending.length + '）'),
+              h('span', { className: 'mt3-tag amber' }, '须用户明确确认')
+            ),
+            pending.length
+              ? h('div', { className: 'mt3-board', style: { marginTop: 10 } }, pending.map((s) =>
+                h('div', { className: 'mt3-taskrow', key: s.id },
+                  h('div', { className: 'mt3-row' },
+                    h('b', null, (s.code ? s.code + ' ' : '') + s.name),
+                    h('span', { className: 'mt3-tag amber' }, s.industry || '未分类')
+                  ),
+                  h('p', { className: 'mt3-note' }, [s.source, s.url, s.scope].filter(Boolean).join(' · ')),
+                  (s.principles || []).length > 0 && h('ul', { className: 'mt3-list' }, s.principles.map((x, i) => h('li', { key: i }, x))),
+                  h('div', { className: 'mt3-bar', style: { marginTop: 8 } },
+                    h('button', { className: 'mt3-btn sm primary', disabled: busy, onClick: () => api('confirm_standard', { draftId: s.id, standard: s, confirmed: true }) }, '确认并入库'),
+                    h('button', { className: 'mt3-btn sm danger', disabled: busy, onClick: () => api('reject_standard', { id: s.id }) }, '驳回')
+                  )
+                )
+              ))
+              : h('p', { className: 'mt3-note', style: { marginTop: 8 } }, '暂无待确认草案。库内没有对应标准时，主 Agent 联网检索后会把结果提交到这里等你确认。')
+          ),
+
+          h('div', { className: 'mt3-card' },
+            h('h2', null, '已确认标准库（' + standards.length + '）'),
+            h('p', { className: 'mt3-sub' }, '优先从此库读取；内置条目为工作索引，具体条款以官方发布版本为准。'),
+            h('div', { className: 'mt3-board', style: { marginTop: 10 } }, standards.map((s) =>
+              h('div', { className: 'mt3-taskrow', key: s.id },
+                h('div', { className: 'mt3-row' },
+                  h('b', null, (s.code ? s.code + ' ' : '') + s.name),
+                  h('div', { className: 'mt3-bar' },
+                    h('span', { className: 'mt3-tag ' + (s.builtin ? '' : 'green') }, s.builtin ? '内置 · 随插件启用' : '用户已确认'),
+                    s.industry && h('span', { className: 'mt3-tag violet' }, s.industry),
+                    !s.builtin && h('button', { className: 'mt3-btn sm danger', disabled: busy, onClick: () => api('delete_standard', { id: s.id }) }, '删除')
+                  )
+                ),
+                h('p', { className: 'mt3-note' }, [s.source, s.url, s.scope].filter(Boolean).join(' · ')),
+                (s.principles || []).length > 0 && h('ul', { className: 'mt3-list' }, s.principles.map((x, i) => h('li', { key: i }, x)))
+              )
+            ))
+          ),
+
+          h('div', { className: 'mt3-card' },
+            h('h2', null, '手动新增并确认标准'),
+            h('div', { className: 'mt3-form', style: { marginTop: 10 } },
+              h('div', null, h('label', { className: 'mt3-label' }, '标准名称'), h('input', { className: 'mt3-input', id: 'mt3-std-name', placeholder: '如：XX 行业数据安全规范' })),
+              h('div', null, h('label', { className: 'mt3-label' }, '编号'), h('input', { className: 'mt3-input', id: 'mt3-std-code', placeholder: 'GB/T XXXXX—2026' })),
+              h('div', null, h('label', { className: 'mt3-label' }, 'id（英文）'), h('input', { className: 'mt3-input', id: 'mt3-std-id', placeholder: 'my-industry-std' })),
+              h('div', null, h('label', { className: 'mt3-label' }, '适用行业'), h('input', { className: 'mt3-input', id: 'mt3-std-ind', placeholder: '如：医疗与健康' })),
+              h('div', null, h('label', { className: 'mt3-label' }, '发布机构'), h('input', { className: 'mt3-input', id: 'mt3-std-src', placeholder: '如：国家标准化管理委员会' })),
+              h('div', null, h('label', { className: 'mt3-label' }, '来源链接'), h('input', { className: 'mt3-input', id: 'mt3-std-url', placeholder: 'https://…' })),
+              h('div', { className: 'full' }, h('label', { className: 'mt3-label' }, '适用范围'), h('input', { className: 'mt3-input', id: 'mt3-std-scope', placeholder: '适用于什么产品/业务' })),
+              h('div', { className: 'full' }, h('label', { className: 'mt3-label' }, '关键原则（每行一条）'), h('textarea', { className: 'mt3-textarea', id: 'mt3-std-pr', placeholder: '逐条核对官方条款，不臆造要求' })),
+              h('div', { className: 'full' },
+                h('button', { className: 'mt3-btn primary', disabled: busy, onClick: () => {
+                  const val = (id) => { const el = document.getElementById(id); return el ? el.value.trim() : '' }
+                  const std = {
+                    id: val('mt3-std-id'), name: val('mt3-std-name'), code: val('mt3-std-code'),
+                    industry: val('mt3-std-ind'), source: val('mt3-std-src'), url: val('mt3-std-url'),
+                    scope: val('mt3-std-scope'),
+                    principles: val('mt3-std-pr').split('\n').map((x) => x.trim()).filter(Boolean)
+                  }
+                  if (!std.id || !std.name) { setError('请填写标准名称与 id。'); return }
+                  api('add_standard', { standard: std })
+                } }, '确认并加入标准库')
+              )
+            )
+          )
+        )
+      }
+
+      /* ---------- Static Roster (v2 compatible) ---------- */
+      function renderRoster () {
+        const teams = (data && data.teams) || []
+        const activeIds = new Set((data && data.activeTeamIds) || [])
+        return h('div', null,
+          h('div', { className: 'mt3-card' },
+            h('div', { className: 'mt3-bar', style: { justifyContent: 'space-between' } },
+              h('div', null,
+                h('h2', { style: { margin: 0 } }, '静态名册（v2 兼容）'),
+                h('p', { className: 'mt3-sub' }, '已激活团队仍支持 @TeamName / @member-name 提及；未提及时走动态编队。')
+              ),
+              h('div', { className: 'mt3-bar' },
+                h('button', { className: 'mt3-btn sm', disabled: busy, onClick: () => api('set_mode', { mode: data.mode === 'multi' ? 'single' : 'multi' }) }, data.mode === 'multi' ? '多队协同' : '单队模式'),
+                h('button', { className: 'mt3-btn sm ghost', onClick: previewPrompt }, '预览注入提示'),
+                h('button', { className: 'mt3-btn sm ghost', disabled: busy, onClick: () => { if (window.confirm('恢复默认会清空标准库、方法论库与运行记录，确定继续？')) api('reset', { confirm: true }) } }, '恢复默认')
+              )
+            )
+          ),
+          h('div', { className: 'mt3-grid' },
+            h('div', null, teams.map((team, i) =>
+              h('div', { className: 'mt3-card', key: team.id },
+                h('div', { className: 'mt3-bar', style: { justifyContent: 'space-between' } },
+                  h('div', { className: 'mt3-bar' },
+                    h('span', { className: 'mt3-dot', style: { background: ACCENTS[team.color] || ACCENTS.blue } }),
+                    h('b', null, team.name),
+                    activeIds.has(team.id) && h('span', { className: 'mt3-tag green' }, '已激活')
+                  ),
+                  h('div', { className: 'mt3-bar' },
+                    h('button', { className: 'mt3-btn sm', disabled: busy, onClick: () => api(activeIds.has(team.id) ? 'deactivate' : 'activate', { id: team.id }) }, activeIds.has(team.id) ? '取消激活' : '激活'),
+                    h('button', { className: 'mt3-btn sm ghost', onClick: () => copy('@' + team.name, '已复制 @' + team.name) }, '复制 @')
+                  )
+                ),
+                h('p', { className: 'mt3-note', style: { marginTop: 6 } }, team.description),
+                h('div', { className: 'mt3-chips', style: { marginTop: 8 } }, team.members.map((m) =>
+                  h('button', { key: m.name, className: 'mt3-tag', style: { border: '0', cursor: 'pointer' }, title: m.role + (m.description ? '：' + m.description : ''), onClick: () => copy('@' + m.name, '已复制 @' + m.name) }, '@' + m.name)
+                ))
+              )
+            )),
+            h('div', null,
+              h('div', { className: 'mt3-card' },
+                h('h2', null, '导入 / 导出名册'),
+                h('div', { className: 'mt3-bar' },
+                  h('button', { className: 'mt3-btn sm', onClick: () => copy(JSON.stringify({ version: data.version, mode: data.mode, teams: data.teams }, null, 2), '已复制 JSON') }, '导出 JSON'),
+                  h('button', { className: 'mt3-btn sm', disabled: busy, onClick: () => importRef.current && importRef.current.click() }, '导入 JSON')
+                ),
+                h('input', { ref: importRef, type: 'file', accept: '.json,application/json', style: { display: 'none' }, onChange: (e) => {
+                  const file = e.target.files && e.target.files[0]
+                  if (!file) return
+                  file.text().then((txt) => {
+                    try { api('import', JSON.parse(txt)) } catch (err) { setError('JSON 解析失败：' + err.message) }
+                  })
+                } })
+              )
+            )
+          )
+        )
+      }
+
+      /* ---------- Policy Tab ---------- */
+      function renderSettings () {
+        const d = policy || p
+        function setField (k, v) { setPolicy(Object.assign({}, d, { [k]: v })) }
+        function setTier (k, v) { setPolicy(Object.assign({}, d, { modelTiers: Object.assign({}, d.modelTiers, { [k]: v }) })) }
+        return h('div', null,
+          h('div', { className: 'mt3-card' },
+            h('h2', null, '编队策略'),
+            h('p', { className: 'mt3-sub' }, '这些护栏在提示词中下发给主 Agent，控制编队规模、并发、预算与默认方法论策略。'),
+            h('div', { className: 'mt3-form', style: { marginTop: 12 } },
+              h('div', null, h('label', { className: 'mt3-label' }, '最大子 Agent 数（1–32）'), h('input', { className: 'mt3-input', type: 'number', value: d.maxAgents, onChange: (e) => setField('maxAgents', e.target.value) })),
+              h('div', null, h('label', { className: 'mt3-label' }, '最大并发（1–8）'), h('input', { className: 'mt3-input', type: 'number', value: d.maxConcurrent, onChange: (e) => setField('maxConcurrent', e.target.value) })),
+              h('div', null, h('label', { className: 'mt3-label' }, '预算参考（k token）'), h('input', { className: 'mt3-input', type: 'number', value: d.budgetK, onChange: (e) => setField('budgetK', e.target.value) })),
+              h('div', null, h('label', { className: 'mt3-label' }, '默认方法论策略'),
+                h('select', { className: 'mt3-select', value: d.bindPlaybookByDefault ? 'bind' : 'free', onChange: (e) => setField('bindPlaybookByDefault', e.target.value === 'bind') },
+                  h('option', { value: 'free' }, '自由编队（不强制绑定，宪法生效）'),
+                  h('option', { value: 'bind' }, '每次运行必须选一套方法论')
+                )
+              ),
+              ['strong', 'standard', 'economy'].map((k) =>
+                h('div', { key: k }, h('label', { className: 'mt3-label' }, '模型档位 · ' + TIER_LABEL[k]), h('input', { className: 'mt3-input', value: (d.modelTiers || {})[k] || '', onChange: (e) => setTier(k, e.target.value) }))
+              )
+            ),
+            h('div', { className: 'mt3-bar', style: { marginTop: 14 } },
+              h('button', { className: 'mt3-btn primary', disabled: busy, onClick: () => api('update_policy', d) }, '保存策略'),
+              h('button', { className: 'mt3-btn ghost', onClick: previewPrompt }, '查看注入提示词')
+            )
+          )
+        )
+      }
+
+      return h('div', { className: 'mt3-wrap' },
+        h('div', { className: 'mtp-top' },
+          h('div', { className: 'mtp-brand' },
+            h('h1', null, '星阵'),
+            h('p', { className: 'mtp-sub' }, 'AI 动态编队 · 自动启用 · 实时可观测')
+          ),
+          h('div', { className: 'mtp-tabs' }, [
+            ['live', '实时编队'], ['tasks', '任务板'], ['blueprints', '蓝图与历史'],
+            ['standards', '标准库'], ['playbooks', '方法论库'], ['roster', '静态名册']
+          ].map(([id, label]) =>
+            h('button', { key: id, className: 'mtp-tab ' + (tab === id ? 'on' : ''), onClick: () => setTab(id) }, label)
+          )),
+          h('span', { className: 'mtp-spacer' }),
+          copied && h('span', { className: 'mtp-pill green' }, copied),
+          h('button', { className: 'mt3-btn sm', onClick: openPolicy }, '⚙ 模型与预算'),
+          h('button', { className: 'mt3-btn sm primary', onClick: () => openNewTeam('auto') }, '＋ 新建团队'),
+          h('button', { className: 'mt3-btn sm ghost', onClick: load }, t('refresh')),
+          h('button', { className: 'mt3-btn sm ghost', onClick: backToConversation }, '← ' + t('back'))
+        ),
+        h('div', { className: 'mtp-main' },
+          h('div', { className: 'mtp-stage' },
+            error && h('div', { className: 'mt3-err' }, error),
+            data && data.storage && data.storage.ok === false && h('div', { className: 'mt3-err' }, '持久化写入失败，改动仅保存在内存：' + (data.storage.error || '未知错误')),
+            tab === 'live' && renderLiveProto(),
+            tab === 'tasks' && renderTasksProto(),
+            tab === 'blueprints' && renderBlueprintsProto(),
+            tab === 'standards' && renderStandards(),
+            tab === 'playbooks' && renderPlaybooks(),
+            tab === 'roster' && renderRoster()
+          ),
+          renderInspector()
+        ),
+        modal && h('div', { className: 'mt3-modal', onClick: () => setModal(null) },
+          h('div', { className: 'mt3-modal-box', onClick: (e) => e.stopPropagation() },
+            h('div', { className: 'mt3-bar', style: { justifyContent: 'space-between', marginBottom: 12 } },
+              h('h2', { style: { margin: 0 } }, modal.title),
+              h('div', { className: 'mt3-bar' },
+                h('button', { className: 'mt3-btn sm primary', onClick: () => copy(modal.text, '已复制') }, '复制全文'),
+                h('button', { className: 'mt3-btn sm ghost', onClick: () => setModal(null) }, '关闭')
+              )
+            ),
+            h('pre', { className: 'mt3-pre' }, modal.text)
+          )
+        ),
+        newTeamOpen && renderNewTeamModal(),
+        policyOpen && renderPolicyModal(),
+        reportRun && renderReportModal(),
+        agentModal && renderAgentModal()
+      )
+    }
+
+    return {
+      inject: ['slots', 'locale'],
+      apply (ctx) {
+        try { ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'my-teams: locale') } catch (e) { console.error('[my-teams] locale failed:', e) }
+        const bound = ctx.locale.bind(NS)
+        const t = (key) => {
+          try {
+            const v = bound(key)
+            if (typeof v === 'string' && v.trim() !== '' && v !== key) return v
+          } catch (e) {}
+          return zh[key] || en[key] || key
+        }
+        const softGet = (n) => ctx.get(n)
+        const backToConversation = () => {
+          const layout = softGet('layout')
+          if (layout && typeof layout.selectPanel === 'function') layout.selectPanel(null)
+        }
+        try {
+          ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
+            name: 'sidebar.panellist', id: PANEL_ID, order: 6,
+            label: () => t('panel.label') || '星阵',
+            inject: () => ({})
+          }, Icon))
+        } catch (e) { console.error('[my-teams] sidebar row failed:', e) }
+        try {
+          ctx.slots.inject('main', () => ctx.slots.register({
+            name: 'main', key: PANEL_ID,
+            inject: () => ({ t, backToConversation })
+          }, Panel))
+        } catch (e) { console.error('[my-teams] main panel failed:', e) }
+      }
+    }
+  }
+})

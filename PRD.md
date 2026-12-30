@@ -1,0 +1,647 @@
+# 星阵（my-teams）产品需求文档（PRD）
+
+| 项目 | 内容 |
+| --- | --- |
+| 产品名称 | 星阵（my-teams） |
+| 插件包名 | `@local/dsh-my-teams` |
+| 文档版本 | v1.1（对应插件 v3.4.0，数据结构 schema v6） |
+| 更新日期 | 2026-12-30 |
+| 文档状态 | 当前实现基线说明 + 后续规划 |
+| 适用平台 | DeepSeek Harness（DSH）桌面端 Web GUI |
+| 事实来源 | `index.js`（Host 服务端）、`client.js`（客户端面板）、`prototype.html`（交互原型）、`README.md`、`~/.dsh/my-teams.json` 实际状态 |
+
+> 阅读约定：文中「已实现 / 当前行为」均可在 v3.4.0 代码中逐条对应；「目标要求 / 规划」表示尚未实现或仅部分实现。凡二者不一致处，统一收录在第 12 节「已知差距与风险」，避免把规划当成现有能力。
+
+---
+
+## 1. 背景与问题
+
+使用 DSH 完成复杂任务时，用户需要手动决定：要不要拆给子 Agent、拆成几个、分别用什么模型、各自写哪些文件、做到什么程度算完成、过程中如何观察进度。这带来四类问题：
+
+1. **编队靠临场发挥**：角色分工、模型档位、验收标准没有稳定方法，质量随主 Agent 状态波动。
+2. **行业与合规标准缺位**：用户提出「面向欧盟用户的健康数据 App」这类目标时，主 Agent 往往不会主动核对适用的法规、国家标准或行业规范，更不会区分「模型记忆」与「权威已确认条款」。
+3. **过程不可见**：原生 `subagent` 在后台运行，用户看不到当前有谁、在做什么、用什么模型、花了多少 token、卡在哪个依赖。
+4. **既有静态名册割裂**：v2 版本的「固定团队 + @提及」仍有使用价值，不能在新版本中直接丢弃。
+
+「星阵」插件由此而来：把一套**动态编队协议**注入主 Agent 的系统提示，用**方法论库、行业识别、标准库、角色卡、运行护栏**约束编队质量，用**本地状态文件 + HTTP 上报 + 侧栏面板**提供实时可观测性，同时完整保留 v2 静态名册。
+
+## 2. 产品目标与非目标
+
+### 2.1 产品目标
+
+| 编号 | 目标 | 可验证结果 |
+| --- | --- | --- |
+| G1 | 让所有子 Agent 遵守统一最低行为契约 | 通用工作宪法 8 条始终出现在注入提示与角色卡中，即使自由编队也生效 |
+| G2 | 让编队「有方法」而非套模板 | 6 套内置方法论按目标关键词自动匹配；置信度不足时回退自由编队；用户可建自定义方法论 |
+| G3 | 让标准「先查库、再联网、后确认」 | 识别行业并命中标准库，或给出检索词；库外标准只能以草案进入待确认区，用户明确确认后才入库并写入角色卡 |
+| G4 | 让编队过程可见、可复盘 | 面板展示运行、子 Agent、任务、模型档位、token、决策日志与历史报告 |
+| G5 | 让用户能干预编队 | 运行中可记录插话干预（演示模式可真实改变演示编队）；真实干预的自动下发见第 12 节差距 |
+| G6 | 不破坏 v2 使用方式 | 静态名册、单队/多队激活、@团队/@成员复制、JSON 导入导出、恢复默认继续可用 |
+
+### 2.2 非目标
+
+- 不是独立的多 Agent 调度引擎：真正创建、运行、验收子 Agent 的是主 Agent 通过 DSH 原生 `subagent` / `team_task_*` 工具完成，插件不拦截也不替代这些工具。
+- 不是标准全文数据库：内置标准只是工作索引，具体条款须以官方发布版本为准。
+- 不是模型路由网关：`modelTiers` 只是给主 Agent 的提示建议，实际可用路由由 `list_subagent_models` 决定。
+- 不提供云端同步、多用户协作或远程访问：数据只落本机 `~/.dsh/my-teams.json`，HTTP 路由只接受本机回环来源。
+- 不承诺自动执行合规审查：标准命中结果不构成法律意见。
+
+## 3. 用户与角色
+
+| 角色 | 说明 | 主要诉求 |
+| --- | --- | --- |
+| 最终用户 | 在 DSH 对话中提出任务的开发者/产品/运营等 | 用自然语言获得合适的团队协作；能在侧栏看清过程并干预；能管理自己的方法论与标准 |
+| 主 Agent（lead） | 当前对话的总控 Agent，插件协议的主要执行者 | 拿到清晰的编队流程、方法论/标准/角色卡与上报接口；知道护栏与回退策略 |
+| 子 Agent（teammate） | 主 Agent 通过原生 `subagent` 创建的执行者 | 拿到包含宪法、领域原则、适用标准、职责、交付物、DoD 的角色卡 prompt |
+| 插件宿主（DSH） | 提供 `webServer`、`systemPrompt`、`slots`、`locale` 等扩展点 | 插件按扩展点约定注册路由、提示词段与面板，不破坏宿主 |
+
+## 4. 核心概念与术语
+
+| 术语 | 定义 |
+| --- | --- |
+| 通用工作宪法 | 8 条默认原则（先读后改、最小变更、严格边界、事实与推断分离、结构化汇报、阻塞即上报、可追溯与可回滚、遵循平台原生能力），存入 `state.constitution`，可在状态文件中自定义（最多 24 条、每条 300 字） |
+| 方法论（Playbook） | 一组领域原则 + 角色分工（职责/交付物/DoD/建议档位）+ 验收清单 + 触发关键词，如「软件工程」「市场调研」 |
+| 自由编队 | 不绑定方法论，由主 Agent 按目标实时决定人数、分工与模型；通用宪法仍生效 |
+| 行业 | 由目标文本（可带工作区提示）推断出的 12 个行业之一；`general` 为兜底但不是自动推断结果 |
+| 标准库 | 8 条内置标准 + 最多 40 条用户已确认/手动新增的自定义标准；内置条目标记 `origin: "builtin"`、`confirmedByUser: false`，不是用户逐条确认 |
+| 待确认草案 | 主 Agent 对库外标准联网检索后提交的 `pendingStandards`，最多 20 条；用户确认前不得当作既定约束 |
+| 角色卡（role card） | 由 `role_card` 动作或内部 `roleCard()` 合成的 prompt 文本：角色标题 + 通用宪法 + 方法论原则 + 适用标准 + 角色职责/交付物/DoD + 建议模型档位 |
+| 运行（Run） | 一次团队编队的记录：目标、方法论、行业、标准、状态、子 Agent、任务镜像、决策日志、时间戳；最多保留 12 条 |
+| 子 Agent 记录 | 主 Agent 上报的成员信息：名称、角色、任务、模型、推理强度、状态、token、写范围、时间；受 `maxAgents` 上限约束 |
+| 共享任务板镜像 | 用 `sync_tasks` 从 DSH 原生 `team_task_list` 快照同步来的只读任务列表（最多 80 条），唯一事实来源仍是 DSH 任务板 |
+| 决策日志 | 每个运行最多保留最近 100 条，含系统日志与用户干预日志，支持受限的 `<b>` / `<code>` 富文本 |
+| 模型档位 | `strong`（强推理）/ `standard`（标准）/ `economy`（经济）三档到具体模型路由的映射，默认 `deepseek-reasoner · high` / `deepseek-chat · medium` / `deepseek-chat · low` |
+| 静态名册（v2） | `teams` 中固定成员列表，可激活后通过 `@TeamName` / `@member-name` 路由 |
+
+## 5. 产品范围与整体架构
+
+### 5.1 范围
+
+**本期范围（v3.4.0 已实现）**
+
+- Host 侧：两条本地 HTTP 路由（状态读写 + 团队动作）、系统提示段注入、数据加载/归一化/持久化、标准与方法论匹配、角色卡合成、运行与名册动作处理。
+- Client 侧：左侧栏「星阵」入口与主面板，6 个标签页（实时编队、任务板、蓝图与历史、标准库、方法论库、静态名册）、右侧决策日志与干预区、4 类弹窗（新建团队运行、模型与预算、角色卡/提示词预览、运行报告、子 Agent 详情）。
+- 独立原型：`prototype.html` 用于高保真交互参考，不依赖 DSH 运行环境，不参与插件运行时。
+
+**后续范围**：见第 12 节。
+
+### 5.2 架构与数据流
+
+```
+用户（对话自然语言）
+   │
+   ▼
+主 Agent（当前会话）
+   │  系统提示段：my-teams:active（order 8500，interpolate:false）
+   │  动态编队协议 + 宪法 + 方法论库清单 + 标准库清单 + 上报说明 + 已激活静态名册
+   │
+   ├─ POST /plugins/my-teams/team  {action:"match_standard"}  → 行业 + 标准命中/检索词
+   ├─ POST /plugins/my-teams/team  {action:"propose_standard"} → 待确认草案
+   ├─ POST /plugins/my-teams/team  {action:"match_playbook"}  → 方法论或自由编队
+   ├─ POST /plugins/my-teams/team  {action:"role_card"}       → 角色卡文本
+   ├─ 原生 subagent 工具创建子 Agent（星形编队，不递归）
+   ├─ 原生 team_task_* 管理任务板
+   └─ POST /plugins/my-teams/team  上报 start_run / report_agent / sync_tasks / log_decision / finish_run
+                     │
+                     ▼
+          ~/.dsh/my-teams.json（schema v6，锁 + 临时文件原子替换）
+                     │
+                     ▼
+   Client 面板（GET state，运行中 2.5s 轮询；动作 POST team）
+                     │
+                     ▼
+用户查看实时编队 / 任务 / 历史 / 标准 / 方法论 / 名册，并做配置与演示交互
+```
+
+**关键边界**：面板与 HTTP 路由是「协议注入 + 可观测性 + 配置管理」层。面板的「启动编队」只登记一条 `running` 的运行记录并匹配方法论/标准，不会把目标发送到对话，也不会直接创建子 Agent；实际派发仍需用户在对话中向主 Agent 下达目标，由主 Agent 按协议执行并上报。
+
+## 6. 功能需求
+
+优先级定义：P0 = 核心链路，缺失则产品不成立；P1 = 重要体验/管理能力；P2 = 增强项。
+
+### FR-01 通用工作宪法
+
+| 编号 | 需求 | 优先级 | 当前实现 |
+| --- | --- | --- | --- |
+| FR-01-01 | 提供 8 条默认通用工作宪法，作为所有子 Agent 的最低行为契约 | P0 | 已实现：`CONSTITUTION` 8 条写入 `seed()` 与 `normalize()` 兜底 |
+| FR-01-02 | 宪法始终出现在注入主 Agent 的系统提示段中，自由编队同样生效 | P0 | 已实现：`sectionText()` 固定输出；`roleCard()` 固定输出 |
+| FR-01-03 | 宪法可由状态文件自定义，空数组/缺失时回退默认；最多 24 条、每条 300 字 | P1 | 已实现于 `normalize()`；面板「方法论库」只读展示，不提供编辑 |
+| FR-01-04 | 注入文本不被模板插值破坏（包含 `{`、`}`、`$` 等字符时原样保留） | P1 | 已实现：`interpolate: false` |
+| FR-01-05 | **自动启用**：注入提示以最高优先级声明本协议对会话内每次请求默认生效；主 Agent 自行完成行业识别、标准匹配、方法论选择、任务拆解、成员命名与编队执行，不得要求用户 @ 团队/成员、写出任何名称或手动开启/配置；仅用户明确说「不需要团队 / 只要简短回答 / 不要创建子 Agent」时跳过，简单闲聊或单步事实问答可简短直接回答 | P0 | 已实现于 `sectionText()`「自动启用」小节（v3.3） |
+| FR-01-06 | **可见启用标记与自动留痕**：每次实际启动编队（创建 ≥1 个子 Agent）时，主 Agent 必须在创建第一个子 Agent 前的第一条用户可见回复开头输出 `星阵已启用 · 本次编队：N 名成员（角色1 / 角色2 / …）`，不能只写在内部思考中；并先调用 `start_run` 再调用 `log_decision` 写入编队决策，使面板出现本次运行与日志；未创建子 Agent 的简单问答或用户跳过团队时不输出该标记 | P0 | 已实现于 `sectionText()`「自动启用」小节（v3.3） |
+| FR-01-07 | **编程任务收尾自动只读代码审查（v3.4）**：编程任务（新增或修改代码、脚本、配置、补丁）完成并验证后，主 Agent 检查自研插件 `dsh-plugin-codex-review` 是否已安装、已启用且 `codex_review_start` 可用。未安装时先询问是否安装并用它做只读审查，用户明确同意后才安装启用；已安装且已启用时，仅当会话权限为 `danger-full-access`（完全权限）或更高才直接调用，若为 `workspace-write`、`read-only`、其他较低权限或无法确认权限，必须先询问用户是否使用该插件做只读审查，明确同意后才调用；只调用 `codex_review_start` 并轮询 `codex_review_status`，禁止自动修复、合并、跳过、提交或推送；blocker/high 问题汇报后询问用户是否修复 | P0 | 已实现于 `sectionText()`「编程任务收尾：自动只读代码审查（v3.4 新增）」小节；桌面配置开启 `exposeChatControls: true` 后工具已注册 |
+
+**验收标准**：调用 `preview` 或查看系统提示段，可见 8 条默认宪法；删除自定义宪法（置空）后仍输出默认 8 条；自由编队运行的 `roleCard` 中同样包含宪法小节；提示段首部包含「自动启用（最高优先级，无需用户触发）」小节与「不得要求用户 @ 团队或成员」约束；并包含「可见启用标记（必须执行）」与「自动留痕（必须执行）」两条，分别要求用户可见的 `星阵已启用 · 本次编队：…` 标记以及 `start_run` + `log_decision` 上报；同时包含「编程任务收尾：自动只读代码审查（v3.4 新增）」小节，明确编程任务触发、插件检查、完全权限直接调用与较低/未知权限先询问、只读边界与结果汇报。
+
+### FR-02 行业识别
+
+| 编号 | 需求 | 优先级 | 当前实现 |
+| --- | --- | --- | --- |
+| FR-02-01 | 依据目标文本 + 可选 `workspaceHint` 推断行业，输出行业、置信度、候选列表与命中词 | P0 | 已实现：`detectIndustry()` 对 12 行业除 `general` 外做关键词打分 |
+| FR-02-02 | 行业专属词优先；`ai`、`app`、`产品`、`平台`、`开发`、`系统`、`插件`、`测试` 等泛词只作兜底弱信号，避免「医疗 App」被误判为互联网/软件 | P0 | 已实现：`GENERIC_INDUSTRY_WORDS` 先跳过；无专属命中时才对泛词计数，得分仅为命中个数 |
+| FR-02-03 | 英文/数字关键词按词边界匹配（避免 `ai` 命中 `email` 等）；中文按子串匹配 | P1 | 已实现：`keywordHit()` 对 `/^[a-z0-9]+$/i` 使用边界正则，其余 `includes` |
+| FR-02-04 | 置信度规则：无命中 0；并列或总分 ≤1 时 0.35；否则 `min(0.98, 0.5 + score*0.05 + min(0.15, margin*0.03))`，保留两位小数 | P1 | 已实现于 `detectIndustry()` |
+| FR-02-05 | `match_standard` 支持 `industryId` 显式指定行业，覆盖自动识别 | P1 | 已实现；未知 `industryId` 回退自动识别 |
+| FR-02-06 | 候选列表返回得分 ≥1 的前 4 个行业（按分数降序） | P2 | 已实现；泛词兜底时 `candidates` 可能为空 |
+
+**验收标准（已实测）**：
+
+- 目标「做一个面向欧盟用户的健康数据 App」→ 行业 `healthcare`（医疗与健康），置信度 0.90，命中 `iso-13485`、`iso-iec-27001`、`gdpr` 共 3 项。
+- 目标「做一个 AI 客服产品，包含评测与兜底方案」→ 仅泛词兜底，行业 `ai`，置信度 0.35，标准命中 3 项。
+- 目标「今天天气怎么样」→ 行业为空，置信度 0。
+
+### FR-03 标准库与标准确认流程
+
+| 编号 | 需求 | 优先级 | 当前实现 |
+| --- | --- | --- | --- |
+| FR-03-01 | 内置 8 条标准工作索引：GB/T 35273—2020、ISO/IEC 42001:2023、ISO/IEC 27001:2022、WCAG 2.2、GB/T 8567—2006、PCI DSS v4.0、ISO 13485:2016、EU GDPR (2016/679) | P0 | 已实现：`BUILTIN_STANDARDS`，`origin: "builtin"`、`confirmedByUser: false`、`status: "confirmed"` |
+| FR-03-02 | 用户已确认/手动新增的标准存于 `customStandards`（最多 40 条），可删除；内置标准不可覆盖、不可删除 | P0 | 已实现：`add_standard`、`confirm_standard`、`delete_standard` 校验内置 id |
+| FR-03-03 | 按行业 + 关键词匹配标准库：行业匹配优先，其次关键词命中数，通用标准靠后；最多返回 8 条 | P0 | 已实现：`matchStandards()`；中文关键词长度 ≥2、英文 ≥3 才计命中；行业匹配或关键词命中任一即可进入候选 |
+| FR-03-04 | 命中时返回 `status:"hit"`、`standards` 与提示「具体条款以官方发布版本为准」；未命中时返回 `status:"miss"`、`searchQueries`（3 条，无行业时 1 条默认检索式）与检索提示 | P0 | 已实现；检索词由行业 `query`、行业名 + 强制标准官方发布、目标摘要 + 适用标准等拼出 |
+| FR-03-05 | 主 Agent 对库外标准须联网检索后调用 `propose_standard` 提交草案；草案必须有 `id`、`name`、`source` 或 `url` 之一、`principles` 或 `checklist` 之一 | P0 | 已实现；`normalizeStandard()` 归一化后强制 `status:"draft"`、`confirmedByUser:false`、写 `proposedAt` |
+| FR-03-06 | 草案进入 `pendingStandards`（最多 20 条），同 id 重复提交覆盖旧草案；与内置或已入库自定义标准同 id 时拒绝 | P0 | 已实现；新草案 `unshift` 后 `slice(0, 20)` |
+| FR-03-07 | 用户明确确认后才可入库：`confirm_standard` 必须携带 `confirmed: true`、已存在的 `draftId`，且提交的 `standard`（可选）归一化后 id 必须与草案一致；确认后从待确认区移除并写入 `customStandards`，`status:"confirmed"`、`confirmedByUser:true`、`origin:"user"` | P0 | 已实现 |
+| FR-03-08 | 用户可驳回草案（`reject_standard`），驳回即从待确认区删除，不进入标准库 | P1 | 已实现 |
+| FR-03-09 | 面板可手动新增并确认标准（`add_standard`），直接写入 `customStandards` 并标记用户已确认；同 id 自定义标准覆盖 | P1 | 已实现；需注意手动新增视为用户直接确认，不经过待确认区 |
+| FR-03-10 | `role_card` 可将指定 `standardIds` 与目标匹配命中的标准合并去重后写入角色卡 | P1 | 已实现：`selected` 在前、`goalStandards` 在后按 id 去重；显式 `standardIds` 时仍会附加目标匹配结果 |
+| FR-03-11 | 注入提示中列出内置 + 自定义标准清单，并注明内置仅为工作索引；未确认草案不得当作既定约束 | P0 | 已实现于 `sectionText()` |
+
+**验收标准**：
+
+- 提交缺 `source`/`url` 或既无 `principles` 又无 `checklist` 的草案 → 返回失败，待确认区不变。
+- `confirm_standard` 不带 `confirmed:true` → 失败，草案仍在待确认区。
+- 确认有效草案 → 待确认区移除、已确认库新增且带「用户已确认」标签；`role_card` 指定该 id 时包含其原则。
+- 删除内置标准 → 失败「内置标准不可删除」；删除自定义标准 → 从已确认库消失。
+
+### FR-04 方法论库（Playbooks）
+
+| 编号 | 需求 | 优先级 | 当前实现 |
+| --- | --- | --- | --- |
+| FR-04-01 | 内置 6 套方法论：`software-engineering` 软件工程（5 角色）、`ai-product-design` AI 产品开发（6）、`internet-product-design` 互联网产品开发（6）、`marketing` 营销推广（5）、`market-research` 市场调研（6）、`general-writing` 通用写作与整理（4） | P0 | 已实现：`BUILTIN_PLAYBOOKS`，每套含 description/keywords/principles/roles/checklist |
+| FR-04-02 | 依据目标 + `workspaceHint` 对方法论关键词打分：中文/英文关键词按 `text.includes`，长度 ≥3 加 2 分否则加 1 分 | P0 | 已实现：`matchPlaybook()` |
+| FR-04-03 | 最高分 < 2 时视为未命中，回退自由编队（`playbook:null`、`confidence:0`），仍返回前 3 候选与宪法 | P0 | 已实现 |
+| FR-04-04 | 命中时置信度 `min(0.98, 0.55 + score*0.05 + min(0.15, margin*0.03))`，保留两位小数 | P1 | 已实现 |
+| FR-04-05 | 用户可在面板选择内置/自定义方法论或「自由编队」启动运行；策略 `bindPlaybookByDefault:true` 时未指定 `playbookId` 的 `start_run` 被拒绝 | P0 | 已实现于 `start_run`；面板新建弹窗可选自动/自由/具体方法论 |
+| FR-04-06 | 支持自定义方法论：`save_playbook` 校验 id + name，最多 20 条；内置 id 不可覆盖；同 id 自定义方法论覆盖更新 | P1 | 已实现；自定义列表 `push` 后 `slice(0, 20)`，超过 20 条时后加入者被静默丢弃 |
+| FR-04-07 | 自定义方法论字段归一化：id 仅保留字母数字下划线连字符，name/description 截断，keywords 小写去重前 40，principles ≤16 条每条 300，roles ≤16（tier 仅 strong/standard/economy，否则 standard），checklist ≤16 | P1 | 已实现于 `normalizePlaybook()` |
+| FR-04-08 | 面板可删除自定义方法论；内置方法论不显示删除入口 | P1 | 已实现；服务端 `delete_playbook` 对内置 id 静默成功（无实际变化） |
+| FR-04-09 | 面板可查看每套方法论的原则、验收清单、角色分工与档位，可预览角色卡（`role_card`） | P0 | 已实现 |
+| FR-04-10 | 面板「新建自定义方法论」表单支持名称、id、描述、触发关键词、领域原则（每行一条）；新建角色列表为空 | P1 | 已实现；角色编辑不在 UI 范围，可通过 API 保存含 roles 的方法论 |
+
+**验收标准（已实测）**：
+
+- 「修复插件升级后加载失败的问题并补充测试」→ `software-engineering`，置信度 0.79，命中「修复、插件、测试」。
+- 「调研国内 AI 编程助手市场并输出 MRD」→ `market-research`，置信度 0.81，命中「调研、市场、mrd」。
+- 「今天天气怎么样」→ `playbook:null`，置信度 0。
+- 「测试」→ 得分 1 < 2，自由编队。
+
+### FR-05 角色卡合成
+
+| 编号 | 需求 | 优先级 | 当前实现 |
+| --- | --- | --- | --- |
+| FR-05-01 | 角色卡标题格式 `## 角色卡：<角色名或 roleName> · <方法论名或"自由编队">` | P1 | 已实现 |
+| FR-05-02 | 依次输出通用宪法、领域方法论原则、适用行业标准（编号/名称/来源/链接/原则）、本角色职责、交付物、完成定义（DoD）、建议模型档位与对应路由 | P0 | 已实现于 `roleCard()`；无角色匹配时只输出前几节 |
+| FR-05-03 | `role_card` 动作支持 `playbookId`、`roleName`（缺省「自由角色」）、`goal`、`workspaceHint`、`industryId`、`standardIds`；始终返回 `ok:true` 与 `roleCard` | P1 | 已实现；未知 `playbookId` 等价于不绑定方法论 |
+
+### FR-06 运行生命周期与实时上报
+
+| 编号 | 需求 | 优先级 | 当前实现 |
+| --- | --- | --- | --- |
+| FR-06-01 | `start_run` 必须提供目标（去除首尾空白后非空，≤600 字）；可指定 `playbookId`、`autoMatch`（默认 true）、`workspaceHint`、`industryId` | P0 | 已实现 |
+| FR-06-02 | `start_run` 未指定方法论且 `autoMatch !== false` 时自动匹配；未指定且 `bindPlaybookByDefault:true` 且自动匹配失败时拒绝；`autoMatch:false` 直接自由编队 | P0 | 已实现；显式指定方法论时不做自动匹配 |
+| FR-06-03 | 运行记录行业与标准状态：标准库命中 → `library`；未命中但存在与识别行业同名的待确认草案（或草案 `industries` 含该行业 id）→ `pending_confirmation`；否则 `none`；无识别行业时任何待确认草案都算相关。`standardIds` / `standardNames` 只记录标准库命中项，不包含待确认草案 | P0 | 已实现 |
+| FR-06-04 | 运行默认决策：绑定方法论时写匹配结论与置信度；自由编队时说明由主 Agent 实时决定并全员遵守宪法；启动时写两条系统日志（创建运行 + 行业/标准结论） | P1 | 已实现；显式指定方法论时 `confidence` 为 `null`，日志会出现「置信度 null」（已知缺陷 D-01） |
+| FR-06-05 | 新运行插入 `runs` 头部，最多保留 12 条；每次变更更新 `updatedAt` | P1 | 已实现；**不强制结束已有运行**，可同时存在多条 `running` |
+| FR-06-06 | `report_agent` 创建或更新子 Agent：按名称匹配；字段 name（必需）、role、task、model、effort、status、tokens、scopes、playbookId、runId；`decision` 可选更新当前决策 | P0 | 已实现；status 仅接受 planning/running/waiting/done/stopped，其余归 running；缺省 `runId` 取首个 `running` 运行；**不保存 `tier` 字段**，界面档位由 effort/model 推断（见 FR-08-05） |
+| FR-06-07 | 新建子 Agent 时检查数量上限 `policy.maxAgents`（硬上限，1–32，默认 8），达到上限拒绝并提示；更新已有成员不受该检查限制 | P0 | 已实现；创建/完成时写系统日志，`done` 仅在状态由非 done 变更为 done 时写完成日志 |
+| FR-06-08 | 提供 `sync_tasks` 用原生 `team_task_list` 快照整体替换任务镜像（首选），以及 `report_task` 单条新增/更新（兼容） | P0 | 已实现；`sync_tasks` 忽略无效项与重复 id，最多 80 条，`title||subject`、`blocked_by[]`→dep、`write_scopes[]`→scope；`report_task` 新增时超过 80 条失败，id 必填 |
+| FR-06-09 | 任务状态仅接受 pending/waiting/running/done，其余归 pending；字段截断：id/title 60/300，owner 60，model 120，dep 120，scope 160 | P1 | 已实现 |
+| FR-06-10 | `log_decision` 追加系统/用户日志（`kind:"user"` 仅当显式传入），可同时更新 `decision`；`intervene` 追加 `用户插话：<text>` 用户日志；日志最多保留最近 100 条，单条 ≤800 字 | P0 | 已实现；`intervene` 在无进行中运行时报错；提示语「将在下一轮注入主 Agent 上下文」当前并未实际注入（已知差距 D-02） |
+| FR-06-11 | `finish_run` 将运行标记为 `done`（默认）或 `stopped`（`status:"stopped"`），以 `summary` 或默认文案更新决策并追加日志；无运行可结束时失败 | P0 | 已实现；缺省 `runId` 取首个 `running` 运行 |
+| FR-06-12 | `report_agent` 的 token 为自由文本（如 `3.2k`、`11.4k`、`2m` 不计 token）；面板统计时解析 k/m/纯数字 | P1 | 已实现于客户端 `parseTokenK()`：`m`×1000、无单位且 >1000 除以 1000、否则按原数；非数字按 0 |
+| FR-06-13 | 实际子 Agent 数量、并发、预算、模型路由由主 Agent 按协议遵守；插件只硬限制已上报的 `maxAgents` 与绑定策略 | P0 | 边界现状：`maxConcurrent`、`budgetK`、`modelTiers` 仅写入提示与界面，不做运行时强制（已知差距 D-03） |
+
+### FR-07 模型与预算策略
+
+| 编号 | 需求 | 优先级 | 当前实现 |
+| --- | --- | --- | --- |
+| FR-07-01 | 策略字段：`maxAgents`（1–32，默认 8）、`maxConcurrent`（1–8，默认 4）、`budgetK`（5–1000，默认 100）、`bindPlaybookByDefault`（布尔，默认 false）、`modelTiers.strong/standard/economy`（≤120 字） | P0 | 已实现于 `normalize()` 与 `update_policy` |
+| FR-07-02 | `update_policy` 对数值做整数与范围校验；不合法或越界时保留旧值（不报错）；布尔仅 `true` 为真；档位传空字符串保留旧值，超长截断 120 | P1 | 已实现 |
+| FR-07-03 | 策略变更实时反映到系统提示的护栏行与模型档位行 | P0 | 已实现：`sectionText()` 每次读取当前 `state.policy` |
+| FR-07-04 | 面板顶栏「⚙ 模型与预算」弹窗可编辑上述字段并保存；「策略设置」标签不存在，策略入口仅为此弹窗与「静态名册」里的模式/重置按钮 | P1 | 已实现：`renderPolicyModal()`；`renderSettings()` 为未挂载的遗留函数 |
+| FR-07-05 | 面板策略草稿仅在状态 `updatedAt` 变化时同步服务端值，避免轮询覆盖正在编辑的输入 | P1 | 已实现：`policyRevRef`；`update_policy/reset/import` 成功后同步草稿 |
+
+### FR-08 实时编队面板
+
+| 编号 | 需求 | 优先级 | 当前实现 |
+| --- | --- | --- | --- |
+| FR-08-01 | 无任何运行时默认展示一段编队演示快照并明确标注「演示模式」，避免空白页；用户操作过演示或存在真实运行后不再展示自动快照 | P0 | 已实现：`demoSnapshot()` idx=6，4 个子 Agent、5 个任务（T1/T2 完成、T3 运行中、T4 待处理、T5 等待）、7 条日志；`demoTouchedRef` 控制 |
+| FR-08-02 | 目标横幅展示当前目标与描述/当前决策、运行状态（执行中/已完成/已停止/未开始）；真实运行无描述时回退显示决策 | P0 | 已实现 |
+| FR-08-03 | 5 项指标：存活子 Agent（已上报成员总数 / `maxAgents`）、任务进度（done 数 / 总数）、模型档位（去重档位数）、累计 Token（k tok，保留 1 位）、预算消耗（`min(100, round(totalK/budgetK*100))`%） | P0 | 已实现；注意「存活子 Agent」统计的是全部已登记成员（含已完成/已停止），不是仅活跃成员（已知差距 D-04） |
+| FR-08-04 | 编队总控区展示 lead 身份、状态（编排中/已完成/已停止/待命）与当前决策；演示模式提供「播放编队演示 / 继续 / 暂停 / 重置」；真实运行中提供「结束本次」 | P0 | 已实现；真实运行时仍显示演示按钮（可播放本地演示，不影响真实状态） |
+| FR-08-05 | 子 Agent 卡片展示头像字、名称、角色、状态标签（规划中/运行中/等待依赖/已完成/已停止）、任务与进度说明、模型 + 推理强度、档位标签、token 与耗时、写范围、「查看对话」入口 | P0 | 已实现；档位推断：显式 `tier` 优先（仅当状态文件中成员自带 `tier` 时；`report_agent` 当前不保存该字段），其次 effort（high/max→strong，low/minimal→economy，medium→standard），其次 model（reasoner/opus→strong，mini/flash/haiku→economy），否则 standard；进度条 pct：显式数值优先，否则 done 100 / running 60 / planning 20 / 其他 0 |
+| FR-08-06 | 无子 Agent 时展示空状态与「播放编队演示」「＋ 新建团队」按钮 | P1 | 已实现；自动演示快照不为空，真实运行未上报成员时可见 |
+| FR-08-07 | 「查看对话」打开子 Agent 详情弹窗：状态、角色、任务、模型、用量与耗时、写范围，以及包含该 Agent 名称的最近 6 条日志 | P1 | 已实现；日志按文本包含名称过滤，可能包含提及该名称的其他成员日志 |
+| FR-08-08 | 演示可播放 7 步脚本（每 1.45 秒一步）：拆解 5 任务→创建 analyst/architect/coder→验收 T1 并增补 qa→验收 T2→全部完成；过程中更新任务状态、日志与决策；结束后状态 done 并停止播放 | P0 | 已实现于 `demoAdvance()` |
+| FR-08-09 | 演示支持暂停/继续/重置；暂停保留当前步；重置在无真实运行时回到快照（paused），有真实运行时退出演示并重新加载 | P1 | 已实现 |
+| FR-08-10 | 演示模式干预可被脚本响应：「经济/便宜」→ 将 qa 模型改为 `deepseek-chat · low` 并同步 T5 模型、写响应日志；「安全」→ 首次增补 security 成员与 T6 任务（重复则提示已存在）；「暂停」→ 停止播放并暂停扩编；其他文本→记录并回复将结合当前编队处理 | P1 | 已实现于 `demoIntervene()`；仅演示本地状态，不写服务端 |
+| FR-08-11 | 真实运行干预：仅当存在 `running` 运行时可发送；调用 `intervene` 写入用户日志；无运行时报错「当前没有进行中的团队运行，无法发送干预。」 | P1 | 已实现；输入框禁用逻辑 `canIntervene = viewIsDemo || active.status==="running"`；实际仅记录日志（D-02） |
+| FR-08-12 | 右侧常驻「编队决策日志」：按时间展示日志，用户日志高亮，自动滚动到底部；无日志显示空提示 | P0 | 已实现；`richText()` 仅将受控 `<code>`/`<b>` 转为 React 元素，其余按文本转义渲染 |
+| FR-08-13 | 状态每 2.5 秒轮询刷新；存在运行中时保持该轮询节奏（依赖运行中标志重建定时器）；请求禁用缓存 | P0 | 已实现：`fetch(ROUTE,{cache:"no-store"})`，`setInterval` 2500ms |
+| FR-08-14 | 页面顶部显示操作反馈消息（成功提示 2.2 秒左右）与错误提示条；持久化失败时显示「改动仅保存在内存」警告 | P1 | 已实现：`copied` 状态、`error`、`storage.ok === false` 提示 |
+
+### FR-09 任务板面板
+
+| 编号 | 需求 | 优先级 | 当前实现 |
+| --- | --- | --- | --- |
+| FR-09-01 | 以表格展示当前视图的任务：任务（id · 标题）、状态标签（待处理/运行中/等待依赖/已完成）、负责人、使用模型、依赖与写范围 | P0 | 已实现 |
+| FR-09-02 | 无任务时显示说明「暂无任务。启动团队运行后，主 Agent 会把共享任务板快照同步到这里。」 | P1 | 已实现 |
+| FR-09-03 | 任务数据仅来自运行记录的镜像，面板不提供创建/修改/删除任务入口 | P1 | 已实现；原型中的状态筛选与关键词搜索未在插件中实现（已知差距 D-05） |
+
+### FR-10 蓝图与历史
+
+| 编号 | 需求 | 优先级 | 当前实现 |
+| --- | --- | --- | --- |
+| FR-10-01 | 展示 6 套内置 + 自定义方法论蓝图卡片（名称、描述、前 6 个角色及档位、「使用此蓝图」）与「自由编队（默认）」卡片 | P0 | 已实现；点击「使用此蓝图」打开新建团队运行弹窗并预选对应方法论（自由编队为 `free`） |
+| FR-10-02 | 展示历史运行列表：目标、子 Agent 数、任务数、总 token（k）、创建时间、方法论名或「自由编队」、状态标签、「查看报告」 | P0 | 已实现；时间取 ISO 字符串前 16 位并将 `T` 替换为空格；无历史显示空提示 |
+| FR-10-03 | 「查看报告」弹窗展示运行报告：方法论/行业/时间摘要、目标与决策、子 Agent 列表（名称/角色/模型/用量/写范围/状态）、任务板（标题/负责人/模型/依赖/写范围/状态）、决策日志 | P0 | 已实现；仅只读，无导出或「沉淀为模板」动作（原型有此概念，插件未实现） |
+| FR-10-04 | 历史列表按 `runs` 存储顺序（最新在前）；运行结束后可在列表查看 | P1 | 已实现 |
+
+### FR-11 标准库面板
+
+| 编号 | 需求 | 优先级 | 当前实现 |
+| --- | --- | --- | --- |
+| FR-11-01 | 行业识别区：输入目标、下拉选择「自动识别行业」或具体行业，点击「识别行业 / 查标准库」调用 `match_standard` 并展示行业、置信度、命中/库内暂无、候选行业、命中标准或可复制检索词 | P0 | 已实现；目标输入与新建团队弹窗共用 `goal` 状态 |
+| FR-11-02 | 待确认标准草案区：展示数量、每条草案的编号/名称、行业、来源/链接/范围、原则，提供「确认并入库」「驳回」按钮 | P0 | 已实现；确认调用 `confirm_standard {draftId, standard:s, confirmed:true}` |
+| FR-11-03 | 已确认标准库区：展示内置 + 自定义全部标准、来源/链接/范围、原则；内置标「内置 · 随插件启用」，自定义标「用户已确认」且提供「删除」 | P0 | 已实现；内置不显示删除 |
+| FR-11-04 | 手动新增并确认标准表单：名称、编号、id、适用行业、发布机构、来源链接、适用范围、关键原则（每行一条）；仅校验 id 与 name 非空，其余由服务端归一化 | P1 | 已实现；提交后直接入库并标记用户确认 |
+
+### FR-12 方法论库面板
+
+| 编号 | 需求 | 优先级 | 当前实现 |
+| --- | --- | --- | --- |
+| FR-12-01 | 展示通用工作宪法（只读）与「自由编队同样适用」标签 | P0 | 已实现 |
+| FR-12-02 | 方法论列表以胶囊切换；展示当前方法论名称、描述、关键词、领域原则、验收清单、角色分工与档位、每个角色的「角色卡」按钮、整体「预览角色卡」按钮 | P0 | 已实现；默认选中 `ai-product-design`，若不存在则回退到列表第一项 |
+| FR-12-03 | 「选用此方法论」按钮目标为进入新建流程并携带当前方法论；「删除此自定义方法论」仅对非内置显示 | P1 | 部分实现：「选用此方法论」当前仅清空目标、设置 `chosenPb` 并切到实时编队，未打开新建弹窗，也无输入目标入口（已知缺陷 D-06）；删除已实现并在成功后回退选中 `software-engineering` |
+| FR-12-04 | 新建自定义方法论表单：名称、id、描述、触发关键词（逗号分隔）、领域原则（每行一条）；保存后自动选中新方法论；名称为空或 id 为空时前端提示「请填写名称与 id。」 | P1 | 已实现；角色列表为空 |
+
+### FR-13 静态名册（v2 兼容）
+
+| 编号 | 需求 | 优先级 | 当前实现 |
+| --- | --- | --- | --- |
+| FR-13-01 | 首次使用预置 4 支团队：`dev` AI 产品开发团队（4 人）、`ops` AI 产品运营团队（3 人）、`sre` AI 产品运维团队（3 人）、`research` 市场调研团队（6 人） | P0 | 已实现于 `seed()`；成员名全局唯一 |
+| FR-13-02 | 支持激活/取消激活团队；单队模式激活新团队替换原激活；多队模式激活为追加、重复激活幂等；取消激活移除 id | P0 | 已实现于 `activate` / `deactivate` |
+| FR-13-03 | 支持切换单队/多队模式：`set_mode` 仅接受 `single`/`multi`；切到 `single` 时只保留第一个激活 id | P1 | 已实现 |
+| FR-13-04 | 名册卡片展示颜色点、团队名、已激活标签、描述、成员 `@name` 按钮（title 含角色与描述）、「激活/取消激活」「复制 @」；已激活团队才出现在注入提示的兼容小节 | P0 | 已实现 |
+| FR-13-05 | 「导出 JSON」复制 `{version, mode, teams}`（格式化 2 空格）；「导入 JSON」选择文件解析后调用 `import`，JSON 解析失败提示「JSON 解析失败：…」 | P1 | 已实现 |
+| FR-13-06 | `import` 要求 `teams` 数组，先校验团队名不重复、id 不重复、成员名全局唯一、团队数 ≤40、单队成员 ≤24；导入后保留现有策略/宪法/方法论/标准/待确认/运行记录，仅替换 teams 并归一化 mode/activeTeamIds | P1 | 已实现；导入失败提示「导入失败：<原因>」 |
+| FR-13-07 | `reset` 必须 `confirm:true`；恢复默认会清空自定义方法论、自定义标准、待确认草案与运行记录并回到种子状态；面板按钮弹 `window.confirm` 二次确认 | P1 | 已实现；取消确认不调用 |
+| FR-13-08 | 支持 v2 API：`create_team`、`update_team`、`delete_team`（面板暂无创建/编辑团队表单，可通过 API 或导入完成） | P1 | 已实现；`create_team` 检查团队名重复与上限、id 冲突加 `-2/-3` 后缀、成员按 `name|role|description` 解析；`update_team` 经 `validateRoster` 校验；`delete_team` 同时从激活列表移除 |
+| FR-13-09 | 「预览注入提示」打开弹窗展示当前 `promptText` 全文，可复制全文/关闭 | P1 | 已实现；弹窗同时用于角色卡预览，标题区分 |
+| FR-13-10 | 系统提示中声明：只有用户明确写出 `@TeamName` 或 `@member-name` 时才按 v2 名册路由；其余请求一律按动态编队协议自动执行，不需要 @ 或写出任何名字 | P1 | 已实现于 `sectionText()` 可选静态名册小节（v3.3 调整为显式 @ 才路由） |
+
+### FR-14 客户端入口、导航与交互框架
+
+| 编号 | 需求 | 优先级 | 当前实现 |
+| --- | --- | --- | --- |
+| FR-14-01 | 在左侧栏 `sidebar.panellist` 注册「星阵」入口（id `my-teams`，order 6，中英文文案 `panel.label`），图标使用内联 SVG data URI 渲染的 `Icon` 组件 | P0 | 已实现；此前误把图标 URI 字符串当组件导致入口不可见，已修复为 React 组件 |
+| FR-14-02 | 在 `main` 槽位注册同 id 面板，注入 `t` 与 `backToConversation`（调用 `layout.selectPanel(null)` 返回对话） | P0 | 已实现 |
+| FR-14-03 | 顶栏展示标题「星阵」、副标题「AI 动态编队 · 自动启用 · 实时可观测」、6 个标签（实时编队、任务板、蓝图与历史、标准库、方法论库、静态名册）、反馈胶囊、「⚙ 模型与预算」「＋ 新建团队」「刷新」「← 返回对话」 | P0 | 已实现（v3.3 更名与副标题更新）；`en` 仅覆盖少量导航键，主体内容为中文 |
+| FR-14-04 | 样式通过 `ensureStyle()` 向 `document.head` 注入/更新 `#mt3-style`；热更新后内容变化时更新旧 style 的 `textContent`，不重复插入 | P0 | 已实现；修复了旧样式残留导致界面错乱的问题 |
+| FR-14-05 | 面板加载失败显示「加载失败，请重试: <错误>」；操作失败显示服务端 `message`；操作中按钮禁用（并发请求计数） | P1 | 已实现 |
+| FR-14-06 | 新建团队运行弹窗：目标 textarea、方法论下拉（自动匹配/自由编队/各方法论）、4 个快速目标、取消/启动；启动中显示「启动中…」，目标为空禁用；启动成功后关闭弹窗、清空目标与匹配结果、退出演示并切到实时编队 | P0 | 已实现；快速目标点击填充目标并重置方法论为自动 |
+| FR-14-07 | 复制功能使用 `navigator.clipboard.writeText`，成功提示「已复制到剪贴板」或自定义标签，失败显示「复制失败：…」；无剪贴板权限时（如沙箱 iframe）会报错 | P1 | 已实现 |
+| FR-14-08 | 删除、重置等破坏性操作需显式确认；内置方法论/标准不提供删除入口 | P1 | 重置有 `window.confirm`；删除自定义方法论/标准无二次确认（按钮直接调用 API） |
+
+### FR-15 Host 路由、认证与并发
+
+| 编号 | 需求 | 优先级 | 当前实现 |
+| --- | --- | --- | --- |
+| FR-15-01 | 注册两条 exact 路由：`/plugins/my-teams/state` 与 `/plugins/my-teams/team`，并注册系统提示段 `my-teams:active`（order 8500，`interpolate:false`） | P0 | 已实现于 `apply(ctx)` 的 `ctx.inject(['webServer','systemPrompt'])` |
+| FR-15-02 | 仅允许本机来源：路由级 `auth` 函数校验 `Origin`（必须 localhost/127.0.0.1/::1）、`Sec-Fetch-Site`（不得 cross-site）、`Host`（localhost/127.0.0.1/::1）；handler 内 `trusted(req)` 二次兜底，额外允许 Host 等于本地 socket 地址 | P0 | 已实现；不满足返回 403 `{"error":"forbidden"}` |
+| FR-15-03 | `state` 路由：GET 返回完整状态视图；POST 保存整份状态（可包在 `{state, baseUpdatedAt}` 或裸状态）；其他方法 405 | P0 | 已实现 |
+| FR-15-04 | `team` 路由：仅 POST；动作由 `applyTeamAction` 分发；成功 HTTP 200，业务失败 HTTP 400，乐观并发冲突 HTTP 409，响应 `{ok,message,state}` 或冲突 `{ok:false,conflict:true,message,state}` | P0 | 已实现 |
+| FR-15-05 | 写类动作支持 `baseUpdatedAt` 乐观并发：传入且不等于当前 `updatedAt` 时返回冲突且不改状态；只读动作 `list/preview/v3/match_playbook/match_standard/role_card` 忽略该检查；`state` POST 冲突返回 409 `{error:"conflict",...}` | P0 | 已实现 |
+| FR-15-06 | 请求体限制：Content-Type 为空或 `application/json`/`text/plain` 才接受，否则 415 `unsupported content type`；体积 >2 MiB 返回 413 `payload too large`；非法 JSON 返回 400 `invalid json` | P1 | 已实现于 `readableBody()`；超限时可能先断开连接，调用方应按连接被拒绝处理并确认状态未写入 |
+| FR-15-07 | 未知 action 返回 `ok:false` 与「未知 action "<action>"。」；团队动作 list 返回团队数/运行数；preview 返回 `promptText`；v3 返回状态已读取 | P1 | 已实现 |
+
+### FR-16 数据模型、归一化与持久化
+
+| 编号 | 需求 | 优先级 | 当前实现 |
+| --- | --- | --- | --- |
+| FR-16-01 | 状态文件位于 `~/.dsh/my-teams.json`，schema `version: 6`；首次 `apply` 时若文件不存在则写入种子状态 | P0 | 已实现：`dataFile()`、`apply` 内 `existsSync` 判断 |
+| FR-16-02 | `load()` 文件不存在、JSON 解析失败或结构不合法（无 teams 数组）时返回种子状态；旧版本或缺少自定义标准/待确认/updatedAt 字段时保存归一化结果 | P0 | 已实现；注意文件损坏时 `load` 返回 seed 但不立即覆盖损坏文件，直到下一次 commit |
+| FR-16-03 | `normalize()` 对全部字段做默认值、类型、范围、长度与去重约束（见第 8 节） | P0 | 已实现 |
+| FR-16-04 | `commit()` 归一化后更新单调递增的 `updatedAt`（若新时间不晚于旧值则旧值 +1ms）；写入失败记录 `lastSaveError` 并继续更新内存状态，`storage.ok=false` 与 `error` 暴露给面板 | P0 | 已实现 |
+| FR-16-05 | 写入使用 `~/.dsh/my-teams.json.lock` 排他锁（最多尝试 6 次，每次失败短暂等待约 15ms，锁文件超过 10 秒视为陈旧并删除）、临时文件 `my-teams.json.tmp-<pid>-<seq>`、优先 `rename` 原子替换（失败回退直接写），finally 释放 fd/清理临时文件与锁 | P0 | 已实现；锁仍忙时抛 `data file lock busy` |
+| FR-16-06 | 状态视图 `stateView()` 返回持久字段 + 派生 `playbooks`、`standards`、`industries`（仅 id/name/query）、`storage`、`promptText` | P0 | 已实现 |
+
+### FR-17 独立原型
+
+| 编号 | 需求 | 优先级 | 当前实现 |
+| --- | --- | --- | --- |
+| FR-17-01 | 提供可直接用浏览器打开的 `prototype.html`，不依赖 DSH 运行环境，用于视觉与交互评审 | P1 | 已实现，1833 行自包含 HTML |
+| FR-17-02 | 原型覆盖 6 个页面、两套可播放演示（软件开发/市场调研）、任务筛选搜索、标准确认/驳回/新增、方法论角色卡/新建/删除、名册激活/复制/导入导出/重置、弹窗等 | P1 | 已实现；原型交互多于插件（如任务筛选/搜索、两套演示、历史 3 条示例、沉淀模板概念） |
+| FR-17-03 | 插件面板布局与视觉对齐原型：左侧页面区 + 右侧常驻决策日志，卡片/胶囊/表格风格一致 | P1 | 已实现；插件为真实数据驱动的子集，详见第 12 节 |
+
+## 7. 关键用户流程
+
+### 7.1 自然语言触发动态编队（主流程）
+
+1. 用户在对话中直接提出目标，例如「做一个面向欧盟用户的健康数据 App」；无需 @ 星阵或任何成员，也无需写出团队名。
+2. 主 Agent 按系统提示中自动启用的动态编队协议，先调用 `match_standard`：识别行业 `healthcare`，命中 `iso-13485`、`iso-iec-27001`、`gdpr`，采用并核对官方条款。
+3. 若库内未命中：主 Agent 用 `web_search` / `web_fetch` 检索权威标准，整理草案后 `propose_standard`，向用户展示并等待明确确认；用户确认后 `confirm_standard {draftId, confirmed:true}` 入库，才可写入角色卡。
+4. 主 Agent 调用 `match_playbook`（或由用户指定/选择自由编队），置信度不足时自由编队。
+5. 主 Agent 拆解任务 DAG，调用 `start_run` 启动本次运行并调用 `log_decision` 写入编队决策；随后在第一条用户可见回复开头输出 `星阵已启用 · 本次编队：N 名成员（角色1 / 角色2 / …）`（不能只写在内部思考里），再为每个子 Agent 调用 `role_card` 生成 prompt（宪法 + 方法论原则 + 适用标准 + 职责/交付物/DoD），通过原生 `subagent` 创建成员并显式传 `provider/model/reasoning_effort`。
+6. 通过原生 `team_task_create/list/update` 管理共享任务板，并用 `sync_tasks` 把快照同步到面板；关键节点调用 `start_run` / `report_agent` / `log_decision` / `finish_run` 上报。
+7. 用户在侧栏「星阵」实时查看编队；可在右侧输入干预（记录到日志，见 D-02），或在对话中直接向主 Agent 提出调整。
+8. 完成后主 Agent 汇总产出并归档；用户可在「蓝图与历史 → 查看报告」复盘。
+9. 若本次为编程任务且编码与必要验证已完成，主 Agent 按「编程任务收尾」小节检查代码审查插件：未安装先询问是否安装并用它做只读审查；已安装且已启用时，仅当会话权限为完全权限（`danger-full-access`）或更高才直接调用 `codex_review_start`，权限较低或无法确认时先询问用户是否使用该插件做只读审查，明确同意后才调用。审查完成后汇报结论与 blocker/high 问题，不自动修复、提交、推送或合并。
+
+### 7.2 面板启动一次运行
+
+1. 点击顶栏「＋ 新建团队」或蓝图卡片「使用此蓝图」。
+2. 填写/选择目标（可点快速目标）、选择方法论（自动匹配/自由编队/指定）。
+3. 点击「▶ 启动编队」→ `start_run` 登记运行并自动匹配方法论/标准 → 关闭弹窗，切到「实时编队」。
+4. 运行记录进入 `runs` 并开始被 2.5 秒轮询；等待主 Agent 上报成员与任务。**面板不会自动把目标发给主 Agent**，用户仍需在对话中向主 Agent 提出目标，或由主 Agent 在后续轮次读取状态后执行。
+
+### 7.3 标准确认流程
+
+```
+目标 → match_standard
+   ├─ hit  → 采用标准并核对官方条款 → 写入角色卡
+   └─ miss → web_search/web_fetch → propose_standard（待确认草案）
+                 → 向用户展示草案并等待明确确认
+                 → 用户确认 → confirm_standard {draftId, confirmed:true} → customStandards（origin:user）
+                 → 用户驳回 → reject_standard → 删除草案
+```
+
+### 7.4 静态名册使用
+
+1. 在「静态名册」激活一支或多支团队（单队模式仅一支；多队模式可多支），切换单队/多队模式。
+2. 复制 `@TeamName` 或 `@member-name` 粘贴到对话中，按 v2 名册路由。
+3. 可导出 JSON 备份、导入 JSON 恢复名册（保留 v3 配置）；「恢复默认」需确认，会清空全部 v3 数据。
+
+### 7.5 演示模式
+
+无真实运行且用户未操作过演示时，实时编队默认展示演示快照并标注「演示模式」。点击「▶ 播放编队演示」从第 1 步开始播放 7 步脚本（每 1.45 秒一步），可暂停/继续/重置；演示期间可通过右侧输入或快捷胶囊干预，脚本按关键词响应（经济、安全、暂停）。真实运行开始后演示退出，显示真实数据。
+
+## 8. 数据模型（schema v6）
+
+### 8.1 状态文件结构
+
+```json
+{
+  "version": 6,
+  "mode": "single",
+  "activeTeamIds": [],
+  "teams": [
+    {
+      "id": "dev",
+      "name": "AI 产品开发团队",
+      "description": "负责需求分析、架构设计、代码实现与代码评审。",
+      "tags": ["产品", "研发"],
+      "color": "blue",
+      "instructions": "",
+      "members": [{ "name": "dev-analyst", "role": "需求分析师", "description": "拆解需求、梳理验收标准。" }]
+    }
+  ],
+  "policy": {
+    "maxAgents": 8,
+    "maxConcurrent": 4,
+    "budgetK": 100,
+    "bindPlaybookByDefault": false,
+    "modelTiers": {
+      "strong": "deepseek-reasoner · high",
+      "standard": "deepseek-chat · medium",
+      "economy": "deepseek-chat · low"
+    }
+  },
+  "constitution": ["先读后改…（默认 8 条）"],
+  "customPlaybooks": [],
+  "customStandards": [],
+  "pendingStandards": [],
+  "runs": [
+    {
+      "id": "run-xxxx",
+      "goal": "目标",
+      "playbookId": "software-engineering",
+      "playbookName": "软件工程",
+      "industry": "软件与信息技术",
+      "standardIds": ["gb-t-8567"],
+      "standardNames": ["GB/T 8567—2006 计算机软件文档编制规范"],
+      "standardStatus": "library",
+      "confidence": 0.79,
+      "status": "running",
+      "decision": "匹配方法论「软件工程」（置信度 0.79），按角色卡动态编队。",
+      "agents": [
+        {
+          "name": "dev-coder", "role": "开发工程师", "task": "实现…", "model": "deepseek-reasoner",
+          "effort": "high", "status": "running", "tokens": "11.4k", "scopes": "index.js, client.js",
+          "playbookId": "software-engineering", "updatedAt": "20:15:00"
+        }
+      ],
+      "tasks": [
+        { "id": "T1", "title": "…", "status": "running", "owner": "dev-coder", "model": "…", "dep": "—", "scope": "index.js" }
+      ],
+      "logs": [{ "time": "20:15:00", "text": "创建团队运行 <b>…</b>…", "kind": "system" }],
+      "createdAt": "2026-12-30T12:15:00.000Z",
+      "updatedAt": "2026-12-30T12:15:00.000Z"
+    }
+  ],
+  "updatedAt": "2026-12-30T12:15:00.000Z"
+}
+```
+
+### 8.2 字段约束与归一化规则
+
+| 对象 | 字段 | 约束 / 归一化 |
+| --- | --- | --- |
+| 顶层 | `teams` | 非数组则 `normalize` 返回 null（load 回退 seed）；最多 40 支 |
+| 顶层 | `mode` | `multi`，或非 `single` 且激活数 >1 → `multi`；否则 `single`。`single` 仅保留第一个激活 id |
+| 顶层 | `activeTeamIds` | 兼容旧 `activeTeamId`；去重并过滤不存在的团队 id |
+| 顶层 | `runs` | 最多 12 条，新运行在前；`normalizeRun` 过滤无 id 项 |
+| 团队 | `id` | ≤100 字；缺省 `team-<i>`；重复加 `-2`、`-3`… |
+| 团队 | `name` | ≤80 字；缺省「未命名团队 i」；重名（不区分大小写）加 ` (2)`… |
+| 团队 | `description` / `instructions` | ≤600 / ≤800 字 |
+| 团队 | `tags` | 数组或逗号分隔字符串；去重（不区分大小写）≤8 个，每个 ≤24 字 |
+| 团队 | `color` | 仅 `blue/violet/emerald/amber/rose/cyan`，否则按索引循环分配 |
+| 团队 | `members` | ≤24 人；名称 ≤60 字全局唯一（小写比较），角色 ≤80，描述 ≤300；空名跳过；重复名丢弃 |
+| 策略 | `maxAgents` | 整数 1–32，默认 8 |
+| 策略 | `maxConcurrent` | 整数 1–8，默认 4 |
+| 策略 | `budgetK` | 整数 5–1000，默认 100 |
+| 策略 | `bindPlaybookByDefault` | 仅 `true` 为真，否则 false |
+| 策略 | `modelTiers.*` | ≤120 字，空值回退默认 |
+| 宪法 | `constitution` | 非空数组逐条 ≤300 字、最多 24 条；为空/缺失用默认 8 条 |
+| 自定义方法论 | `customPlaybooks` | 最多 20 条；id 必需（≤80，清洗为 `[a-zA-Z0-9_-]`）；name 必需（≤80）；roles ≤16；详见 FR-04-07 |
+| 自定义标准 | `customStandards` | 最多 40 条；排除与内置同 id；id ≤80 仅 `[a-zA-Z0-9_中文-]`（连续 `-` 压缩、去首尾 `-`）；name ≤160 |
+| 待确认草案 | `pendingStandards` | 最多 20 条；字段同自定义标准；`status:"draft"`、`confirmedByUser:false` |
+| 运行 | `goal` | ≤600 字 |
+| 运行 | `standardIds` / `standardNames` | 各 ≤12 项；id ≤80、名称 ≤160 |
+| 运行 | `standardStatus` | 仅 `library` / `pending_confirmation` / `none` |
+| 运行 | `status` | 仅 `running` / `done` / `stopped` |
+| 运行 | `decision` | ≤500 字 |
+| 运行 | `agents` / `tasks` | 数组，归一化时截断 ≤40 / ≤120；运行时新建受策略与 80 条上限约束 |
+| 运行 | `logs` | 归一化保留最近 100 条；运行时追加后截断最近 100 条 |
+| 子 Agent | `name` | ≤60 字，必需；按名称匹配更新 |
+| 子 Agent | `role` / `task` / `model` / `effort` / `tokens` / `scopes` | ≤80 / ≤300 / ≤120 / ≤40 / ≤40 / ≤160 字 |
+| 任务 | `id` / `title` | ≤60 / ≤300 字；`title` 兼容 `subject`；`sync_tasks` 去重且忽略无 id/非对象项 |
+| 任务 | `owner` / `model` / `dep` / `scope` | ≤60 / ≤120 / ≤120 / ≤160 字；兼容 `blocked_by[]`、`write_scopes[]` |
+| 标准 | `keywords` | ≤40 项，每项 ≤40 字小写去重；`principles` ≤12 条每项 ≤300；`checklist` ≤12 条每项 ≤200 |
+| 标准 | `source` / `url` / `scope` / `code` / `industry` | ≤160 / ≤300 / ≤500 / ≤80 / ≤80 字；`industry` 等于行业名称时自动补对应行业 id |
+
+### 8.3 内置行业目录（12）
+
+`ai` 人工智能与大模型、`finance` 金融与支付、`healthcare` 医疗与健康、`ecommerce` 电商与零售、`education` 教育与培训、`automotive` 汽车与出行、`government` 政务与公共服务、`legal` 法务与数据合规、`manufacturing` 工业与制造、`software` 软件与信息技术、`internet` 互联网与内容服务、`general` 通用与跨行业（仅兜底，不参与自动推断）。
+
+### 8.4 模型档位与默认路由
+
+| 档位 | 标签 | 默认映射 | 典型用途（提示词约定） |
+| --- | --- | --- | --- |
+| `strong` | 强推理 | `deepseek-reasoner · high` | 规划、架构、终审、复杂推理 |
+| `standard` | 标准 | `deepseek-chat · medium` | 常规分析、设计、评审、撰写 |
+| `economy` | 经济 | `deepseek-chat · low` | 批量执行、资料整理、验证、文档 |
+
+## 9. 接口规格
+
+所有接口仅本机可访问，返回 `Content-Type: application/json; charset=utf-8`、`Cache-Control: no-store`。
+
+### 9.1 `GET /plugins/my-teams/state`
+
+- 成功 `200`：返回 `stateView()`：持久字段 + `playbooks`、`standards`、`industries`、`storage`、`promptText`。
+- 非本机来源 `403 {"error":"forbidden"}`；非 GET/POST `405 {"error":"method not allowed"}`。
+
+### 9.2 `POST /plugins/my-teams/state`
+
+- 请求体：裸状态对象，或 `{state:{...}, baseUpdatedAt?}`。
+- `baseUpdatedAt` 存在且不等于当前 `updatedAt` → `409 {error:"conflict", message:"配置已在别处更新，请刷新后再编辑。", current: stateView()}`。
+- `validateRoster(payload)` 失败 → `400 {error:"<原因>"}`；`normalize` 返回 null → `400 {error:"invalid state: teams must be an array"}`。
+- 成功 `200`：返回归一化并持久化后的完整状态视图。
+
+### 9.3 `POST /plugins/my-teams/team`
+
+请求体 `{action, baseUpdatedAt?, ...参数}`。成功 `200 {ok:true,message,state}`；业务失败 `400 {ok:false,message,state}`；并发冲突 `409 {ok:false,conflict:true,message,state}`（冲突检查不适用于只读动作）。
+
+| 分类 | action | 参数 | 主要行为 / 失败条件 |
+| --- | --- | --- | --- |
+| 只读 | `list` | — | 返回团队数与运行数 |
+| 只读 | `preview` | — | 返回 `promptText` |
+| 只读 | `v3` | — | 返回状态 |
+| 匹配 | `match_playbook` | `goal`, `workspaceHint?` | 返回 `match:{playbook\|null, confidence, candidates, constitution}` |
+| 匹配 | `match_standard` | `goal`, `workspaceHint?`, `industryId?` | 返回 `match:{status, industry, confidence, candidates, standards, pending, searchQueries, note}` |
+| 角色卡 | `role_card` | `playbookId?`, `roleName?`, `goal?`, `workspaceHint?`, `industryId?`, `standardIds?` | 返回 `roleCard` 文本 |
+| 标准 | `propose_standard` | `standard:{id,name,...}` | 缺 id/name、缺 source 且缺 url、缺 principles 且缺 checklist、id 与内置/已入库冲突 → 失败；同待确认 id 覆盖；最多 20 |
+| 标准 | `confirm_standard` | `draftId`（或 `standard.id`）, `confirmed:true`, `standard?` | `confirmed` 非 true、草案不存在、提交数据 id 与草案不一致、内置冲突 → 失败；成功后移入 `customStandards` |
+| 标准 | `reject_standard` | `id` | 从 `pendingStandards` 移除（不存在也成功） |
+| 标准 | `add_standard` | `standard:{id,name,...}` | 需 id+name，内置 id 冲突失败；直接标记 `confirmedByUser:true` 并入库（同 id 自定义覆盖） |
+| 标准 | `delete_standard` | `id` | 内置失败；否则从 `customStandards` 移除（不存在也成功） |
+| 运行 | `start_run` | `goal`, `playbookId?`, `autoMatch?`, `workspaceHint?`, `industryId?` | 缺 goal 失败；`bindPlaybookByDefault` 且未绑定失败；成功登记 `running` 运行并写两条日志 |
+| 运行 | `report_agent` | `runId?`, `name`, `role?`, `task?`, `model?`, `effort?`, `status?`, `tokens?`, `scopes?`, `playbookId?`, `decision?` | 缺 name 或无进行中运行失败；新建超过 `maxAgents` 失败；已存在则合并更新 |
+| 运行 | `sync_tasks` | `runId?`, `tasks:[{id,title\|subject,status?,owner?,model?,blocked_by?\|dep?,write_scopes?\|scope?}]` | 无运行或 tasks 非数组失败；整体替换任务镜像，最多 80 条，忽略重复/无效 id |
+| 运行 | `report_task` | `runId?`, `id`, `title?`, `status?`, `owner?`, `model?`, `dep?`, `scope?` | 缺 id 或无运行失败；新增超过 80 条失败；存在则合并更新 |
+| 运行 | `log_decision` | `runId?`, `text`, `kind?`, `decision?` | 缺 text 或无运行失败；`kind:"user"` 才记为用户日志 |
+| 运行 | `intervene` | `runId?`, `text`, `decision?` | 缺 text 失败；无进行中运行失败；写 `用户插话：text` 用户日志（当前不自动注入主 Agent） |
+| 运行 | `finish_run` | `runId?`, `summary?`, `status?` | 无运行失败；`status:"stopped"` 否则 done；更新 decision 并追加日志 |
+| 策略 | `update_policy` | `maxAgents?`, `maxConcurrent?`, `budgetK?`, `bindPlaybookByDefault?`, `modelTiers?` | 非法值保留旧值；成功更新并返回状态 |
+| 方法论 | `save_playbook` | `playbook:{id,name,...}` | 缺 id/name 失败；内置 id 冲突失败；同 id 自定义覆盖；最多 20 |
+| 方法论 | `delete_playbook` | `id` | 从 `customPlaybooks` 移除；内置 id 无实际变化但返回成功 |
+| 名册 | `create_team` | `name`, `description?`, `tags?`, `color?`, `instructions?`, `members?`（`"name\|role\|description"` 字符串数组） | 缺 name、重名、超过 40 支失败；id 由名称 slug 生成并冲突加后缀 |
+| 名册 | `update_team` | `id` 或 `name`（定位）, `name?`, `description?`, `members?`, `tags?`, `color?`, `instructions?` | 找不到失败；经 `validateRoster` 校验（团队名/id/成员名冲突、成员上限） |
+| 名册 | `delete_team` | `id` 或 `name` | 找不到失败；同时从 `activeTeamIds` 移除 |
+| 名册 | `activate` | `id` 或 `name` | 找不到失败；单队模式替换激活，多队模式追加且幂等 |
+| 名册 | `deactivate` | `id` 或 `name` | 找不到失败；从激活列表移除 |
+| 名册 | `set_mode` | `mode:"single"\|"multi"` | 非法 mode 失败；single 截断为第一个激活 id |
+| 名册 | `import` | `teams:[...]`, `mode?`, `activeTeamIds?` | 缺 teams 数组或校验失败失败；保留其余 v3 状态，仅替换 teams 并归一化 |
+| 名册 | `reset` | `confirm:true` | 未携带 `confirm:true` 失败；成功后恢复 seed（清空 v3 数据与运行） |
+
+## 10. 非功能需求
+
+| 类别 | 需求 | 现状 |
+| --- | --- | --- |
+| 安全 | 仅本机回环可访问；校验 Origin / Sec-Fetch-Site / Host；拒绝跨站来源 | 已实现于 `trustedHeaders` / `trusted` / `authRule`；无额外用户鉴权，符合本机工具定位 |
+| 安全 | 前端日志富文本不得执行任意 HTML/脚本 | 已实现：`richText()` 只还原受控 `<b>`、`<code>` 标签，其余文本由 React 转义；不使用 `dangerouslySetInnerHTML` |
+| 安全 | 输入长度与数量限制，防止状态文件无限膨胀 | 已实现：见第 8 节；请求体上限 2 MiB |
+| 可靠性 | 状态写入不因单次失败丢失内存视图；写入原子化；并发写串行化 | 已实现：锁 + 临时文件 + rename 回退；`storage` 暴露最近结果；锁失败时 `lastSaveError` 记录并显示警告 |
+| 可靠性 | 文件损坏、旧版本、字段缺失时自动回退/迁移，不让面板崩溃 | 已实现：`load()` 回退 seed；`normalize()` 补默认值；旧版本尝试写回归一化结果 |
+| 兼容性 | 兼容 v2 静态名册数据与 `@提及`；保留旧 `activeTeamId` 字段 | 已实现 |
+| 兼容性 | 兼容旧 schema 状态文件（如 schema 5 / 早期 v3 状态） | 已实现：`load()` 归一化并写回；字段缺失回退默认 |
+| 性能 | 面板轮询间隔 2.5s，无缓存；状态体量受各列表上限约束 | 已实现；未做大状态压测，按上限估算单文件远小于 2 MiB |
+| 可维护性 | Host 与 Client 职责分离；`sectionText()` 为提示词唯一来源；注入提示可在面板预览 | 已实现 |
+| 可用性 | 错误提示、操作反馈、危险操作确认、演示标注、空状态引导 | 已实现（删除自定义项无二次确认） |
+| 国际化 | 侧栏与导航标签支持中英文文案回退 | 部分实现：`zh`/`en` 仅覆盖少量导航键；面板主体为中文 |
+| 可访问性 | 基础语义按钮/标签与可读对比度 | 未系统验收；图标 `img` 带 `aria-hidden`，大部分控件为原生 button/input/select/textarea |
+
+## 11. 成功指标与验收口径
+
+### 11.1 建议指标（当前未埋点，需后续建设）
+
+| 指标 | 定义 | 目标方向 |
+| --- | --- | --- |
+| 动态编队启用率 | 使用「星阵」协议的会话 / 总团队协作会话 | 提升 |
+| 方法论自动匹配采纳率 | 自动匹配后实际沿用该方法论的运行 / 自动匹配命中运行 | 提升 |
+| 标准确认转化率 | 用户确认的草案数 / 提交草案数 | 提升（同时关注驳回原因） |
+| 面板打开率与回访 | 打开侧栏面板的会话占比 / 周回访 | 提升 |
+| 运行归档完整率 | 有 `start_run` 且以 `finish_run` 收尾的运行 / 全部运行 | 提升 |
+| 预算偏差 | 运行上报 token / `budgetK` | 控制在约定范围 |
+
+当前实现无遥测上报，以上仅作为产品运营建议，不影响 v3.4.0 功能验收。
+
+### 11.2 v3.4.0 发布验收清单
+
+- [ ] 侧栏「星阵」入口可见，点击打开面板，6 个标签与右侧日志/干预区渲染正常，样式无错乱。
+- [ ] 注入提示以「自动启用（最高优先级，无需用户触发）」开头，明确要求不得让用户 @ 或写出团队/成员/方法论名称；`panel.label`、面板标题与语言包 meta 均为「星阵」/「Star Formation」，内部包名、路由与数据文件名保持不变。
+- [ ] 注入提示包含「可见启用标记（必须执行）」与「自动留痕（必须执行）」：要求实际编队时在用户可见回复中输出 `星阵已启用 · 本次编队：…`，并先 `start_run` 再 `log_decision`；未创建子 Agent 时不得输出该标记。
+- [ ] 注入提示包含「编程任务收尾：自动只读代码审查（v3.4 新增）」：编程任务完成并验证后检查 `dsh-plugin-codex-review`；未安装先询问安装；已安装且已启用时，完全权限或更高直接调用 `codex_review_start`，较低或未知权限先询问用户是否使用该插件做只读审查；仅只读调用，禁止自动修复、合并、跳过、提交或推送；桌面配置 `exposeChatControls: true` 后 `codex_review_*` 工具已对模型可见。
+- [ ] 默认无运行时显示「演示模式」快照；播放/暂停/重置与演示干预（经济/安全/暂停）符合 FR-08-08~10。
+- [ ] 通过面板新建运行（自动/自由/指定方法论）能写入 `runs` 并出现在实时编队；`bindPlaybookByDefault` 开启时无方法论被拒。
+- [ ] `match_standard` 对医疗健康示例返回 `healthcare`、0.90、3 项标准；对无匹配行业返回 `miss` 与检索词。
+- [ ] 草案提交、确认、驳回、删除全链路正确，内置标准不可删改，未确认草案不入库、不写入角色卡。
+- [ ] 方法论自动匹配示例结果与置信度正确；自定义方法论可保存、显示、删除；角色卡包含宪法/原则/标准/职责/交付物/DoD/档位。
+- [ ] 上报子 Agent 创建/更新、`maxAgents` 上限、`sync_tasks` 整体替换、`report_task` 兼容更新、日志截断与 `finish_run` 均正确。
+- [ ] 静态名册激活/取消、单多队切换、导入导出、恢复默认（二次确认）正确，激活团队出现在注入提示。
+- [ ] 非本机 Origin / cross-site / 非本机 Host 被拒 403；非法 JSON 400；错误 Content-Type 415；未知 action 400；乐观并发冲突 409 且不改状态。
+- [ ] 状态文件 schema v6 正确落盘，`storage.ok` 正常；模拟写入失败时内存状态保留并显示警告。
+- [ ] `README.md` 与 `PRD.md`、`测试用例.md` 描述一致，无未标注的实现差距。
+
+## 12. 已知差距、缺陷与风险
+
+### 12.1 已知缺陷（建议修复）
+
+| 编号 | 级别 | 描述 | 影响 | 建议 |
+| --- | --- | --- | --- | --- |
+| D-01 | P1 | 显式指定 `playbookId` 启动运行时 `confidence` 为 `null`，默认决策文案拼出「置信度 null」 | 运行日志/历史报告出现「null」，观感与可信度受损 | 显式指定时写「用户指定」或省略置信度描述；`normalizeRun` 允许 confidence 为 null 但决策文案需分支处理 |
+| D-02 | P0（能力差距） | 真实运行中 `intervene` 仅追加用户日志，提示语「将在下一轮注入主 Agent 上下文」并未实现；面板干预不改变真实运行 | 用户以为已调整编队，实际主 Agent 未收到 | 短期修正提示文案与 PRD/README 说明；中期把干预日志以「待处理用户指令」注入主 Agent 提示或由主 Agent 轮询消费 |
+| D-06 | P1 | 方法论库「选用此方法论」按钮只设置 `chosenPb` 并切到实时编队，不打开新建弹窗；实时编队也没有目标输入框，`startRun` 函数未被调用 | 该按钮无法完成「选用方法论启动」 | 改为打开新建团队弹窗并预选该方法论（复用 `openNewTeam(currentPb.id)`） |
+
+### 12.2 实现边界与差距（非缺陷，但需明确告知）
+
+| 编号 | 描述 | 影响 / 现状 |
+| --- | --- | --- |
+| D-03 | `maxConcurrent`、`budgetK`、`modelTiers` 仅为提示词与界面展示，插件不做运行时强制；`maxAgents` 仅硬限制已上报成员的新建，不拦截主 Agent 直接用原生工具创建更多子 Agent | 护栏依赖主 Agent 遵守；预算消耗为上报 token 的估算百分比 |
+| D-04 | 「存活子 Agent」指标统计全部已登记成员（含 done/stopped），不是仅活跃成员 | 指标名称与口径存在歧义，可在文案或计算上调整 |
+| D-05 | 原型中的任务状态筛选、关键词搜索、两套演示脚本、历史示例数据、沉淀模板动作在插件中未实现 | 插件任务板为只读全量表格；实时编队仅一套演示脚本；历史仅真实运行 |
+| D-07 | 可同时存在多条 `running` 运行（`start_run` 不结束旧运行）；缺省 `runId` 的 `report_agent` / `sync_tasks` / `log_decision` / `finish_run` 均作用于第一条 `running` 运行 | 并发多运行时上报可能写入较早运行；面板也只显示第一条 running（或首条历史） |
+| D-08 | 面板「启动编队」只登记运行，不发送对话消息、不直接派发子 Agent；实际编队依赖主 Agent 在对话中执行并上报 | 用户需在对话中同时向主 Agent 下达目标；面板定位为观测与配置台 |
+| D-09 | 自定义方法论 UI 只能创建无角色方法论，不支持编辑角色/原则或修改已有方法论（API 可保存完整 roles 并覆盖同 id） | 自定义方法论能力以 API 为主 |
+| D-10 | `delete_playbook` 对内置 id 返回成功但无变化；`create_team` 未像 `update_team` 那样经 `validateRoster` 校验，成员重复名会被归一化静默丢弃 | API 行为不一致，调用方需知悉 |
+| D-11 | 状态文件损坏时 `load()` 回退内存 seed，但不会立即覆盖损坏文件，直到下一次 `commit` 才写回 | 损坏文件在下一次写操作前仍留在磁盘；`storage` 初始为 ok |
+| D-12 | 面板 `en` 仅覆盖少量导航键，主体为中文；`renderSettings()` 为未挂载遗留代码；删除自定义项无二次确认 | 非功能与代码整洁度待优化 |
+| D-13 | `report_agent` 的 `tokens` 为自由文本，面板按 `k/m/纯数字` 粗解析，非标准格式（如 `3,200 tokens`、`2m 05s`）可能解析为 0 或误计；`agentTime` 实际读取 `time` 或 `updatedAt`，而服务端仅写 `updatedAt` 为 `HH:MM:SS`，因此耗时通常显示 `—`；`report_agent` 不保存 `tier`，无法通过上报显式指定档位 | 统计仅供估算，不是精确计费数据；档位只能由 effort/model 推断 |
+| D-14 | `role_card` 显式 `standardIds` 时仍会附加 `goal` 自动匹配命中的标准；无法仅用指定标准 | 可能引入用户未预期的标准条目，调用方可省略 `goal` 规避 |
+| D-15 | 原型中的「恢复默认」会重置整个状态（含标准/方法论/运行），面板确认文案已说明 | 数据丢失风险，测试与使用前应备份 `~/.dsh/my-teams.json` |
+
+### 12.3 后续路线建议
+
+| 优先级 | 事项 |
+| --- | --- |
+| P0 | 修复 D-01、D-02（至少先修正误导文案并明确边界）、D-06 |
+| P0 | 为 `index.js` 抽取纯函数单元测试与 HTTP 集成测试（见《测试用例.md》），纳入 CI |
+| P1 | 真实干预下发链路：干预日志 → 主 Agent 下一轮上下文/轮询协议；运行中「结束本次」与多运行选择器 |
+| P1 | 护栏硬化：`maxConcurrent`、`budgetK` 超限提示或阻断；上报 token 统一格式 |
+| P1 | 自定义方法论角色编辑 UI；静态名册创建/编辑表单；删除二次确认与国际化补全 |
+| P2 | 运行报告导出/沉淀为模板；任务板筛选与搜索；多演示脚本；埋点与指标看板 |
+| P2 | 标准条款版本管理、来源可信度分级与到期复核提醒 |
+
+---
+
+*本文档基于 2026-12-30 的 v3.4.0 代码与实测状态编写。代码变更后应同步更新第 6、8、9、12 节及对应测试用例。*
