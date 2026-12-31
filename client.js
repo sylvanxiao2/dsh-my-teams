@@ -742,6 +742,24 @@ window.__ModuleLoader__.load({
     function Panel (props) {
       const t = props.t || ((k) => zh[k] || k)
       const backToConversation = props.backToConversation || (() => {})
+      // v3.11 会话归属：main 槽位是 root scope，宿主通过全局标准 prop `useSessions` 暴露当前选中会话
+      // （ui-layout 的 DocumentTitle 与 ui-workspace 的 mainView retainedBy 同源）；旧宿主可用注入的
+      // getCurrentSessionId 回退读取 uiSession.adapter.current。两者都拿不到时会话为空，请求保持旧全局兼容行为。
+      let sessionId = ''
+      try {
+        if (typeof props.useSessions === 'function') {
+          sessionId = props.useSessions((state) => {
+            const byId = state && state.byId && typeof state.byId === 'object' ? state.byId : {}
+            const rows = Object.keys(byId).map((k) => byId[k]).filter(Boolean)
+            const current = rows.find((row) => row.retainedBy && (row.retainedBy.mainView ?? 0) > 0)
+            return current && current.id ? String(current.id) : ''
+          })
+        }
+      } catch (e) { sessionId = '' }
+      if (!sessionId && typeof props.getCurrentSessionId === 'function') {
+        try { sessionId = props.getCurrentSessionId() || '' } catch (e) { sessionId = '' }
+      }
+      sessionId = String(sessionId || '').trim()
       const [data, setData] = useState(null)
       const [tab, setTab] = useState('live')
       const [busy, setBusy] = useState(false)
@@ -778,7 +796,8 @@ window.__ModuleLoader__.load({
       useEffect(() => { ensureStyle() }, [])
 
       function load () {
-        return fetch(ROUTE, { cache: 'no-store' })
+        const url = sessionId ? ROUTE + '?sessionId=' + encodeURIComponent(sessionId) : ROUTE
+        return fetch(url, { cache: 'no-store' })
           .then((r) => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json() })
           .then((d) => {
             setData(d)
@@ -813,7 +832,7 @@ window.__ModuleLoader__.load({
           load()
         }, 2500)
         return () => clearInterval(timer)
-      }, [!!(data && data.runs && data.runs.some((r) => r.status === 'running'))])
+      }, [sessionId, !!(data && data.runs && data.runs.some((r) => r.status === 'running'))])
 
       function api (action, extra, options) {
         const opts = options || {}
@@ -823,7 +842,7 @@ window.__ModuleLoader__.load({
         const send = (baseUpdatedAt, retried) => fetch(ROUTE_TEAM, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(Object.assign({ action, baseUpdatedAt }, extra || {}))
+          body: JSON.stringify(Object.assign({ action, baseUpdatedAt }, sessionId ? { sessionId } : {}, extra || {}))
         }).then((r) => r.json()).then((res) => {
           const retryBase = nextConflictRetry(action, res, opts, retried)
           if (retryBase) return send(retryBase, true)
@@ -859,14 +878,27 @@ window.__ModuleLoader__.load({
       const constitution = (data && data.constitution) || []
       const runs = (data && data.runs) || []
       const roster = (data && data.roster) || null
-      // 服务端已按当前会话/所选 run 统一给出 currentRunId 与 roster；面板不再自行挑选全局首条 running。
-      const currentRunId = (data && data.currentRunId) || (roster && roster.currentRunId) || null
-      const active = (currentRunId && runs.find((r) => r && r.id === currentRunId)) || runs.find((r) => r.status === 'running') || runs[0] || null
+      // 服务端已按当前会话/所选 run 统一给出 currentRunId 与 roster。显式 currentRunId=null
+      // （例如本会话尚无运行、或本会话运行已结束且其他会话在跑）不得回落到全局 running/runs[0]；
+      // 仅旧 state 缺少 currentRunId 字段时才做兼容回退。
+      const hasDataCurrentRun = !!(data && Object.prototype.hasOwnProperty.call(data, 'currentRunId'))
+      const hasRosterCurrentRun = !!(roster && Object.prototype.hasOwnProperty.call(roster, 'currentRunId'))
+      const explicitCurrentRun = hasDataCurrentRun || hasRosterCurrentRun
+      const currentRunId = explicitCurrentRun
+        ? (((data && data.currentRunId) || (roster && roster.currentRunId)) || null)
+        : null
+      const active = explicitCurrentRun
+        ? (currentRunId ? (runs.find((r) => r && r.id === currentRunId) || null) : null)
+        : (runs.find((r) => r && r.status === 'running') || runs[0] || null)
       const liveActive = !!(active && active.status === 'running')
-      const currentMembers = liveActive && Array.isArray(active.agents) ? active.agents : []
+      // 优先消费服务端 roster.currentMembers/historyMembers（选中本会话已结束 run 时其成员仍在 currentMembers）；
+      // 旧格式缺失 roster.currentMembers 时回退到 active.agents。
+      const currentMembers = roster && Array.isArray(roster.currentMembers)
+        ? roster.currentMembers
+        : (active && Array.isArray(active.agents) ? active.agents : [])
       const historyMembers = Array.isArray(roster && roster.historyMembers)
         ? roster.historyMembers
-        : runs.filter((r) => r && r.status !== 'running').flatMap((r) => (Array.isArray(r.agents) ? r.agents : []).map((a) => Object.assign({}, a, { runId: r.id, role: a.role, runStatus: r.status, goal: r.goal || '' })))
+        : runs.filter((r) => r && (!active || r.id !== active.id) && r.status !== 'running').flatMap((r) => (Array.isArray(r.agents) ? r.agents : []).map((a) => Object.assign({}, a, { runId: r.id, role: a.role, runStatus: r.status, goal: r.goal || '' })))
       const p = (data && data.policy) || policy || { maxAgents: 8, maxConcurrent: 4, budgetK: 100, modelTiers: {} }
       const currentPb = playbooks.find((x) => x.id === pbId) || playbooks[0]
       const viewIsDemo = !!demo || (!runs.length && !demoTouchedRef.current)
@@ -1032,7 +1064,7 @@ window.__ModuleLoader__.load({
       }
 
       function openRoleCard (pb, roleName) {
-        const activeRun = runs.find((r) => r.status === 'running') || runs[0]
+        const activeRun = active || runs.find((r) => r.status === 'running') || runs[0]
         api('role_card', {
           playbookId: pb ? pb.id : undefined,
           roleName,
@@ -1958,7 +1990,18 @@ window.__ModuleLoader__.load({
         try {
           ctx.slots.inject('main', () => ctx.slots.register({
             name: 'main', key: PANEL_ID,
-            inject: () => ({ t, backToConversation })
+            inject: () => ({
+              t,
+              backToConversation,
+              getCurrentSessionId: () => {
+                try {
+                  const uiSession = softGet('uiSession')
+                  const source = uiSession && uiSession.adapter && uiSession.adapter.current
+                  const binding = source && typeof source.getSnapshot === 'function' ? source.getSnapshot() : null
+                  return binding && binding.key ? String(binding.key) : ''
+                } catch (e) { return '' }
+              }
+            })
           }, Panel))
         } catch (e) { console.error('[my-teams] main panel failed:', e) }
       }

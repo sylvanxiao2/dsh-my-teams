@@ -343,6 +343,19 @@ function clip (value, max) {
   return String(value ?? '').trim().slice(0, max)
 }
 
+/** v3.11 多会话归属：所有 sessionId 入口与比较共用同一规范化（去首尾空白、截断 120）。 */
+function normalizeSessionId (value) {
+  return clip(value, 120)
+}
+
+/** readiness / 会话目标校验：遗留 run 的 sessionId 为 null/'' 时对所有会话兼容。 */
+function runBelongsToSession (run, sessionId) {
+  const sid = normalizeSessionId(sessionId)
+  if (!sid) return true
+  const rsid = normalizeSessionId(run && run.sessionId)
+  return !rsid || rsid === sid
+}
+
 function stamp () {
   return new Date().toISOString()
 }
@@ -468,7 +481,7 @@ function normalizeRun (raw) {
   if (!id) return null
   return {
     id,
-    sessionId: raw.sessionId ? clip(raw.sessionId, 120) : null,
+    sessionId: normalizeSessionId(raw.sessionId) || null,
     goal: clip(raw.goal, LIMITS.goal),
     playbookId: raw.playbookId ? clip(raw.playbookId, 80) : null,
     playbookName: raw.playbookName ? clip(raw.playbookName, 80) : null,
@@ -1017,9 +1030,10 @@ function rootObjectKey (ctx, agent) {
 function execDelegationScope (ctx, exec) {
   const agent = exec && typeof exec === 'object' ? exec.agent : undefined
   const rootKey = rootObjectKey(ctx, agent)
-  let sessionId = ''
-  try { sessionId = String(agent?.session?.id ?? agent?.sessionId ?? exec?.sessionId ?? '').trim() } catch { sessionId = '' }
-  if (!sessionId) sessionId = rootKey
+  let rawSessionId = ''
+  try { rawSessionId = agent?.session?.id ?? agent?.sessionId ?? exec?.sessionId ?? '' } catch { rawSessionId = '' }
+  let sessionId = normalizeSessionId(rawSessionId)
+  if (!sessionId) sessionId = normalizeSessionId(rootKey) || rootKey
   let turnId = ''
   const candidates = [
     exec?.turnId,
@@ -1052,6 +1066,7 @@ function readinessForExec (ctx, exec) {
   const rec = delegationReadiness.get(scope.key) || null
   if (!rec) return { scope, rec: null, turnMismatch: false }
   if (rec.rootKey !== scope.rootKey) return { scope, rec: null, turnMismatch: false }
+  if (normalizeSessionId(rec.sessionId) !== normalizeSessionId(scope.sessionId)) return { scope, rec: null, turnMismatch: false }
   if (rec.turnId && scope.turnId && rec.turnId !== scope.turnId) {
     return { scope, rec: null, turnMismatch: true }
   }
@@ -1230,7 +1245,7 @@ function handleSessionEvent (ctx, session, event) {
     const type = String(event.type ?? event.kind ?? '').trim()
     if (!type) return false
     const data = event.data && typeof event.data === 'object' ? event.data : event
-    const sessionId = String(event.sessionId ?? data.sessionId ?? session?.id ?? session?.sessionId ?? '').trim()
+    const sessionId = normalizeSessionId(event.sessionId ?? data.sessionId ?? session?.id ?? session?.sessionId)
     if (!sessionId) return false
     let turnRaw = event.turn ?? event.turnId ?? data.turn ?? data.turnId
     if (turnRaw && typeof turnRaw === 'object') turnRaw = turnRaw.id ?? turnRaw.turnId ?? turnRaw.number
@@ -1854,12 +1869,12 @@ function evaluateToolGate (ctx, exec, opts = {}) {
       // v3.11 turn 级门禁：仅当本 turn 已就绪（star_run 在本 turn 内成功）且运行仍在进行时放行。
       const rec = turnGate.rec
       let run = rec && rec.runId ? state.runs.find((r) => r.id === rec.runId) : null
-      let ready = !!(rec && rec.ready && run && run.status === 'running')
+      let ready = !!(rec && rec.ready && run && run.status === 'running' && runBelongsToSession(run, turnGate.scope.sessionId))
       if (!ready) {
         // 兼容 starReport 直接调用（未经 tool.execute 标记 turn）：同 root+session 的 readiness 的 turnId 必须等于本 turn。
         const legacyRec = delegationReadiness.get(turnGate.scope.key) || null
         const lrun = legacyRec ? state.runs.find((r) => r.id === legacyRec.runId) : null
-        if (legacyRec && legacyRec.rootKey === turnGate.scope.rootKey && legacyRec.turnId && String(legacyRec.turnId) === String(turnGate.turn) && lrun && lrun.status === 'running') {
+        if (legacyRec && legacyRec.rootKey === turnGate.scope.rootKey && normalizeSessionId(legacyRec.sessionId) === normalizeSessionId(turnGate.scope.sessionId) && legacyRec.turnId && String(legacyRec.turnId) === String(turnGate.turn) && lrun && lrun.status === 'running' && runBelongsToSession(lrun, turnGate.scope.sessionId)) {
           rec.ready = true
           rec.runId = legacyRec.runId
           run = lrun
@@ -1878,7 +1893,7 @@ function evaluateToolGate (ctx, exec, opts = {}) {
     } else if (!turnGate.tracked || turnGate.legacy) {
       const { rec, turnMismatch } = readinessForExec(ctx, exec)
       const run = rec ? state.runs.find((r) => r.id === rec.runId) : null
-      if (!rec || !run || run.status !== 'running') {
+      if (!rec || !run || run.status !== 'running' || !runBelongsToSession(run, turnGate.scope.sessionId)) {
         const prefix = turnMismatch
           ? '本 turn 尚未通过 star_report 的 start_run 启动本次团队运行'
           : (rec ? '对应的团队运行已不在进行中（已结束或已停止）' : '尚未检测到本次运行通过 star_report 的 start_run 启动团队运行')
@@ -1942,10 +1957,10 @@ function evaluateToolGate (ctx, exec, opts = {}) {
 function starReport (args, sessionCtx) {
   const body = args && typeof args === 'object' ? { ...args } : {}
   const supplied = sessionCtx && typeof sessionCtx === 'object' ? sessionCtx : {}
-  const execSessionId = String(supplied.sessionId ?? '').trim()
+  const execSessionId = normalizeSessionId(supplied.sessionId)
   const selection = {
     runId: String(body.runId ?? '').trim(),
-    sessionId: execSessionId || String(body.sessionId ?? '').trim(),
+    sessionId: execSessionId || normalizeSessionId(body.sessionId),
     readinessRunId: String(supplied.readinessRunId ?? '').trim()
   }
   if (selection.sessionId) body.sessionId = selection.sessionId
@@ -2407,7 +2422,7 @@ function normalizedRunSelection (sel) {
   const s = sel && typeof sel === 'object' ? sel : {}
   return {
     runId: String(s.runId ?? '').trim(),
-    sessionId: String(s.sessionId ?? '').trim(),
+    sessionId: normalizeSessionId(s.sessionId),
     readinessRunId: String(s.readinessRunId ?? '').trim()
   }
 }
@@ -2417,13 +2432,14 @@ function resolveTeamRun (current = state, sel = {}) {
   const runs = Array.isArray(current?.runs) ? current.runs : []
   if (runId) return runs.find((r) => r && r.id === runId) || null
   if (sessionId) {
-    const ownLive = runs.find((r) => r && r.status === 'running' && r.sessionId === sessionId)
+    const ownLive = runs.find((r) => r && r.status === 'running' && normalizeSessionId(r.sessionId) === sessionId)
     if (ownLive) return ownLive
     if (readinessRunId) {
-      const ready = runs.find((r) => r && r.id === readinessRunId && r.status === 'running')
+      const ready = runs.find((r) => r && r.id === readinessRunId && r.status === 'running' && runBelongsToSession(r, sessionId))
       if (ready) return ready
     }
-    if (runs.some((r) => r && r.sessionId === sessionId)) return null
+    // 仅允许回落到 sessionId 为 null/'' 的遗留 run；带其他 sessionId 的 running 绝不跨会话写入。
+    return runs.find((r) => r && r.status === 'running' && !normalizeSessionId(r.sessionId)) || null
   }
   return runs.find((r) => r && r.status === 'running') || null
 }
@@ -2434,14 +2450,17 @@ function selectViewRun (current = state, sel = {}) {
   const runs = Array.isArray(current?.runs) ? current.runs : []
   if (runId) return runs.find((r) => r && r.id === runId) || null
   if (sessionId) {
-    const ownLive = runs.find((r) => r && r.status === 'running' && r.sessionId === sessionId)
+    const ownLive = runs.find((r) => r && r.status === 'running' && normalizeSessionId(r.sessionId) === sessionId)
     if (ownLive) return ownLive
     if (readinessRunId) {
-      const ready = runs.find((r) => r && r.id === readinessRunId && r.status === 'running')
+      const ready = runs.find((r) => r && r.id === readinessRunId && r.status === 'running' && runBelongsToSession(r, sessionId))
       if (ready) return ready
     }
-    const own = runs.find((r) => r && r.sessionId === sessionId)
+    const own = runs.find((r) => r && normalizeSessionId(r.sessionId) === sessionId)
     if (own) return own
+    const legacy = runs.find((r) => r && r.status === 'running' && !normalizeSessionId(r.sessionId))
+    if (legacy) return legacy
+    return null
   }
   return runs.find((r) => r && r.status === 'running') || null
 }
@@ -2489,7 +2508,7 @@ function applyTeamAction (body, ctxSelection) {
   const supplied = ctxSelection && typeof ctxSelection === 'object' ? ctxSelection : {}
   const viewSelection = {
     runId: String(body.runId ?? '').trim(),
-    sessionId: String(supplied.sessionId || body.sessionId || '').trim(),
+    sessionId: normalizeSessionId(supplied.sessionId || body.sessionId),
     readinessRunId: String(supplied.readinessRunId ?? '').trim()
   }
   const view = (current = state) => stateView(current, viewSelection)
@@ -2625,7 +2644,7 @@ function applyTeamAction (body, ctxSelection) {
         : (draftRelated ? 'pending_confirmation' : 'none')
       const run = {
         id: `run-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
-        sessionId: viewSelection.sessionId ? clip(viewSelection.sessionId, 120) : null,
+        sessionId: normalizeSessionId(viewSelection.sessionId) || null,
         goal,
         playbookId: pb?.id || null,
         playbookName: pb?.name || null,
@@ -2987,7 +3006,7 @@ async function handler (req, res) {
     try {
       const parsed = new URL(req.url || '/', 'http://127.0.0.1')
       selection = {
-        sessionId: parsed.searchParams.get('sessionId') || '',
+        sessionId: normalizeSessionId(parsed.searchParams.get('sessionId')),
         runId: parsed.searchParams.get('runId') || ''
       }
     } catch { selection = {} }

@@ -16,7 +16,7 @@ const PROTOCOL_VERSION = mod.PROTOCOL_VERSION
 const escapeRegex = (text) => String(text).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 const PROMPT_TITLE = '## 星阵 · 动态编队协议（v' + PROTOCOL_VERSION + ' · 自动启用）'
 const PROMPT_TITLE_RE = new RegExp('^' + escapeRegex(PROMPT_TITLE) + '$', 'm')
-const LEGACY_PROTOCOL_VERSIONS = ['3.10', '3.9', '3.8', '3.7'].filter((v) => v !== PROTOCOL_VERSION)
+const LEGACY_PROTOCOL_VERSIONS = ['3.11', '3.10', '3.9', '3.8', '3.7'].filter((v) => v !== PROTOCOL_VERSION)
 const routes = new Map()
 let promptSection = null
 const fakeHost = { enabled: false, allowed: [] }
@@ -633,16 +633,20 @@ function createPanelHarness (options) {
   let renderError = null
   let postCount = 0
   const posts = []
+  const calls = []
 
   const browserFetch = async (url, init) => {
+    const method = (init && init.method) || 'GET'
+    const body = init && typeof init.body === 'string' ? JSON.parse(init.body) : undefined
+    calls.push({ url: String(url), method, body, init })
     if (url === '/plugins/my-teams/team' && init && init.method === 'POST') {
       postCount += 1
       const parsed = JSON.parse(init.body)
       posts.push(parsed)
       if (opts.onPost) await opts.onPost(postCount, parsed)
     }
-    if (url === '/plugins/my-teams/state' && (!init || !init.method) && typeof opts.getState === 'function') {
-      const custom = await opts.getState()
+    if (String(url).startsWith('/plugins/my-teams/state') && method === 'GET' && typeof opts.getState === 'function') {
+      const custom = await opts.getState(url)
       return { ok: true, status: 200, json: async () => custom }
     }
     return fetch(base + url, init)
@@ -689,7 +693,24 @@ function createPanelHarness (options) {
   function render () {
     hookIdx = 0
     pendingEffects = []
-    currentTree = Panel({ t: (k) => k, backToConversation: () => {} })
+    const sessionIdOf = () => String((typeof opts.sessionId === 'function' ? opts.sessionId() : opts.sessionId) || '').trim()
+    const panelProps = {
+      t: (k) => k,
+      backToConversation: () => {},
+      getCurrentSessionId: typeof opts.getCurrentSessionId === 'function' ? opts.getCurrentSessionId : sessionIdOf
+    }
+    if (opts.useSessions === false) {
+      // 显式禁用隐式 useSessions，用于验证注入回退
+    } else if (typeof opts.useSessions === 'function') {
+      panelProps.useSessions = opts.useSessions
+    } else if (sessionIdOf()) {
+      panelProps.useSessions = (selector) => {
+        const id = sessionIdOf()
+        if (!id) return ''
+        return selector({ ids: [id], byId: { [id]: { id, retainedBy: { mainView: 1 } } } })
+      }
+    }
+    currentTree = Panel(panelProps)
     const effects = pendingEffects
     pendingEffects = []
     for (const run of effects) run()
@@ -759,11 +780,14 @@ function createPanelHarness (options) {
   }
   return {
     posts,
+    calls,
     flush,
     modal,
     modalInputs,
     buttonByText,
     openButton,
+    findAll,
+    findButton: (text) => findAll((n) => n.type === 'button' && textOf(n).includes(text))[0] || null,
     findByClass,
     textOf,
     click (node) {
@@ -1102,6 +1126,187 @@ test('PANEL-02: 实时面板调度摘要、idle/429/上下文成员状态展示�
   assert.equal(demoHarness.findByClass('mtp-sched-summary').length, 0, '演示模式不应显示实时调度摘要')
   const demoSummary = demoHarness.findByClass('mtp-note').map((n) => demoHarness.textOf(n)).join(' ')
   assert.ok(!/NaN|undefined/.test(demoSummary))
+})
+
+test('HIGH-1: 面板从 useSessions/getCurrentSessionId 取当前会话，state GET 与 start_run/intervene/finish_run 请求真实携带 sessionId/runId', async () => {
+  const stateOf = async (qs = '') => fetch(base + '/plugins/my-teams/state' + qs, { cache: 'no-store' }).then((r) => r.json())
+  const seedRes = await team({ action: 'start_run', goal: 'HIGH-1 会话 A 种子运行', sessionId: 'sess-panel-A' })
+  assert.equal(seedRes.ok, true)
+  const seed = (await team({ action: 'list' })).state.runs.find((r) => r.goal === 'HIGH-1 会话 A 种子运行')
+  assert.ok(seed && seed.sessionId === 'sess-panel-A')
+  const seedAgent = await team({ action: 'report_agent', sessionId: 'sess-panel-A', runId: seed.id, name: 'panel-A-seed-agent', role: 'coder', status: 'running' })
+  assert.equal(seedAgent.ok, true)
+  const bRes = await team({ action: 'start_run', goal: 'HIGH-1 会话 B 并发运行', sessionId: 'sess-panel-B' })
+  assert.equal(bRes.ok, true)
+  const runB = (await team({ action: 'list' })).state.runs.find((r) => r.goal === 'HIGH-1 会话 B 并发运行')
+  assert.ok(runB && runB.sessionId === 'sess-panel-B')
+  const bAgent = await team({ action: 'report_agent', sessionId: 'sess-panel-B', runId: runB.id, name: 'panel-B-agent', role: 'qa', status: 'running' })
+  assert.equal(bAgent.ok, true)
+
+  const harness = createPanelHarness({ sessionId: 'sess-panel-A' })
+  try {
+    await harness.flush(4)
+    const stateGets = harness.calls.filter((c) => c.method === 'GET' && new URL(c.url, 'http://local').pathname === '/plugins/my-teams/state')
+    assert.ok(stateGets.length >= 1, '面板 load() 应发出 state GET')
+    for (const c of stateGets) assert.equal(new URL(c.url, 'http://local').searchParams.get('sessionId'), 'sess-panel-A', 'state GET 必须真实带当前 sessionId')
+    assert.ok(stateGets.some((c) => c.url.includes('?sessionId=sess-panel-A')))
+    const cards = harness.findByClass('mtp-agent')
+    assert.ok(cards.some((c) => harness.textOf(c).includes('panel-A-seed-agent')), '应显示本会话种子成员')
+    assert.ok(!cards.some((c) => harness.textOf(c).includes('panel-B-agent')), '本会话当前成员卡不得混入 B 会话成员')
+
+    // 从面板新建团队：start_run POST body 必须携带 sessionId
+    const newBtn = harness.findButton('新建团队')
+    assert.ok(newBtn, '应存在新建团队按钮')
+    harness.click(newBtn)
+    await harness.flush(2)
+    const textarea = harness.findAll((n) => n.type === 'textarea', harness.modal())[0]
+    assert.ok(textarea, '新建团队弹窗应包含目标输入框')
+    textarea.props.onChange({ target: { value: 'HIGH-1 面板新建会话运行' } })
+    await harness.flush(1)
+    harness.click(harness.buttonByText('启动编队'))
+    await harness.flush(6)
+    const startPost = harness.posts.find((p) => p.action === 'start_run' && p.goal === 'HIGH-1 面板新建会话运行')
+    assert.ok(startPost, '点击启动编队应 POST start_run')
+    assert.equal(startPost.sessionId, 'sess-panel-A', 'start_run body 必须真实带 sessionId')
+    const runAnew = (await team({ action: 'list' })).state.runs.find((r) => r.goal === 'HIGH-1 面板新建会话运行')
+    assert.ok(runAnew && runAnew.sessionId === 'sess-panel-A')
+
+    // 归档旧种子；给新运行登记成员，供面板干预/结束与后续 roster 展示
+    const seedDone = await team({ action: 'finish_run', sessionId: 'sess-panel-A', runId: seed.id, summary: 'HIGH-1 种子归档' })
+    assert.equal(seedDone.ok, true)
+    const anewAgent = await team({ action: 'report_agent', sessionId: 'sess-panel-A', runId: runAnew.id, name: 'panel-Anew-agent', role: 'coder', status: 'running' })
+    assert.equal(anewAgent.ok, true)
+    // 外部 team() 写入改变了 updatedAt；点击面板刷新同步最新基线（真实环境由 2.5s 轮询完成）
+    const refreshBefore = harness.findButton('refresh')
+    assert.ok(refreshBefore, '应有刷新按钮')
+    harness.click(refreshBefore)
+    await harness.flush(4)
+
+    const interveneBtn = harness.findButton('测试改用经济模型')
+    assert.ok(interveneBtn, '应有干预快捷按钮')
+    harness.click(interveneBtn)
+    await harness.flush(5)
+    const ivPost = harness.posts.find((p) => p.action === 'intervene')
+    assert.ok(ivPost, '点击干预应 POST intervene')
+    assert.equal(ivPost.sessionId, 'sess-panel-A')
+    assert.equal(ivPost.runId, runAnew.id, 'intervene 应显式带所选 runId')
+    let runsNow = (await team({ action: 'list' })).state.runs
+    assert.ok(runsNow.find((r) => r.id === runAnew.id).pendingInterventions.some((x) => x.text === '测试改用经济模型'))
+    assert.equal(runsNow.find((r) => r.id === runB.id).pendingInterventions.length, 0, '干预不得写入 B 会话运行')
+
+    const finishBtn = harness.findButton('结束本次')
+    assert.ok(finishBtn, '运行中应有结束本次按钮')
+    harness.click(finishBtn)
+    await harness.flush(6)
+    const finishPost = harness.posts.find((p) => p.action === 'finish_run')
+    assert.ok(finishPost, '点击结束本次应 POST finish_run')
+    assert.equal(finishPost.sessionId, 'sess-panel-A')
+    assert.equal(finishPost.runId, runAnew.id)
+    runsNow = (await team({ action: 'list' })).state.runs
+    assert.equal(runsNow.find((r) => r.id === runAnew.id).status, 'done')
+    assert.equal(runsNow.find((r) => r.id === runB.id).status, 'running', 'B 会话运行不受面板 A 操作影响')
+    assert.ok(runsNow.find((r) => r.id === runB.id).agents.some((a) => a.name === 'panel-B-agent'))
+    assert.ok(!runsNow.find((r) => r.id === runB.id).logs.some((l) => String(l.text).includes('测试改用经济模型')))
+
+    // 本会话已结束 run：服务端 selectViewRun 返回它（不回落 B），roster.currentMembers 含其成员
+    const endedA = await stateOf('?sessionId=sess-panel-A')
+    assert.equal(endedA.currentRunId, runAnew.id)
+    assert.ok(endedA.roster.currentMembers.some((m) => m.name === 'panel-Anew-agent'))
+    assert.equal(endedA.runs.find((r) => r.id === runB.id).isCurrent, false)
+    // 面板刷新后，已结束 run 的成员仍在本次运行卡中展示
+    const refreshBtn = harness.findButton('refresh')
+    if (refreshBtn) harness.click(refreshBtn)
+    await harness.flush(4)
+    assert.ok(harness.findByClass('mtp-agent').some((c) => harness.textOf(c).includes('panel-Anew-agent')), '已结束 run 的成员应由 roster 正常展示')
+
+    // 旧宿主无 useSessions 时，经注入 getCurrentSessionId 回退读取当前会话
+    const fallback = createPanelHarness({ sessionId: 'sess-fallback', useSessions: false, getCurrentSessionId: () => 'sess-fallback' })
+    await fallback.flush(3)
+    const fbGets = fallback.calls.filter((c) => c.method === 'GET' && new URL(c.url, 'http://local').pathname === '/plugins/my-teams/state')
+    assert.ok(fbGets.length >= 1)
+    for (const c of fbGets) assert.equal(new URL(c.url, 'http://local').searchParams.get('sessionId'), 'sess-fallback')
+    // 真实宿主 props 优先级：useSessions 与 getCurrentSessionId 同时存在时以 useSessions 选中会话为准
+    const both = createPanelHarness({ sessionId: 'sess-from-useSessions', getCurrentSessionId: () => 'sess-from-inject' })
+    await both.flush(3)
+    const bothGets = both.calls.filter((c) => c.method === 'GET' && new URL(c.url, 'http://local').pathname === '/plugins/my-teams/state')
+    assert.ok(bothGets.length >= 1)
+    for (const c of bothGets) assert.equal(new URL(c.url, 'http://local').searchParams.get('sessionId'), 'sess-from-useSessions')
+  } finally {
+    const finishB = await team({ action: 'finish_run', sessionId: 'sess-panel-B', runId: runB.id, summary: 'HIGH-1 B 归档' })
+    assert.equal(finishB.ok, true)
+  }
+})
+
+test('LOW-1: 客户端优先消费服务端 roster，显式 currentRunId=null 不回落到其他会话 running，旧 state 兼容回退', async () => {
+  const policy = { maxAgents: 8, maxConcurrent: 4, budgetK: 100, modelTiers: {}, methodologyPolicy: 'smart' }
+  // 显式 currentRunId=null：即使 runs 中有其他会话的 running+成员，也不得回落到它
+  const nullHarness = createPanelHarness({
+    sessionId: 'sess-no-own-run',
+    getState: () => ({
+      currentRunId: null,
+      runs: [{
+        id: 'run-other-session', sessionId: 'sess-other', status: 'running', goal: '其他会话运行', decision: '',
+        agents: [{ name: 'other-session-agent', role: 'qa', status: 'running', task: 'B 的工作' }], tasks: []
+      }],
+      roster: { currentRunId: null, currentMembers: [], historyMembers: [] },
+      playbooks: [], constitution: [], policy
+    })
+  })
+  await nullHarness.flush(4)
+  assert.equal(nullHarness.findByClass('mtp-agent').length, 0, 'currentRunId=null 时不得渲染其他会话成员卡')
+  const nullText = nullHarness.textOf(nullHarness.findAll((n) => n.className === 'mt3-wrap')[0] || null)
+  assert.ok(!nullText.includes('other-session-agent'), '不得把其他会话成员当作本次成员展示')
+  assert.ok(nullHarness.findByClass('mtp-empty').some((n) => nullHarness.textOf(n).includes('本次运行尚未委派子 Agent')), '应展示本次运行无成员空态')
+
+  // 优先消费 roster.currentMembers/historyMembers，而不是自算 active.agents；选中已结束 run 时成员正常展示
+  const rosterHarness = createPanelHarness({
+    sessionId: 'sess-roster',
+    getState: () => ({
+      currentRunId: 'run-ended-A',
+      runs: [
+        {
+          id: 'run-ended-A', sessionId: 'sess-roster', status: 'done', goal: '已结束的本会话运行', decision: '',
+          agents: [{ name: 'IGNORED-active-agents-fallback', role: 'coder', status: 'done', task: '不应展示' }], tasks: []
+        },
+        {
+          id: 'run-B', sessionId: 'sess-other', status: 'running', goal: '其他会话仍在运行', decision: '',
+          agents: [{ name: 'B-active-agent', role: 'qa', status: 'running', task: 'B' }], tasks: []
+        }
+      ],
+      roster: {
+        currentRunId: 'run-ended-A',
+        currentMembers: [{ name: 'roster-member-A', role: 'coder', status: 'done', runId: 'run-ended-A', runStatus: 'done', goal: '已结束的本会话运行' }],
+        historyMembers: [{ name: 'history-member-X', role: 'qa', status: 'done', runId: 'run-B', runStatus: 'done', goal: '历史运行' }]
+      },
+      playbooks: [], constitution: [], policy
+    })
+  })
+  await rosterHarness.flush(4)
+  const cards = rosterHarness.findByClass('mtp-agent')
+  assert.equal(cards.length, 1, '应只展示 roster.currentMembers 中的 1 名成员卡')
+  const cardText = rosterHarness.textOf(cards[0])
+  assert.ok(cardText.includes('roster-member-A'), '应消费 roster.currentMembers')
+  assert.ok(!cardText.includes('IGNORED-active-agents-fallback'), '不得绕过 roster 用 active.agents 自算')
+  assert.ok(!rosterHarness.findByClass('mtp-alert').some((n) => rosterHarness.textOf(n).includes('尚未委派子 Agent')), '已结束 run 有成员时不应出现 0 成员告警')
+  const history = rosterHarness.findByClass('mtp-history-member')
+  assert.equal(history.length, 1)
+  assert.match(rosterHarness.textOf(history[0]), /history-member-X/)
+  assert.ok(!rosterHarness.textOf(history[0]).includes('roster-member-A'), '本次成员不应重复进入历史成员')
+
+  // 旧格式 state（缺少 currentRunId 字段与 roster）才回退到 running/runs[0] 与 active.agents
+  const legacyHarness = createPanelHarness({
+    getState: () => ({
+      runs: [{
+        id: 'run-old-shape', status: 'running', goal: '旧格式运行', decision: '',
+        agents: [{ name: 'old-shape-agent', role: 'coder', status: 'running', task: '旧格式成员' }], tasks: []
+      }],
+      playbooks: [], constitution: [], policy
+    })
+  })
+  await legacyHarness.flush(4)
+  const legacyCards = legacyHarness.findByClass('mtp-agent')
+  assert.equal(legacyCards.length, 1, '旧格式缺失 currentRunId/roster 时兼容回退 active.agents')
+  assert.ok(legacyHarness.textOf(legacyCards[0]).includes('old-shape-agent'))
 })
 
 test.after(() => {

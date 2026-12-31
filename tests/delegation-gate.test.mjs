@@ -16,7 +16,7 @@ const PROTOCOL_VERSION = mod.PROTOCOL_VERSION
 const escapeRegex = (text) => String(text).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 const PROMPT_TITLE = '## 星阵 · 动态编队协议（v' + PROTOCOL_VERSION + ' · 自动启用）'
 const PROMPT_TITLE_RE = new RegExp('^' + escapeRegex(PROMPT_TITLE) + '$', 'm')
-const LEGACY_PROTOCOL_VERSIONS = ['3.10', '3.9', '3.8', '3.7'].filter((v) => v !== PROTOCOL_VERSION)
+const LEGACY_PROTOCOL_VERSIONS = ['3.11', '3.10', '3.9', '3.8', '3.7'].filter((v) => v !== PROTOCOL_VERSION)
 
 const rootAgent = { id: 'session-root' }
 const childAgent = { id: 'session-child', root: rootAgent }
@@ -1573,6 +1573,192 @@ test('RUN-01: 多会话并发时 star_report 缺省 runId 按 exec sessionId 归
     assert.equal(runs.find((r) => r.id === runB.id).status, 'done')
   } finally {
     await new Promise((resolve) => server.close(resolve))
+  }
+})
+
+test('RUN-02: 无自有 run 的会话不得写入/结束他人运行，A 已结束且仅 B running 时 A 不回落 B，readiness 错会话不采用，无 session HTTP 兼容保持', async () => {
+  mod.resetDelegationScheduling()
+  mod.resetTurnTracking()
+  mod.resetActiveSubagents()
+  mod.pruneDelegationReadiness(0)
+  const tool = registeredTools.get('star_report')
+  const agentA = { id: 'session-R2-A' }
+  const agentB = { id: 'session-R2-B' }
+  const agentC = { id: 'session-R2-C' }
+  const runTool = (agent, args) => tool.execute(args, { agent })
+  const list = () => mod.starReport({ action: 'list' }).state
+  const server = http.createServer(async (req, res) => {
+    const pathname = new URL(req.url, 'http://127.0.0.1').pathname
+    const handler = routes.get(pathname)
+    if (!handler) { res.writeHead(404); res.end(); return }
+    await handler(req, res)
+  })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const base = `http://127.0.0.1:${server.address().port}`
+  const getState = async (qs) => fetch(base + '/plugins/my-teams/state' + qs, { cache: 'no-store' }).then((r) => r.json())
+  const postTeam = async (body) => fetch(base + '/plugins/my-teams/team', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body)
+  }).then((r) => r.json())
+  let runA
+  let runB
+  try {
+    assert.match(await runTool(agentA, { action: 'start_run', goal: 'RUN-02 A 运行' }), /星阵上报成功（start_run）/)
+    assert.match(await runTool(agentA, { action: 'report_agent', name: 'alpha-R2-A', role: 'coder', status: 'running' }), /星阵上报成功（report_agent）/)
+    assert.match(await runTool(agentB, { action: 'start_run', goal: 'RUN-02 B 运行' }), /星阵上报成功（start_run）/)
+    assert.match(await runTool(agentB, { action: 'report_agent', name: 'beta-R2-B', role: 'qa', status: 'running' }), /星阵上报成功（report_agent）/)
+    let runs = list().runs
+    runA = runs.find((r) => r.goal === 'RUN-02 A 运行')
+    runB = runs.find((r) => r.goal === 'RUN-02 B 运行')
+    assert.ok(runA && runB)
+    assert.equal(runA.status, 'running')
+    assert.equal(runB.status, 'running')
+    const aLogCount = runA.logs.length
+    const bLogCount = runB.logs.length
+
+    // C 无任何自有 run：report/log/finish 均失败，HTTP 与工具路径都不能改写或结束 A/B
+    const cReport = await postTeam({ action: 'report_agent', sessionId: 'session-R2-C', name: 'intruder-from-C', role: 'qa', status: 'running' })
+    assert.equal(cReport.ok, false, 'C 无自有 run 时 report_agent 必须失败')
+    const cLog = await postTeam({ action: 'log_decision', sessionId: 'session-R2-C', text: 'C-intruder-log' })
+    assert.equal(cLog.ok, false, 'C 无自有 run 时 log_decision 必须失败')
+    const cFinish = await postTeam({ action: 'finish_run', sessionId: 'session-R2-C', summary: 'C-intruder-finish' })
+    assert.equal(cFinish.ok, false, 'C 无自有 run 时 finish_run 必须失败')
+    const cTool = await runTool(agentC, { action: 'report_agent', name: 'intruder-C-tool', role: 'qa', status: 'running' })
+    assert.match(cTool, /星阵上报失败/)
+    const cToolLog = await runTool(agentC, { action: 'log_decision', text: 'C-tool-log' })
+    assert.match(cToolLog, /星阵上报失败/)
+    const cToolFinish = await runTool(agentC, { action: 'finish_run', summary: 'C-tool-finish' })
+    assert.match(cToolFinish, /星阵上报失败/)
+
+    runs = list().runs
+    const afterC_A = runs.find((r) => r.id === runA.id)
+    const afterC_B = runs.find((r) => r.id === runB.id)
+    assert.equal(afterC_A.status, 'running', 'A 仍应 running，不能被 C 结束')
+    assert.equal(afterC_B.status, 'running', 'B 仍应 running，不能被 C 结束')
+    assert.deepEqual(afterC_A.agents.map((a) => a.name), ['alpha-R2-A'], 'A 成员不得被 C 写入')
+    assert.deepEqual(afterC_B.agents.map((a) => a.name), ['beta-R2-B'], 'B 成员不得被 C 写入')
+    assert.equal(afterC_A.logs.length, aLogCount, 'A 日志不得出现 C 文本')
+    assert.equal(afterC_B.logs.length, bLogCount, 'B 日志不得出现 C 文本')
+    assert.doesNotMatch(JSON.stringify(afterC_A), /intruder|C-intruder|C-tool/)
+    assert.doesNotMatch(JSON.stringify(afterC_B), /intruder|C-intruder|C-tool/)
+    const stateC = await getState('?sessionId=session-R2-C')
+    assert.equal(stateC.currentRunId, null, 'C 视图不得回落到 A/B')
+    assert.equal(stateC.roster.currentRunId, null)
+    assert.deepEqual(stateC.roster.currentMembers, [])
+    assert.equal(stateC.runs.find((r) => r.id === runA.id).isCurrent, false)
+    assert.equal(stateC.runs.find((r) => r.id === runB.id).isCurrent, false)
+
+    // HTTP 无 session 全局兼容：默认写入全局最新 running（B，B 后启动）
+    const legacy = await postTeam({ action: 'report_agent', name: 'legacy-R2', role: 'qa', status: 'running' })
+    assert.equal(legacy.ok, true)
+    assert.equal(legacy.state.currentRunId, runB.id)
+    assert.ok(legacy.state.runs.find((r) => r.id === runB.id).agents.some((a) => a.name === 'legacy-R2'))
+    assert.ok(!legacy.state.runs.find((r) => r.id === runA.id).agents.some((a) => a.name === 'legacy-R2'))
+
+    // A 结束（A 有成员可正常 finish），此后仅 B running：A 不得回落到 B，也不能结束 B
+    assert.match(await runTool(agentA, { action: 'finish_run', summary: 'RUN-02 A 完成' }), /星阵上报成功（finish_run）/)
+    assert.equal(list().runs.find((r) => r.id === runA.id).status, 'done')
+    assert.equal(list().runs.find((r) => r.id === runB.id).status, 'running')
+    const aAfterDone = await runTool(agentA, { action: 'report_agent', name: 'gamma-A-after-done', role: 'coder', status: 'running' })
+    assert.match(aAfterDone, /星阵上报失败/, 'A 已结束且仅 B running 时 A 的工具上报不得落 B')
+    const aHttpAfterDone = await postTeam({ action: 'report_agent', sessionId: 'session-R2-A', name: 'gamma-A-http', role: 'coder', status: 'running' })
+    assert.equal(aHttpAfterDone.ok, false, 'A 已结束且仅 B running 时 A 的 HTTP 上报必须失败')
+    const aFinishB = await postTeam({ action: 'finish_run', sessionId: 'session-R2-A', summary: 'A 误结束 B' })
+    assert.equal(aFinishB.ok, false, 'A 视图不得结束 B 的运行')
+    runs = list().runs
+    assert.equal(runs.find((r) => r.id === runB.id).status, 'running', 'B 必须保持 running')
+    assert.deepEqual(runs.find((r) => r.id === runB.id).agents.map((a) => a.name).sort(), ['beta-R2-B', 'legacy-R2'], 'B 成员不得混入 A 的后续写入')
+    assert.ok(!runs.find((r) => r.id === runB.id).agents.some((a) => a.name.includes('gamma-A')))
+    const stateA = await getState('?sessionId=session-R2-A')
+    assert.equal(stateA.currentRunId, runA.id, 'A 视图应展示本会话已结束 run，而非回落到 B')
+    assert.equal(stateA.roster.currentRunId, runA.id)
+    assert.deepEqual(stateA.roster.currentMembers.map((m) => m.name), ['alpha-R2-A'])
+    assert.equal(stateA.runs.find((r) => r.id === runB.id).isCurrent, false)
+
+    // readiness 指向错误会话的 running run：不得被 C 采用
+    const wrongReady = mod.starReport(
+      { action: 'report_agent', name: 'intruder-readiness', role: 'qa', status: 'running' },
+      { sessionId: 'session-R2-C', readinessRunId: runB.id }
+    )
+    assert.equal(wrongReady.ok, false, 'readiness 目标 run 属于其他会话时必须拒绝')
+    assert.ok(!list().runs.find((r) => r.id === runB.id).agents.some((a) => a.name === 'intruder-readiness'))
+    assert.ok(!list().runs.find((r) => r.id === runA.id).agents.some((a) => a.name === 'intruder-readiness'))
+
+    // readiness 指向遗留 null-session running run：允许本会话采用（遗留兼容边界）
+    const legacyStart = mod.starReport({ action: 'start_run', goal: 'RUN-02 遗留无会话运行' })
+    assert.equal(legacyStart.ok, true)
+    const legacyRun = list().runs.find((r) => r.goal === 'RUN-02 遗留无会话运行')
+    assert.ok(legacyRun && !legacyRun.sessionId)
+    const readyLegacy = mod.starReport(
+      { action: 'report_agent', name: 'ready-C-on-legacy', role: 'qa', status: 'running' },
+      { sessionId: 'session-R2-C', readinessRunId: legacyRun.id }
+    )
+    assert.equal(readyLegacy.ok, true, 'readiness 指向遗留 null-session 运行应允许')
+    assert.ok(list().runs.find((r) => r.id === legacyRun.id).agents.some((a) => a.name === 'ready-C-on-legacy'))
+    // 清理：显式 runId 归档遗留 run，B 用工具结束
+    assert.equal(mod.starReport({ action: 'finish_run', runId: legacyRun.id, summary: '遗留运行归档' }).ok, true)
+    assert.match(await runTool(agentB, { action: 'finish_run', summary: 'RUN-02 B 完成' }), /星阵上报成功（finish_run）/)
+    runs = list().runs
+    assert.equal(runs.find((r) => r.id === runA.id).status, 'done')
+    assert.equal(runs.find((r) => r.id === runB.id).status, 'done')
+  } finally {
+    if (runA && runB) {
+      // 确保测试失败时也清理本测试创建的运行，避免污染后续用例
+      const runs = list().runs
+      if (runs.find((r) => r.id === runB.id).status === 'running') {
+        await postTeam({ action: 'finish_run', runId: runB.id, sessionId: 'session-R2-B', summary: 'RUN-02 cleanup B' })
+      }
+    }
+    await new Promise((resolve) => server.close(resolve))
+  }
+})
+
+test('RUN-03: sessionId 统一 normalize 至 120 字符，长 ID 启动的 run 在别会话新建 running 后仍归属自己', async () => {
+  mod.resetDelegationScheduling()
+  mod.resetTurnTracking()
+  mod.resetActiveSubagents()
+  mod.pruneDelegationReadiness(0)
+  const tool = registeredTools.get('star_report')
+  const longId = 'S'.repeat(121)
+  const normalized = longId.slice(0, 120)
+  const agentLong = { id: longId }
+  const agentOther = { id: 'session-R3-B' }
+  const runTool = (agent, args) => tool.execute(args, { agent })
+  const list = () => mod.starReport({ action: 'list' }).state
+  try {
+    assert.match(await runTool(agentLong, { action: 'start_run', goal: 'RUN-03 长会话ID运行' }), /星阵上报成功（start_run）/)
+    let runs = list().runs
+    const runLong = runs.find((r) => r.goal === 'RUN-03 长会话ID运行')
+    assert.ok(runLong)
+    assert.equal(runLong.sessionId, normalized, 'run.sessionId 必须按统一 clip(120) 存储')
+    assert.equal(runLong.sessionId.length, 120)
+    assert.equal(normalized.length, 120)
+    // 另一会话启动新 running，成为全局最新
+    assert.match(await runTool(agentOther, { action: 'start_run', goal: 'RUN-03 其他会话运行' }), /星阵上报成功（start_run）/)
+    runs = list().runs
+    const runOther = runs.find((r) => r.goal === 'RUN-03 其他会话运行')
+    assert.ok(runOther && runOther.sessionId === 'session-R3-B')
+    // 原长 ID 会话不带 runId 上报：仍写自己的 run，不落到全局最新其他会话
+    assert.match(await runTool(agentLong, { action: 'report_agent', name: 'long-id-agent', role: 'coder', task: '长 ID 工作', status: 'running' }), /星阵上报成功（report_agent）/)
+    runs = list().runs
+    assert.deepEqual(runs.find((r) => r.id === runLong.id).agents.map((a) => a.name), ['long-id-agent'], '长 ID 必须仍归属自己的 run')
+    assert.equal(runs.find((r) => r.id === runOther.id).agents.length, 0, '不得误写到其他会话 run')
+    // state 查询用原始 121 字符 ID 与截断后 120 字符 ID 同源选择同一 run
+    const viewRaw = mod.starReport({ action: 'list', sessionId: longId }).state
+    assert.equal(viewRaw.currentRunId, runLong.id)
+    const viewClipped = mod.starReport({ action: 'list', sessionId: normalized }).state
+    assert.equal(viewClipped.currentRunId, runLong.id)
+    // 清理：分别结束两运行（均先有成员）
+    assert.match(await runTool(agentOther, { action: 'report_agent', name: 'other-agent', role: 'qa', status: 'done' }), /星阵上报成功（report_agent）/)
+    assert.match(await runTool(agentLong, { action: 'finish_run', summary: 'RUN-03 长ID完成' }), /星阵上报成功（finish_run）/)
+    assert.match(await runTool(agentOther, { action: 'finish_run', summary: 'RUN-03 其他完成' }), /星阵上报成功（finish_run）/)
+  } finally {
+    const runs = list().runs
+    const leftoverLong = runs.find((r) => r.goal === 'RUN-03 长会话ID运行' && r.status === 'running')
+    const leftoverOther = runs.find((r) => r.goal === 'RUN-03 其他会话运行' && r.status === 'running')
+    if (leftoverLong) mod.starReport({ action: 'finish_run', runId: leftoverLong.id, summary: 'RUN-03 cleanup long' })
+    if (leftoverOther) mod.starReport({ action: 'finish_run', runId: leftoverOther.id, summary: 'RUN-03 cleanup other' })
   }
 })
 
