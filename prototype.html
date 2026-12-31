@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>星阵 · 重设计交互原型 v3.10</title>
+<title>星阵 · 重设计交互原型 v3.11 规划版（当前实现 v3.10.1）</title>
 <style>
   :root{
     --bg:#f5f6f8; --panel:#ffffff; --soft:#f9fafb; --line:#e6e8ec; --line-strong:#d5d9e0;
@@ -324,6 +324,52 @@
   .guardrail-hint{display:flex;gap:6px;flex-wrap:wrap;font-size:11px;color:var(--text-3);margin-top:6px}
   .guardrail-hint span{background:var(--gray-soft);border-radius:5px;padding:2px 7px}
 
+  /* v3.11 规划版：调度状态行 / 原型演示控件 / 本次成员与历史成员 */
+  .schedule-bar{display:flex;gap:12px;align-items:flex-start;flex-wrap:wrap;background:var(--panel);border:1px solid var(--line);border-left:4px solid var(--blue);border-radius:12px;padding:12px 14px;margin-bottom:16px;box-shadow:var(--shadow)}
+  .schedule-bar.has-warn{border-left-color:var(--amber)}
+  .schedule-bar.has-danger{border-left-color:var(--red)}
+  .schedule-icon{width:28px;height:28px;flex:none;border-radius:8px;background:var(--blue-soft);color:var(--blue);display:grid;place-items:center;font-size:14px}
+  .schedule-main{flex:1;min-width:220px}
+  .schedule-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .schedule-head strong{font-size:12px}
+  .schedule-head .note{font-size:10.5px;color:var(--text-3);line-height:1.5}
+  .schedule-line{font-size:14px;font-weight:650;margin-top:6px;line-height:1.5;font-variant-numeric:tabular-nums}
+  .schedule-line b{font-weight:700;color:var(--text)}
+  .schedule-line .sep{color:var(--text-3);font-weight:400}
+  .schedule-detail{font-size:11px;color:var(--text-2);line-height:1.6;margin-top:4px}
+  .schedule-detail code{font-size:10.5px}
+  .demo-panel{flex:0 0 auto;display:flex;flex-direction:column;gap:6px;align-items:flex-end;border-left:1px dashed var(--line);padding-left:12px}
+  .demo-panel .demo-label{font-size:10px;color:#92400e;background:var(--amber-soft);border:1px solid #f0cf9a;border-radius:5px;padding:2px 7px;font-weight:600;line-height:1.5}
+  .demo-panel .demo-btns{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+  .demo-panel .demo-note{font-size:10px;color:var(--text-3);line-height:1.55;text-align:right;max-width:280px}
+  .agent-card.state-cooldown{border-color:#f0cf9a;background:linear-gradient(180deg,#fffdf9 0%,#ffffff 60%)}
+  .agent-card.state-context{border-color:#f3c6c6;background:linear-gradient(180deg,#fffafa 0%,#ffffff 60%)}
+  .agent-note{margin-top:9px;padding:7px 9px;border-radius:7px;font-size:11px;line-height:1.55}
+  .agent-note.warn{background:var(--amber-soft);color:#92400e}
+  .agent-note.danger{background:var(--red-soft);color:#991b1b}
+  .members-wrap{display:flex;flex-direction:column;gap:10px;margin-bottom:12px}
+  .members-group{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+  .members-group.history{background:#fbfcfd;border-style:dashed}
+  .members-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:7px}
+  .members-head h3{margin:0;font-size:12px;font-weight:650}
+  .members-head .note{font-size:10.5px;color:var(--text-3);line-height:1.5}
+  .member-strip{display:flex;gap:6px;flex-wrap:wrap}
+  .member-chip.current,.member-chip.history{display:inline-flex;align-items:center;gap:4px;line-height:1.5;cursor:default}
+  .member-chip.current{background:var(--blue-soft);border-color:#c7dbff;color:#1e40af;font-size:11px;font-weight:600}
+  .member-chip.current .ms{font-weight:500;opacity:.85}
+  .member-chip.current.amber{background:var(--amber-soft);border-color:#f0cf9a;color:#92400e}
+  .member-chip.current.red{background:var(--red-soft);border-color:#f3c6c6;color:#991b1b}
+  .member-chip.current.green{background:var(--accent-soft);border-color:#b8e6d8;color:#0b8062}
+  .member-chip.current.gray{background:var(--gray-soft);border-color:var(--line);color:var(--text-2)}
+  .member-chip.history{background:#fff;border:1px dashed var(--line-strong);color:var(--text-3);cursor:default;font-size:11px}
+  .member-chip.history .ms{color:var(--text-3);opacity:.9}
+  .protocol-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px 14px;margin:0;padding:0;list-style:none}
+  .protocol-grid li{font-size:12px;color:var(--text-2);line-height:1.6;padding-left:17px;position:relative}
+  .protocol-grid li::before{content:"◆";position:absolute;left:0;top:0;color:var(--accent);font-size:10px}
+  .protocol-grid li b{color:var(--text)}
+  .six-elements{display:flex;gap:6px;flex-wrap:wrap;margin-top:9px}
+  .six-elements .tag{font-size:11px;background:var(--blue-soft);color:#1e40af;padding:3px 8px;border-radius:5px;line-height:1.5}
+
   /* Toast */
   .toast-wrap{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;gap:8px;z-index:80;pointer-events:none}
   .toast{background:#1c2028;color:#fff;border-radius:9px;padding:9px 13px;font-size:12px;line-height:1.5;box-shadow:0 8px 28px rgba(16,24,40,.25);display:flex;align-items:center;gap:8px;max-width:340px;animation:toastIn .22s ease}
@@ -358,6 +404,10 @@
     .search input{width:100%}
     .form-grid{grid-template-columns:1fr}
     .report-kpis{grid-template-columns:repeat(2,1fr)}
+    .demo-panel{border-left:0;border-top:1px dashed var(--line);padding-left:0;padding-top:8px;align-items:flex-start;flex:1 1 100%}
+    .demo-panel .demo-btns{justify-content:flex-start}
+    .demo-panel .demo-note{text-align:left}
+    .protocol-grid{grid-template-columns:1fr}
   }
 </style>
 </head>
@@ -382,7 +432,7 @@
   <!-- 主内容 -->
   <div class="main">
     <header class="topbar">
-      <div class="title-wrap"><h1>星阵</h1><span class="sub">动态编队 · 实时可观测</span></div>
+      <div class="title-wrap"><h1>星阵</h1><span class="sub">动态编队 · 实时可观测</span><span class="pill purple" id="versionBadge" title="v3.11 尚未实现，当前代码实现为 v3.10.1">v3.11 规划版（当前实现 v3.10.1）</span></div>
       <span class="spacer"></span>
       <div class="tabs" role="tablist">
         <button class="tab active" data-view="live" role="tab">实时编队</button>
@@ -394,6 +444,7 @@
       </div>
       <div class="top-actions">
         <button class="btn sm" id="btnPolicy" title="模型与预算策略">⚙ 模型与预算</button>
+        <button class="btn sm" id="btnProtocol" title="查看 v3.11 高效调度协议要点">📜 协作协议</button>
         <button class="btn primary sm" id="btnNew">＋ 新建团队</button>
       </div>
     </header>
@@ -411,6 +462,30 @@
                 <div class="goal-meta" id="goalMeta"></div>
               </div>
               <span id="runStatus"><span class="pill green"><span class="dot pulse"></span> 执行中</span></span>
+            </div>
+          </div>
+
+          <!-- v3.11 规划版：调度状态行 + 原型演示控件 -->
+          <div class="schedule-bar" id="scheduleBar" role="status" aria-live="polite" aria-label="v3.11 调度状态（规划版）">
+            <div class="schedule-icon" aria-hidden="true">⟳</div>
+            <div class="schedule-main">
+              <div class="schedule-head">
+                <strong>调度状态</strong>
+                <span class="pill blue" id="scheduleMode">待命</span>
+                <span class="tag-plan" style="font-size:10px;color:var(--purple);background:var(--purple-soft);border-radius:5px;padding:1px 6px;font-weight:600">v3.11 规划</span>
+                <span class="note">上限 = policy.maxConcurrent（1–8，默认 4）· WorkBuddy 路由有效并发不超过 2 · 预算 5–1000 整数 k token</span>
+              </div>
+              <div class="schedule-line" id="scheduleLine">建议并发 —/4 · 429 冷却 0 项 · 上下文超限 0 项</div>
+              <div class="schedule-detail" id="scheduleDetail">待命：主 Agent 尚未创建本次成员；历史成员不计入本次团队。</div>
+            </div>
+            <div class="demo-panel" role="group" aria-label="原型演示控件（仅演示，不进入实现）">
+              <span class="demo-label">仅原型演示，不进入实现</span>
+              <div class="demo-btns">
+                <button class="btn xs" id="btnSim429" type="button" title="仅原型演示：模拟模型层 429，按路由冷却 60s 并降低建议并发">模拟 429 冷却</button>
+                <button class="btn xs" id="btnSimCtx" type="button" title="仅原型演示：模拟上下文超限（不可复用，TTL 30 分钟或至 finish_run）">模拟上下文超限</button>
+                <button class="btn xs" id="btnSimReset" type="button" title="仅原型演示：清除全部模拟标记并恢复演示快照">重置演示</button>
+              </div>
+              <span class="demo-note" id="demoCaliberNote">演示口径：建议并发 = min(有效并发上限, 本次成员中未处于 429 冷却 / 上下文超限者)，含 done / waiting，非 PRD <code>delegation.scheduling</code> 实现定义；同成员 429 + 上下文超限双记录由 GATE-15 自动化验证，本原型不演示。</span>
             </div>
           </div>
 
@@ -447,7 +522,25 @@
 
           <div class="section-head">
             <h2>子 Agent 实时状态</h2>
-            <span class="note">状态 · 分配任务 · 模型与推理强度 · 用量（数据由宿主投影实时推送，无需刷新）</span>
+            <span class="note">状态 · 分配任务 · 模型与推理强度 · 用量（数据由宿主投影实时推送，无需刷新；成员状态如实上报 idle / running / 429 冷却 / 上下文超限）</span>
+          </div>
+          <div class="members-wrap" aria-label="本次成员与历史成员">
+            <div class="members-group">
+              <div class="members-head">
+                <h3>本次成员</h3>
+                <span class="pill blue" id="currentMemberCount">0 名 · 计入调度</span>
+                <span class="note">仅统计本次运行已创建并绑定的成员；0 名子 Agent 不能 finish_run。</span>
+              </div>
+              <div class="member-strip" id="currentMemberStrip"></div>
+            </div>
+            <div class="members-group history">
+              <div class="members-head">
+                <h3>历史成员</h3>
+                <span class="pill gray" id="historyMemberCount">0 名 · 不计入本次</span>
+                <span class="note">来自已归档运行，不计入本次团队与并发；仅当明确绑定为本次成员且空闲（idle）时才可复用。</span>
+              </div>
+              <div class="member-strip" id="historyMemberStrip"></div>
+            </div>
           </div>
           <div class="grid" id="agentGrid"></div>
         </section>
@@ -504,6 +597,18 @@
 
         <!-- ============ 视图 5：方法论库 ============ -->
         <section id="view-methods" class="view hidden">
+          <div class="section-head"><h2>v3.11 高效调度协议（规划版）</h2><span class="note">当前实现 v3.10.1；以下要点为规划约束，不新增运行护栏字段</span></div>
+          <div class="constitution" id="protocolSummary" style="margin-bottom:14px">
+            <h3>高效调度要点 <span class="pill purple" style="margin-left:6px">v3.11 规划版</span></h3>
+            <div class="sub">先拆 DAG 再并行发起独立批次；按护栏与健康状态调度。完整协议可在顶栏「协作协议」查看。</div>
+            <ul class="protocol-grid" id="protocolPoints"></ul>
+            <div class="six-elements" id="sixElements" aria-label="委派简报六要素"></div>
+            <div class="card-foot" style="margin-top:11px">
+              <span class="muted">最大并发 1–8，默认 4；WorkBuddy 路由有效并发不超过 2 · 预算 5–1000 k token（整数） · 0 名子 Agent 不能 finish_run</span>
+              <span class="spacer"></span>
+              <button class="btn sm" id="btnProtocolInline" type="button">查看完整协议</button>
+            </div>
+          </div>
           <div class="section-head"><h2>通用工作宪法</h2><span class="note">无论匹配到哪套方法论，以下原则始终生效</span></div>
           <div class="constitution">
             <h3>通用工作宪法</h3>
@@ -562,10 +667,10 @@
     <div class="field"><label>运行护栏</label>
       <div class="row">
         <span>最大子 Agent <input type="number" id="cfgMax" value="8" min="1" max="32"></span>
-        <span>最大并发 <input type="number" id="cfgConcurrent" value="4" min="1" max="8"></span>
+        <span>最大并发 <input type="number" id="cfgConcurrent" value="4" min="1" max="8" step="1" aria-label="最大并发（1–8，默认 4；WorkBuddy 路由有效并发不超过 2）"></span>
         <span>预算上限 <input type="number" id="cfgBudget" value="100" min="5" max="1000" step="1" aria-label="预算上限（单位 k token，范围 5–1000 的整数）"> k token</span>
       </div>
-      <div class="hint" id="cfgBudgetHint">预算上限范围 5–1000，单位 k token（如 100 = 100k token = 100,000 token），须为整数，保存后立即生效。受 DSH 原生限制：默认最大活跃子 Agent 8、最大递归深度 1（星形编队）。</div>
+      <div class="hint" id="cfgBudgetHint"><b>最大并发 1–8，默认 4；WorkBuddy 路由有效并发不超过 2。</b> 预算上限范围 5–1000，单位 k token（如 100 = 100k token = 100,000 token），须为整数，保存后立即生效。受 DSH 原生限制：默认最大活跃子 Agent 8、最大递归深度 1（星形编队）；不新增运行护栏字段。</div>
     </div>
     <div class="field"><label>全局三档映射（保留，需通过可用性校验）</label>
       <div class="tier-row"><span class="name">强推理档</span><select id="tierReasoner"></select></div>
@@ -610,6 +715,30 @@
       <div class="hint" id="cfgMethodHint">智能模式：主 Agent 根据任务目标、复杂度与跨角色协作需要，智能选择匹配方法论或自由编队；自动匹配命中则绑定，未命中回退自由编队，不牵强套用，也不要求用户选择。</div>
     </div>
     <div class="modal-foot"><button class="btn" data-close="policyMask">取消</button><button class="btn primary" id="btnSavePolicy">保存策略</button></div>
+  </div>
+</div>
+
+<!-- 协作协议 v3.11 规划版弹窗 -->
+<div class="mask" id="protocolMask">
+  <div class="modal wide" role="dialog" aria-modal="true" aria-labelledby="protocolTitle">
+    <button class="close-x" data-close="protocolMask" aria-label="关闭">×</button>
+    <h3 id="protocolTitle">星阵协作协议 · v3.11 高效调度（规划版）</h3>
+    <div class="desc">v3.11 尚未实现，当前代码实现为 v3.10.1；以下为规划中的高效调度规则，仅用于原型演示，不进入实现。不新增运行护栏字段，预算上限仍为 5–1000 整数（k token），默认方法论策略仍为 smart / free / bind 三选项（默认 smart）；既有锚点保留：智能模式三选项、并发与预算字段、委派简报五要素。</div>
+    <div class="section-label">一、调度规则（高效调度）</div>
+    <ul class="role-list" id="protocolDetailList"></ul>
+    <div class="section-label">二、委派简报六要素（保留旧五要素，新增回报格式）</div>
+    <div class="hint" style="margin:6px 0 0">既有五要素（保留）：具体任务 / 验收标准 / 写入范围 / 交付物 / 背景与输入（文件路径）；v3.11 新增第六项：<b>回报格式</b>（产出、依据、未完成或风险、待确认）。</div>
+    <div class="six-elements" id="protocolSixElements" aria-label="委派简报六要素"></div>
+    <div class="section-label">三、状态与护栏（如实上报）</div>
+    <ul class="role-list">
+      <li><b>状态如实上报：</b>成员状态为 <code>idle</code> 空闲（可续接）、<code>running</code> 执行中、<code>429 冷却</code>、<code>上下文超限</code>（不可复用）；空闲成员不得被静默标为执行中。</li>
+      <li><b>护栏：</b>最大并发 = <code>policy.maxConcurrent</code>（1–8，默认 4）；WorkBuddy 路由（<code>workbuddy</code> / <code>workbuddy-global</code>）有效并发不超过 2；预算上限 5–1000 的整数（单位 k token）；不新增运行护栏字段。</li>
+      <li><b>P0 / P1 规划范围：</b>P0 修复 idle 状态与精简 <code>starReportText</code>（不返回完整 readiness / cooldowns JSON）；P1 事件驱动 turn 级委派门禁、name↔childId 配对、失败 fail-open。</li>
+      <li><b>原型演示口径：</b>建议并发为演示启发式（min(有效并发上限, 本次成员中非异常者)，含 done / waiting），不等同于规划的 <code>delegation.scheduling</code> 实现定义；429 冷却（60s）与上下文超限（TTL 30 分钟）在原型中各自到期清理并恢复成员状态；同一成员双记录并存由 GATE-15 自动化验证，本原型不演示。</li>
+      <li><b>规划边界：</b>v3.11 尚未实现，本页仅展示规划要点与原型演示，不构成已交付能力；实现以最终规划评审为准。</li>
+      <li><b>验收：</b>小任务只派 1 名；0 名子 Agent 不能 <code>finish_run</code>；不得把库外未核实的标准当作既定约束。</li>
+    </ul>
+    <div class="modal-foot"><button class="btn primary" data-close="protocolMask">知道了</button></div>
   </div>
 </div>
 
@@ -748,10 +877,32 @@ let routeCheckedAt = '';
 const CONSTITUTION = [
   ['目标先行', '先复述目标与验收标准，再拆解任务；目标不清时先澄清。'],
   ['单一总控', '只有主 Agent 可以创建、调度与验收子 Agent（星形编队，递归深度 1）。'],
-  ['最小充分编队', '按任务并行度与能力缺口扩编，不为每个步骤预设角色。'],
-  ['写范围隔离', '并行成员不得写入同一文件范围；越界写入需主 Agent 重新分配。'],
+  ['最小充分编队', '先拆解 DAG；小任务只派 1 名，按任务并行度与能力缺口扩编；0 名子 Agent 不能 finish_run。'],
+  ['写范围隔离与单写者', '同一文件同一时间只允许一个写入者；并行成员不得写入同一文件范围，越界写入需主 Agent 重新分配。'],
   ['证据验收', '任务完成以可验证产出为准，不以口头声明为准。'],
-  ['预算与护栏', '不得超过最大子 Agent、并发与预算上限；接近上限时先收敛范围。']
+  ['预算与护栏', '最大并发 1–8（默认 4，WorkBuddy 路由有效并发不超过 2）；不得超过最大子 Agent、并发与预算上限，接近上限时先收敛范围。']
+];
+
+/* v3.11 规划版：高效调度协议要点（仅原型展示，不进入实现） */
+const SIX_ELEMENTS = [
+  '具体任务', '验收标准', '写入范围', '交付物', '背景与输入（文件路径）', '回报格式（产出、依据、未完成或风险、待确认）'
+];
+const PROTOCOL_POINTS = [
+  ['DAG 并行', '先拆解任务依赖图（DAG）；同一条助手消息内一次性并行发起所有独立批次，存在依赖的批次等待前置完成。'],
+  ['六要素委派简报', '保留既有五要素（具体任务 / 验收标准 / 写入范围 / 交付物 / 背景与输入（文件路径）），新增第六项「回报格式（产出、依据、未完成或风险、待确认）」。'],
+  ['复用边界', '优先复用明确绑定为本次成员且空闲（idle）的成员；历史成员不算本次团队，不占并发，重新绑定为本次成员且空闲后才可复用。'],
+  ['429 冷却', '模型层 RATE_LIMIT / 429 按路由冷却 60s；冷却中 send_message 受影响成员被拒，新 subagent 放行但提示降并发 / 改档；不重复唤醒同一失败 Agent。'],
+  ['上下文超限不重试', 'CONTEXT_WINDOW_EXCEEDED 标记该成员上下文超限（TTL 30 分钟或至 finish_run）；禁止再 send_message 同一失败 Agent，改派新 subagent 并携带精简简报。'],
+  ['单写者', '同一文件同一时间只允许一个写入者；并行成员写范围隔离，避免覆盖与冲突。'],
+  ['上下文卫生', '用文件路径引用代替粘贴大段日志 / 文件内容；委派与回报保持精简，避免上下文膨胀。'],
+  ['最小充分编队', '小任务只派 1 名，避免过度编队；0 名子 Agent 不能 finish_run。状态如实上报（idle / running / 429 冷却 / 上下文超限）。']
+];
+
+/* 历史成员：仅展示，绝不计入本次成员、并发或调度 */
+const HISTORY_MEMBERS = [
+  { name:'ui-verify', role:'交互验收', from:'重设计 v3.10', status:'idle' },
+  { name:'researcher', role:'行业研究', from:'PRD V0.18 核验', status:'done' },
+  { name:'reviewer', role:'代码评审', from:'代码审查插件改造', status:'done' }
 ];
 
 const PLAYBOOKS = [
@@ -1048,12 +1199,148 @@ let budgetGuardState = 'ok';
 let budgetGuardAction = 'pause';
 let confirmCb = null;
 
+/* v3.11 规划版：调度状态演示（仅原型演示，不进入实现） */
+const SCHEDULE_DEMO = { cooldownMs: 60000, contextTtlMs: 30 * 60 * 1000 };
+let scheduleDemo = { cooldowns:{}, contextExceeded:{}, prevStatus:{} };
+let scheduleTimer = null;
+
 const STATUS_PILL = {
-  running: '<span class="pill blue"><span class="dot pulse"></span> 运行中</span>',
+  running: '<span class="pill blue"><span class="dot pulse"></span> 执行中</span>',
   waiting: '<span class="pill amber"><span class="dot"></span> 等待依赖</span>',
+  idle:    '<span class="pill gray"><span class="dot"></span> 空闲（可续接）</span>',
+  cooldown:'<span class="pill amber"><span class="dot"></span> 429 冷却</span>',
+  context: '<span class="pill red"><span class="dot"></span> 上下文超限（不可复用）</span>',
   done:    '<span class="pill green">✓ 已完成</span>',
   stopped: '<span class="pill gray">已停止</span>'
 };
+const STATUS_LABELS = {
+  idle:'idle 空闲（可续接）',
+  running:'running 执行中',
+  waiting:'waiting 等待依赖',
+  cooldown:'429 冷却',
+  context:'上下文超限（不可复用）',
+  done:'done 已完成',
+  stopped:'已停止'
+};
+
+function isWorkBuddyRoute(label){ return /workbuddy/i.test(String(label || '')); }
+function remainingCooldownSeconds(key){
+  const c = scheduleDemo.cooldowns[key];
+  if(!c) return 0;
+  return Math.max(0, Math.ceil((c.until - Date.now()) / 1000));
+}
+function activeCooldownKeys(){
+  const now = Date.now();
+  return Object.keys(scheduleDemo.cooldowns).filter(k => scheduleDemo.cooldowns[k] && scheduleDemo.cooldowns[k].until > now);
+}
+function activeContextKeys(){
+  const now = Date.now();
+  return Object.keys(scheduleDemo.contextExceeded).filter(k => scheduleDemo.contextExceeded[k] && scheduleDemo.contextExceeded[k].until > now && visible.includes(k) && agents[k]);
+}
+function statusLabelOf(status){ return STATUS_LABELS[status] || status || '待命'; }
+function statusPillOf(a, key){
+  if(!a) return '';
+  if(a.status === 'cooldown'){
+    const left = remainingCooldownSeconds(key);
+    return `<span class="pill amber" title="status: 429 cooldown"><span class="dot"></span> 429 冷却 · <span data-cd-for="${esc(key)}">${left}s</span></span>`;
+  }
+  return STATUS_PILL[a.status] || '';
+}
+
+function resetScheduleDemo(reRender = true){
+  if(scheduleTimer){ clearInterval(scheduleTimer); scheduleTimer = null; }
+  Object.keys(scheduleDemo.cooldowns).forEach(k => {
+    const a = agents[k];
+    if(a && a.status === 'cooldown' && scheduleDemo.prevStatus[k]) a.status = scheduleDemo.prevStatus[k];
+  });
+  Object.keys(scheduleDemo.contextExceeded).forEach(k => {
+    const a = agents[k];
+    if(a && a.status === 'context' && scheduleDemo.prevStatus[k]) a.status = scheduleDemo.prevStatus[k];
+  });
+  scheduleDemo = { cooldowns:{}, contextExceeded:{}, prevStatus:{} };
+  if(reRender) renderAll();
+}
+
+function ensureScheduleTimer(){
+  if(!scheduleTimer) scheduleTimer = setInterval(tickSchedule, 1000);
+}
+
+function tickSchedule(){
+  const now = Date.now();
+  let changed = false;
+  Object.keys(scheduleDemo.cooldowns).forEach(k => {
+    const c = scheduleDemo.cooldowns[k];
+    if(!c || c.until > now) return;
+    delete scheduleDemo.cooldowns[k];
+    const a = agents[k];
+    if(a && a.status === 'cooldown'){
+      const prev = scheduleDemo.prevStatus[k];
+      /* 冷却结束不代表任务自动继续：成员恢复为空闲（可续接），除已完成成员外不自动回到 running */
+      a.status = prev === 'done' ? 'done' : 'idle';
+    }
+    delete scheduleDemo.prevStatus[k];
+    addLog(`<code>${esc(k)}</code> 429 冷却结束（路由 <b>${esc(c.route)}</b>，已过 60s）；恢复为 <b>${esc(statusLabelOf(a ? a.status : 'idle'))}</b>，建议并发回升。`, 'system');
+    changed = true;
+  });
+  Object.keys(scheduleDemo.contextExceeded).forEach(k => {
+    const c = scheduleDemo.contextExceeded[k];
+    if(!c || c.until > now) return;
+    delete scheduleDemo.contextExceeded[k];
+    const a = agents[k];
+    if(a && a.status === 'context'){
+      const prev = scheduleDemo.prevStatus[k];
+      /* TTL 到期恢复成员原状态；若原状态本身是异常态则回落为 idle */
+      a.status = prev && prev !== 'context' && prev !== 'cooldown' ? prev : 'idle';
+    }
+    if(!scheduleDemo.cooldowns[k]) delete scheduleDemo.prevStatus[k];
+    addLog(`<code>${esc(k)}</code> 上下文超限标记到期（TTL 30 分钟已到）；已清除「不可复用」标记并恢复为 <b>${esc(statusLabelOf(a ? a.status : 'idle'))}</b>，可供后续重新评审复用。`, 'system');
+    changed = true;
+  });
+  const hasPending = Object.keys(scheduleDemo.cooldowns).some(k => scheduleDemo.cooldowns[k] && scheduleDemo.cooldowns[k].until > now)
+    || Object.keys(scheduleDemo.contextExceeded).some(k => scheduleDemo.contextExceeded[k] && scheduleDemo.contextExceeded[k].until > now);
+  if(!hasPending && scheduleTimer){ clearInterval(scheduleTimer); scheduleTimer = null; }
+  if(changed) renderAll();
+  else {
+    renderSchedule();
+    activeCooldownKeys().forEach(k => {
+      const left = remainingCooldownSeconds(k);
+      document.querySelectorAll(`[data-cd-for="${k}"]`).forEach(el => { el.textContent = `${left}s`; });
+    });
+  }
+}
+
+function simulate429(){
+  tickSchedule();
+  if(!visible.length){ toast('当前没有本次成员，请先播放编队演示', 'warn'); return; }
+  const eligible = visible.filter(k => agents[k] && !scheduleDemo.cooldowns[k] && !scheduleDemo.contextExceeded[k]);
+  if(!eligible.length){ toast('当前成员均已标记异常，请点击「重置演示」', 'info'); return; }
+  const target = eligible.find(k => agents[k].status === 'running') || eligible.find(k => agents[k].status === 'waiting') || eligible.find(k => agents[k].status === 'idle') || eligible[0];
+  const a = agents[target];
+  const route = (a.model && a.model.label) || (policy.tiers && policy.tiers.strong) || 'deepseek-reasoner · high';
+  scheduleDemo.prevStatus[target] = a.status;
+  scheduleDemo.cooldowns[target] = { route, until: Date.now() + SCHEDULE_DEMO.cooldownMs, at: Date.now() };
+  a.status = 'cooldown';
+  addLog(`【原型演示·仅演示】模拟模型层 429（RATE_LIMIT / 429）：<code>${esc(target)}</code> 路由 <b>${esc(route)}</b> 进入 60s 冷却；冷却中 send_message 受影响成员将被拒绝，新 subagent 放行但提示降并发 / 改档；建议并发下调。`, 'warn');
+  ensureScheduleTimer();
+  renderAll();
+  toast(`${target} 进入 429 冷却（约 60s）`, 'warn');
+}
+
+function simulateContextOverflow(){
+  tickSchedule();
+  if(!visible.length){ toast('当前没有本次成员，请先播放编队演示', 'warn'); return; }
+  const eligible = visible.filter(k => agents[k] && !scheduleDemo.cooldowns[k] && !scheduleDemo.contextExceeded[k]);
+  if(!eligible.length){ toast('当前成员均已标记异常，请点击「重置演示」', 'info'); return; }
+  const target = eligible.find(k => agents[k].status === 'waiting') || eligible.find(k => agents[k].status === 'idle') || eligible.find(k => agents[k].status === 'running') || eligible[0];
+  const a = agents[target];
+  scheduleDemo.prevStatus[target] = a.status;
+  scheduleDemo.contextExceeded[target] = { at: Date.now(), until: Date.now() + SCHEDULE_DEMO.contextTtlMs };
+  a.status = 'context';
+  addLog(`【原型演示·仅演示】模拟 CONTEXT_WINDOW_EXCEEDED：<code>${esc(target)}</code> 标记为「上下文超限（不可复用）」（TTL 30 分钟或至 finish_run）；禁止再 send_message 同一失败 Agent，应改派新 subagent 并携带精简简报。`, 'warn');
+  ensureScheduleTimer();
+  renderAll();
+  toast(`${target} 上下文超限（不可复用）`, 'warn');
+}
 
 /* ============================================================
    Toast / 弹窗 / 复制
@@ -1332,26 +1619,115 @@ function adjustMemberPref(key, pref){
   toast(`${a.name} 档位偏好已保存`, 'success');
 }
 
+function agentNoteHtml(key, a){
+  if(!a) return '';
+  if(a.status === 'cooldown'){
+    const c = scheduleDemo.cooldowns[key] || {};
+    return `<div class="agent-note warn"><b>429 冷却</b>路由 ${esc(c.route || (a.model && a.model.label) || '—')}；冷却中向该成员 send_message 将被拒绝，新 subagent 放行但会提示降低并发 / 改档；不重复唤醒同一失败 Agent。</div>`;
+  }
+  if(a.status === 'context'){
+    return `<div class="agent-note danger"><b>上下文超限（不可复用）</b>CONTEXT_WINDOW_EXCEEDED；TTL 30 分钟或至 finish_run；禁止再 send_message 同一失败 Agent，应改派新 subagent 并携带精简简报。</div>`;
+  }
+  if(a.status === 'idle'){
+    return `<div class="agent-note"><b>idle 空闲（可续接）</b>可复用承接新任务（需明确绑定为本次成员）；空闲不计为运行中并发，历史成员仍不算本次团队。</div>`;
+  }
+  return '';
+}
+
+/* v3.11 规划版：live 调度状态行（仅原型演示，读取演示标记与当前策略） */
+function renderSchedule(){
+  const bar = $('scheduleBar'), line = $('scheduleLine'), detail = $('scheduleDetail'), mode = $('scheduleMode');
+  if(!bar || !line || !detail || !mode) return;
+  const cap = policy.maxConcurrent;
+  const cdKeys = activeCooldownKeys();
+  const ctxKeys = activeContextKeys();
+  const routes = visible.map(k => agents[k] && agents[k].model && agents[k].model.label).filter(Boolean);
+  const hasWb = routes.some(isWorkBuddyRoute);
+  const routeLimit = hasWb ? Math.min(cap, 2) : cap;
+  const abnormal = new Set([...cdKeys, ...ctxKeys]);
+  const normalCount = visible.filter(k => agents[k] && !abnormal.has(k)).length;
+  const runCount = visible.filter(k => agents[k] && agents[k].status === 'running').length;
+  const idleCount = visible.filter(k => agents[k] && agents[k].status === 'idle').length;
+  const doneCount = visible.filter(k => agents[k] && agents[k].status === 'done').length;
+  const suggested = visible.length ? Math.min(routeLimit, normalCount) : '—';
+  line.innerHTML = `建议并发 <b>${suggested}</b>/${cap} · 429 冷却 <b>${cdKeys.length}</b> 项 · 上下文超限 <b>${ctxKeys.length}</b> 项`;
+  bar.classList.toggle('has-danger', ctxKeys.length > 0);
+  bar.classList.toggle('has-warn', cdKeys.length > 0 && ctxKeys.length === 0);
+  if(ctxKeys.length){ mode.className = 'pill red'; mode.textContent = '上下文保护'; }
+  else if(cdKeys.length){ mode.className = 'pill amber'; mode.textContent = '429 冷却中'; }
+  else if(visible.length){ mode.className = 'pill blue'; mode.textContent = '正常调度'; }
+  else { mode.className = 'pill gray'; mode.textContent = '待命'; }
+  if(!visible.length){
+    detail.textContent = '待命：主 Agent 尚未创建本次成员；历史成员不计入本次团队与并发。';
+    return;
+  }
+  let text = `本次成员 ${visible.length} 名（running ${runCount} · idle ${idleCount} · done ${doneCount} · 其他 ${visible.length - runCount - idleCount - doneCount}）；未处于 429 冷却 / 上下文超限的成员 ${normalCount} 名${hasWb ? `；路由含 WorkBuddy → 有效并发上限 ${routeLimit}（maxConcurrent 与 2 取小）` : ''}；历史成员 ${HISTORY_MEMBERS.length} 名不计入。`;
+  if(cdKeys.length) text += ` 429 冷却：${cdKeys.join('、')}（send_message 被拒，不重复唤醒）。`;
+  if(ctxKeys.length) text += ` 上下文超限：${ctxKeys.join('、')}（不可复用、不重试，改派新 subagent）。`;
+  detail.textContent = text;
+}
+
+function memberChipHtml(k, a){
+  if(!a) return '';
+  const st = a.status === 'cooldown' ? `429 冷却 ${remainingCooldownSeconds(k)}s`
+    : a.status === 'context' ? '上下文超限（不可复用）'
+    : a.status === 'idle' ? '空闲（可续接）'
+    : a.status === 'done' ? '已完成'
+    : a.status === 'running' ? '执行中'
+    : a.status === 'waiting' ? '等待依赖' : a.status;
+  const cls = a.status === 'cooldown' ? 'amber' : (a.status === 'context' ? 'red' : (a.status === 'done' ? 'green' : (a.status === 'idle' ? 'gray' : 'blue')));
+  return `<span class="member-chip current ${cls}" title="本次成员：${esc(a.role)} · ${esc(a.task)}"><b>${esc(a.name)}</b><span class="ms">${esc(a.role)} · ${esc(st)}</span></span>`;
+}
+
+function renderMembers(){
+  const cur = $('currentMemberStrip'), his = $('historyMemberStrip');
+  if(cur){
+    cur.innerHTML = visible.length ? visible.map(k => memberChipHtml(k, agents[k])).join('')
+      : '<span class="muted">暂无本次成员；历史成员不会被计入本次团队、并发或调度。</span>';
+  }
+  if($('currentMemberCount')) $('currentMemberCount').textContent = `${visible.length} 名 · 计入调度`;
+  if(his){
+    his.innerHTML = HISTORY_MEMBERS.map(h => `<span class="member-chip history" title="来自「${esc(h.from)}」；历史成员不计入本次，明确绑定为本次成员且空闲（idle）后才可复用"><b>${esc(h.name)}</b><span class="ms">${esc(h.role)} · ${h.status === 'idle' ? '空闲（可续接）' : '已完成'} · 来自 ${esc(h.from)}</span></span>`).join('');
+  }
+  if($('historyMemberCount')) $('historyMemberCount').textContent = `${HISTORY_MEMBERS.length} 名 · 不计入本次`;
+}
+
+function renderProtocol(){
+  const pts = $('protocolPoints');
+  if(pts) pts.innerHTML = PROTOCOL_POINTS.map(([t, d]) => `<li><b>${esc(t)}</b>${esc(d)}</li>`).join('');
+  const detail = $('protocolDetailList');
+  if(detail) detail.innerHTML = PROTOCOL_POINTS.map(([t, d]) => `<li><b>${esc(t)}：</b>${esc(d)}</li>`).join('');
+  const six = SIX_ELEMENTS.map((el, i) => `<span class="tag">${i + 1}. ${esc(el)}</span>`).join('');
+  if($('sixElements')) $('sixElements').innerHTML = six;
+  if($('protocolSixElements')) $('protocolSixElements').innerHTML = six;
+}
+
 function renderAgents(){
   const grid = $('agentGrid');
   if(!visible.length){
     grid.innerHTML = `<div class="empty"><div class="big">◈</div><b>尚未创建子 Agent</b>主 Agent 将在拆解目标后实时创建所需成员，并为其分配分工与模型。<br><br><button class="btn primary sm" id="emptyPlay">▶ 播放编队演示</button></div>`;
     const ep = $('emptyPlay');
     if(ep) ep.onclick = play;
+    renderSchedule();
+    renderMembers();
     return;
   }
   grid.innerHTML = visible.map(k => {
     const a = agents[k];
     if(!a) return '';
-    const bar = a.status === 'done' ? '' : (a.status === 'waiting' ? 'amber' : 'blue');
-    const taskState = a.status === 'done' ? '已验收' : a.status === 'waiting' ? '阻塞中' : '执行中';
-    return `<div class="agent-card" data-open-agent="${k}" tabindex="0" role="button" aria-label="查看 ${esc(a.name)} 详情">
+    const isCooldown = a.status === 'cooldown', isContext = a.status === 'context';
+    const bar = (a.status === 'done' || isContext) ? '' : ((a.status === 'waiting' || isCooldown) ? 'amber' : (a.status === 'running' ? 'blue' : ''));
+    const taskState = a.status === 'done' ? '已验收' : isContext ? '不可复用' : isCooldown ? '冷却中' : a.status === 'waiting' ? '阻塞中' : a.status === 'idle' ? '待派发' : '执行中';
+    const cardCls = isCooldown ? ' state-cooldown' : (isContext ? ' state-context' : '');
+    const note = agentNoteHtml(k, a);
+    return `<div class="agent-card${cardCls}" data-open-agent="${k}" tabindex="0" role="button" aria-label="查看 ${esc(a.name)} 详情">
       <div class="agent-top">
         <div class="agent-avatar" style="background:${a.color}">${esc(a.icon)}</div>
         <div><div class="agent-name">${esc(a.name)}</div><div class="agent-role">${esc(a.role)} · 由主 Agent 实时创建</div></div>
-        <span class="spacer"></span>${STATUS_PILL[a.status] || ''}
+        <span class="spacer"></span><span class="pill gray" title="本次成员">本次成员</span>${statusPillOf(a, k)}
       </div>
       <div class="agent-task"><div class="t-label"><span>分配任务</span><span>${taskState}</span></div><div class="t-title">${esc(a.task)}</div></div>
+      ${note}
       <div class="agent-meta">
         <span class="model-tag" title="当前实际路由"><span class="tier ${a.model.cls}">${a.model.tier}</span>${a.model.label}</span>
         <span class="stat">${a.tok} tok · ${a.time}</span>
@@ -1417,7 +1793,7 @@ function renderGoal(){
   $('goalMeta').innerHTML = `<span class="pill">方法论 ${esc(activeMethodologyLabel)}</span><span class="pill">策略 ${esc(METHOD_POLICY_LABELS[policyMethodology(policy)])}</span><span class="pill">行业 ${esc(industry.name)}</span><span class="pill">护栏 ${policy.maxAgents} 子 Agent / ${policy.maxConcurrent} 并发 / ${policy.budget}k token</span>`;
 }
 
-function renderAll(){ renderAgents(); renderTasks(); renderMetrics(); }
+function renderAll(){ renderSchedule(); renderMembers(); renderAgents(); renderTasks(); renderMetrics(); }
 
 /* ============================================================
    演示引擎
@@ -1444,6 +1820,7 @@ function updateControls(){
 function loadScenario(id, snapshot, keepIndustry){
   clearInterval(timer);
   timer = null;
+  resetScheduleDemo(false);
   playing = false;
   paused = false;
   pausedExpansion = false;
@@ -1510,6 +1887,7 @@ function applyStep(silentModel){
   }
   if(s.finish){
     tasks.forEach(t => { t.status = 'done'; });
+    resetScheduleDemo(false);
     visible.forEach(k => { if(agents[k]){ agents[k].status = 'done'; agents[k].pct = 100; } });
     setRunStatus('done');
     setLeadStatus('done');
@@ -2023,7 +2401,7 @@ function openNewTeam(presetMethod){
   $('newMethodHint').textContent = presetMethod && presetMethod !== 'auto'
     ? `已带入方法论「${presetMethod}」，主 Agent 将以此为参考，仍可按目标实时增删子 Agent。`
     : newTeamAutoHint(policyMethodology(policy));
-  $('newGuardrail').innerHTML = `<span>最大子 Agent ${policy.maxAgents}</span><span>最大并发 ${policy.maxConcurrent}</span><span>预算 ${policy.budget}k token</span><span>星形编队 · 递归深度 1</span><span>方法论策略 ${esc(METHOD_POLICY_LABELS[policyMethodology(policy)])}</span>`;
+  $('newGuardrail').innerHTML = `<span>最大子 Agent ${policy.maxAgents}</span><span>最大并发 ${policy.maxConcurrent}（1–8，默认 4；WorkBuddy 路由有效并发不超过 2）</span><span>预算 ${policy.budget}k token</span><span>星形编队 · 递归深度 1</span><span>方法论策略 ${esc(METHOD_POLICY_LABELS[policyMethodology(policy)])}</span>`;
   openModal('newTeamMask');
   setTimeout(() => $('newGoal').focus(), 30);
 }
@@ -2075,8 +2453,9 @@ function openAgent(key){
       <div class="agent-top" style="margin-bottom:12px">
         <div class="agent-avatar" style="background:${a.color}">${esc(a.icon)}</div>
         <div><div class="agent-name">${esc(a.name)}</div><div class="agent-role">${esc(a.role)} · ${esc(a.task)}</div></div>
-        <span class="spacer"></span>${STATUS_PILL[a.status] || ''}
+        <span class="spacer"></span>${statusPillOf(a, key)}
       </div>
+      ${agentNoteHtml(key, a)}
       <dl class="detail-grid" style="margin:0">
         <dt>角色</dt><dd>${esc(a.role)}</dd>
         <dt>分配任务</dt><dd>${esc(a.task)}</dd>
@@ -2271,9 +2650,22 @@ $('btnIntervene').onclick = () => intervene($('interveneInput').value);
 $('interveneInput').addEventListener('keydown', e => { if(e.key === 'Enter') intervene(e.target.value); });
 document.querySelectorAll('[data-quick]').forEach(c => c.onclick = () => intervene(c.dataset.quick));
 
+/* v3.11 规划版：演示控件事件（仅原型演示，不进入实现） */
+$('btnSim429').onclick = simulate429;
+$('btnSimCtx').onclick = simulateContextOverflow;
+$('btnSimReset').onclick = () => {
+  resetScheduleDemo(false);
+  loadScenario(scenarioId, true, true);
+  addLog('【原型演示·仅演示】重置演示：清除全部 429 冷却与上下文超限标记，恢复演示快照状态与建议并发。', 'system');
+  toast('演示状态已重置', 'info');
+};
+$('btnProtocol').onclick = () => openModal('protocolMask');
+$('btnProtocolInline').onclick = () => openModal('protocolMask');
+
 /* 初始化 */
 $('cfgDefaultMethod').value = policyMethodology(policy);
 syncMethodPolicyHint();
+renderProtocol();
 renderBlueprints();
 renderStandards();
 renderMethods();

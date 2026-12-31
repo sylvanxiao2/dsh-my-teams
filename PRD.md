@@ -4,15 +4,18 @@
 | --- | --- |
 | 产品名称 | 星阵（xingzhen） |
 | 插件包名 | `@local/dsh-xingzhen` |
-| 文档版本 | v1.11（2026-12-31，基线插件 v3.10.1；补丁 D-24：预算校验与错误提示修复） |
+| 版本状态 | **当前实现基线：v3.10.1（已实现并实跑 39 条）；规划目标：v3.11.0「高效调度」（规划中，尚未实现）**；v3.11 规划项不计入当前通过数 |
+| 文档版本 | v1.12（2026-12-31，规划目标 v3.11.0「高效调度」；当前实现基线 v3.10.1，补丁 D-24） |
 | 更新日期 | 2026-12-31 |
 | 文档状态 | 当前实现基线说明 + 后续规划 |
 | 适用平台 | DeepSeek Harness（DSH）桌面端 Web GUI |
 | 事实来源 | `index.js`（Host 服务端）、`client.js`（客户端面板）、`prototype.html`（交互原型）、`README.md`、`~/.dsh/my-teams.json` 实际状态 |
 
+> **v1.12 文档更新（2026-12-31，规划，尚未实现）**：新增 v3.11.0「高效调度」规划规格（当前实现基线仍为 v3.10.1）：§2.1 目标 G9、§5.1 规划范围、§6 新增 FR-01-12/13、FR-06-16、FR-08-17、FR-16-07（均为规划/尚未实现）、§8.2 子 Agent `status` 规划约束、§9.3/§9.4 与 §10 规划注记、§11.11 全部未勾选的规划验收清单、§12.2 边界 D-25、§12.3 路线 P0、§12.4 规划范围/事件状态契约/风险/测试映射；并同步测试用例第 14G 节与 README。规划 P0：`report_agent` 接受并持久化 `status:"idle"`、提示段升级 v3.11（基线实测 9876 字符 → 目标 ≤9000 且降幅 ≥20%，按基线严目标 ≤7900）、WorkBuddy 路由有效并发 `min(policy.maxConcurrent, 2)`、`starReportText` 精简；规划 P1：事件驱动 turn 级委派门禁、运行时并发上限 `MY_TEAMS_CONCURRENCY_LIMIT`、模型层 429 冷却与路由/额度区分、`CONTEXT_WINDOW_EXCEEDED` 标记 `contextExhausted` 与改派、面板调度摘要与 idle 展示，事件缺失/无法关联 fail-open；配置字段/默认值/范围与 schema v6 不变。既有 39 条自动化（regression 22 + delegation-gate 17）仍为当前基线，v3.11 规划用例尚未实现/执行。
+>
 > **v1.11 文档更新（2026-12-31）**：代码基线升级为 v3.10.1，同步补丁 D-24（服务端严格整数校验与不部分落库、客户端 `budgetErrorOf` 预校验、弹窗内错误区、轮询保留错误、409 最多自动重试一次并保留草稿）；新增 §11.10 验收清单与 §12.1.3 缺陷记录，FR-07-01/02/04/05、数据模型、`update_policy` API 与测试计数（`npm test` 39/39）同步更新；v1.10 及以前的 D-22/D-23 记录按历史保留。
 >
-> **阅读约定**：文中「已实现」「当前行为」等表述均可在 v3.10.1 代码中逐条对应；仅原型可运行的交互会标注「原型模拟」或列入 12.2 边界。
+> **阅读约定**：文中「已实现」「当前行为」等表述均可在 v3.10.1 代码中逐条对应；标注「v3.11.0 规划，尚未实现」或「⏳ 规划」的内容仅为目标设计，不代表当前版本已具备；仅原型可运行的交互会标注「原型模拟」或列入 12.2 边界。
 
 ---
 
@@ -41,6 +44,7 @@
 | G6 | 不破坏 v2 使用方式 | 静态名册、单队/多队激活、@团队/@成员复制、JSON 导入导出、恢复默认继续可用 |
 | G7 | 主 Agent 只调度，不亲自执行具体工作（v3.8） | 根 Agent 调用文件写入、命令、终端/桌面、联网、代码执行、代码审查执行等工具时被运行时门禁拒绝并提示委派；子 Agent 不受限；状态上报走 `star_report` |
 | G8 | 调度加固，防止 0 子 Agent 空转与 429 风暴（v3.9） | 根 Agent 的 `subagent` 必须先由本次 `start_run` 建立委派就绪；0 成员运行不能由主 Agent 结束；429 冷却期内不重复唤醒同一失败 Agent；面板区分本次/历史成员并告警 0 成员运行 |
+| G9 | **高效调度与可观测（v3.11.0 规划，尚未实现）**：在不新增配置字段、不破坏既有 39 条自动化的前提下减少无效唤醒与重复上下文：提示段升级 v3.11 并压缩（基线实测 9876 字符，目标 ≤9000 字符且较基线下降 ≥20%，按基线严目标 ≤7900 字符，保留全部旧锚点）；`report_agent` 接受并持久化 `status:"idle"`；WorkBuddy 路由有效并发上限 `min(policy.maxConcurrent, 2)`；`starReportText` 精简成功摘要；事件驱动 turn 级委派门禁、运行时并发上限、模型层 429 冷却、`CONTEXT_WINDOW_EXCEEDED` 标记与改派、面板调度摘要；状态未知/事件无法关联时 fail-open。 | **v3.11.0 规划（P0，尚未实现）**；当前实现仍为 v3.10.1，详见 §5.1、§11.11、§12.4 与测试用例 14G（待实现/待执行） |
 
 ### 2.2 非目标
 
@@ -94,6 +98,14 @@
 - Host 侧：两条本地 HTTP 路由（状态读写 + 团队动作）、系统提示段注入、数据加载/归一化/持久化、标准与方法论匹配、角色卡合成、运行与名册动作处理。
 - Client 侧：左侧栏「星阵」入口与主面板，6 个标签页（实时编队、任务板、蓝图与历史、标准库、方法论库、静态名册）、右侧决策日志与干预区、4 类弹窗（新建团队运行、模型与预算、角色卡/提示词预览、运行报告、子 Agent 详情）。
 - 独立原型：`prototype.html` 用于高保真交互参考，不依赖 DSH 运行环境，不参与插件运行时。
+
+**v3.11.0「高效调度」规划范围（目标版本，尚未实现；当前代码仍为 v3.10.1）**
+
+- **P0 修复与协议（规划）**：① `report_agent` 接受 `status:"idle"` 并原样持久化，不再静默归为 `running`；只有实际执行的子 Agent 才上报 `running`。② 提示段升级为 `## 星阵 · 动态编队协议（v3.11 · 自动启用）`，删除/收敛重复规则；保留全部旧锚点，并把高效调度规则写入协议（先拆解 DAG、同消息并行、委派简报六要素、复用空闲成员规则、429 冷却降并发/改档、`CONTEXT_WINDOW_EXCEEDED` 改派带精简简报、单写者、上下文卫生、避免过度编队）。③ WorkBuddy 路由有效并发上限常量生效：WorkBuddy 路由（`workbuddy` / `workbuddy-global`）有效并发 = `min(policy.maxConcurrent, 2)`，其他路由 = `policy.maxConcurrent`（1–8，默认 4；不新增配置字段）。④ `starReportText` 成功响应精简：不再拼接完整 readiness `children` 与 `scheduling.cooldowns` JSON，保留简短摘要（委派就绪、429 冷却数、建议并发、当前运行/成员/任务计数）及必要信息；错误/冲突关键 message 保留。
+- **P1 事件驱动、fail-open（规划）**：turn 级委派门禁（DSH `session/event`：`turn/start`、`tool/call`、`turn/end`，关联 turn 与 callId；上一 turn 的 `start_run` 不授权本 turn；无法关联 fail-open）；运行时并发上限（`subagent/start`、`subagent/end` 活动计数，达到上限拦截新 `subagent` 调用并返回 `MY_TEAMS_CONCURRENCY_LIMIT`）；模型层 429 感知（`agent/request-finish` 中 `failure.code==="RATE_LIMIT"` 或 HTTP status 429，按 provider/model 路由 + 成员冷却 60 秒，`send_message` 拒绝 `MY_TEAMS_RATE_LIMIT_COOLDOWN`，新 `subagent` 放行但提示降低并发/调整档位；`ACCOUNT_QUOTA` / `QUOTA_EXCEEDED` 等额度类不记 60 秒冷却；工具结果文本 429 仅兼容兜底）；上下文超限（`failure.code==="CONTEXT_WINDOW_EXCEEDED"` 标记 `contextExhausted`，TTL 30 分钟或 `finish_run` 清除；后续 `send_message` 拒绝 `MY_TEAMS_CONTEXT_EXHAUSTED` 并提示改派新 `subagent` 与精简简报，新 `subagent` 放行；429 冷却与上下文超限互不覆盖）；name 与 childId 正确配对避免误伤其他成员/路由。
+- **面板与数据模型（规划）**：运行中 live 面板显示 `建议并发 X/Y · 429 冷却 N 项 · 上下文超限 M 项`；成员卡显示 `idle` 空闲、running、429 冷却、上下文超限（不可复用）；历史成员不计入本次运行；无活动显示「待命」或「—」；`stateView` / 状态接口提供 `delegation.scheduling` 派生快照（baseConcurrency、effectiveConcurrency、activeCount、cooldowns、contextExhausted 及计数等，字段名以实现为准）；缺 `scheduling` 的旧 state 兼容回退不崩溃。不新增 policy 字段：`budgetK`（5–1000 整数，默认 100）、`methodologyPolicy`（smart/free/bind，默认 smart，旧 `bindPlaybookByDefault` 兼容）、`maxAgents`（1–32，默认 8）、`maxConcurrent`（1–8，默认 4）与 schema v6 均不变。
+- **提示段基线与目标（规划，测试 PROMPT-02）**：只读实测当前提示段 `promptText.length = 9876` 字符（2026-12-31 10:15:51 Asia/Shanghai，当前 Web GUI 62915 只读 GET `/plugins/my-teams/state`，84 行，UTF-8 18739 bytes）；目标 ≤9,000 字符且较基线下降 ≥20%，按基线严目标 ≤7900 字符（`floor(9876 × 0.8)`）。旧锚点清单与实测记录见测试用例 14G.1。
+- **不纳入本次**：P2 可选项（如 `write_scopes` 重叠软告警）仅列入后续路线；真实浏览器/真实会话端到端仍为探索项（R0），不计为自动化通过；以上规划项尚未实现、未编写/执行测试，不计入当前 39 条自动化通过数。
 
 **后续范围**：见第 12 节。
 
@@ -157,6 +169,8 @@
 | FR-01-09 | **运行时委派硬门禁（v3.8）**：主 Agent（根 Agent）只做调度、拆解、委派与验收，不得亲自执行具体工作。根 Agent 调用文件写入/编辑（含 `ops_edit_file` / `ops_write_file` / `ops_apply_patch` / `ops_delete_file` / `ops_move_file` 等 `ops_*` 文件编辑工具）、shell/命令、终端/桌面控制、联网搜索/抓取、代码执行、代码审查执行、定时任务写入、插件管理（`plugin_manager`）、worktree 切换（`enter_worktree` / `exit_worktree`）、终止后台任务（`job_kill`）等具体执行或副作用类工具时，由 Host 的 `tools/pre-execute` 拒绝（`info.name = MyTeamsDelegationGateError`、`info.code = MY_TEAMS_ROOT_DELEGATION_REQUIRED`，`reason` 固定提示改用 `subagent` / `subagent_fork` 委派并写明具体任务/验收标准，状态上报走 `star_report`），并以 `tools.guard` 单调兜底；子 Agent 不受门禁限制（但子 Agent 不能调用 `star_report`，见 FR-06-15）；`exec.agent` 缺失、`subagents` 服务缺失或 `rootOf` 抛错时门禁默认放行；未知工具默认放行；纯文本问答不受影响。主 Agent 仍可调用调度/委派/只读检查工具，包括 `ops_discover_tools`、`job_output`、`job_list`、`terminal_read`、`terminal_list`、`user_terminal_read`、`user_terminal_list`、`windows_mcp_doctor`（只读诊断，不安装/不修复）；`terminal_open` / `terminal_send` / `terminal_close` / `terminal_signal` 仍拒绝。协议提示头版本锚点为 `v3.10`（v3.8 起通过运行时门禁约束，v3.10.0 升级锚点）；代码审查收尾明确为「主 Agent 必须完成代码审查收尾（委派子 Agent 执行）」，可用性检查通过 `ops_discover_tools` / 只读工具确认或委派子 Agent 确认，主 Agent 不自己调用 `codex_review_start` | P0 | 已实现于 `index.js`（v3.8.0 引入，v3.9.0 加固，v3.10.0 锚点升级）：`STAR_REPORT_ACTIONS` / `ALLOWED_TOOLS` / `ALLOWED_TOOL_PATTERNS` / `DENIED_TOOLS` / `DENIED_TOOL_PATTERNS` / `classifyTool` / `isRootAgentCall` / `evaluateToolGate`；`ctx.on('tools/pre-execute', ...)` 与 `ctx.inject(['tools'], c => c.tools.guard(...))`；`sectionText()` 新增「运行时硬门禁（主 Agent 只调度，不亲自执行）」章节；自动化 `GATE-01~06`、`PROMPT-01`
 | FR-01-10 | **调度加固（v3.9）**：① **委派就绪硬门禁**：`star_report start_run` 成功后按 root + session（`exec` 能取到 `turnId` 时同时绑定该 turn）记录委派就绪（TTL 30 分钟）；根 Agent 的 `subagent` / `subagent_fork` / `subagent_codex` 仅在命中有效就绪且对应运行仍为 `running` 时放行，否则拒绝并返回 `info.name = MyTeamsDelegationReadinessError`、`info.code = MY_TEAMS_START_RUN_REQUIRED`，提示先 `start_run` 再同一条消息内并行派发；跨 turn、TTL 过期、`finish_run` 后、运行被停止后均拒绝；`finish_run` 只清理对应运行的 readiness；② **0 子 Agent 运行保护**：`star_report finish_run` 对仍为 `running` 且已登记成员为 0 的运行返回失败并提示先创建并登记成员（HTTP/面板仍可中止）；③ **前置委派指令**：注入提示头部新增精简「委派前置指令（最优先，极简照做）」5 条；④ **429 感知调度**：Host `tools/result` 观察到 `subagent` / `spawn` / `send` 类工具失败且匹配 `429` / `rate limit` / `too many requests` / `quota exceeded` / `额度不足` / `请求过于频繁` 时，为目标记录 60 秒冷却、降低建议并发，冷却期内拒绝重复唤醒同一目标（`send_message` / `subagent`，`MY_TEAMS_RATE_LIMIT_COOLDOWN` / `MyTeamsRateLimitCooldownError`），其他目标仍放行；⑤ **面板成员隔离**：`state` 新增 `protocolVersion:"3.9"`、`currentRunId`、`roster`（`currentMembers` / `historyMembers`）、`delegation`（`readiness` / `scheduling`），`runs[]` 带 `isCurrent` / `memberScope` / `agentCount`；`client.js` 本次运行成员计入指标、历史成员单独列出且注明「不计入本次运行」、0 子 Agent 时显示告警，并兼容旧 `state`（无 `roster` / `currentRunId` 时回退计算） | P0 | 已实现于 `index.js` / `client.js`（v3.9.0）：`delegationReadiness` / `recordDelegationStart` / `readinessForExec` / `clearDelegationReadinessForRun` / `pruneDelegationReadiness` / `delegationReadinessSnapshot`；`delegationScheduling` / `observeToolOutcome` / `schedulingSnapshot` / `schedulingDecision` / `resetDelegationScheduling`；`runRoster` / `stateView`；自动化 `GATE-06~10`、`PANEL-01`、`PROMPT-01` |
 | FR-01-11 | **智能模式方法论策略（v3.10）**：`policy.methodologyPolicy` 取值 `smart`（默认）/ `free` / `bind`（FR-07-01）；语义见 FR-06-02：`smart` 智能模式——主 Agent 依据任务目标、复杂度、跨角色协作需要智能选择匹配方法论或自由编队，`start_run` 未指定 `playbookId` 且 `autoMatch !== false` 时自动 `matchPlaybook`，命中则绑定（置信度照旧），未命中回退自由编队；不得牵强套用，也不得要求用户选择。`free` 自由编队——未指定 `playbookId` 时默认不自动匹配（除非显式 `autoMatch:true`），自由编队、宪法生效。`bind` 每次运行必须绑定方法论——未指定 `playbookId` 且 `autoMatch !== false` 时可自动匹配，匹配不到（或 `autoMatch:false` 且无显式 `playbookId`）则拒绝并提示选择方法论/调整策略。提示段锚点为 `## 星阵 · 动态编队协议（v3.10 · 自动启用）`，流程第 3 步与方法论库行统一为智能模式表述，运行护栏行注明「方法论策略：<中文名>；<对应指导>」；面板策略弹窗提供三选项下拉并同步保存 `methodologyPolicy`（FR-07-04）；旧 `bindPlaybookByDefault` 兼容映射并始终同步（FR-07-02）；运行记录 `methodologyPolicy` 快照 | P0 | 已实现于 `index.js` / `client.js`（v3.10.0）：`methodologyPolicy` / `normalizePolicy` 兼容映射、`matchPlaybook` 调用与 `start_run` 分支、`update_policy` 校验、`sectionText()` 提示段与护栏行、策略弹窗三选项；自动化 `POLICY-01~05`、`PROMPT-01`、`ORCH-01`（版本锚点升级为 `v3.10`） |
+| FR-01-12 | **高效调度提示段与协议收敛（v3.11 规划，尚未实现）**：提示段锚点升级为 `## 星阵 · 动态编队协议（v3.11 · 自动启用）`；删除/收敛重复规则，保留全部旧锚点（见测试用例 14G.1：委派前置指令、同消息并行、0 成员不能 finish、429 调度、运行时硬门禁、历史成员不算本次团队、状态如实上报、自动只读代码审查等）；新增高效调度规则：先拆解 DAG（依赖/可并行批次/验收标准/write_scopes）、同消息并行可并行批次、委派简报六要素「具体任务 / 验收标准 / 写入范围 / 交付物 / 背景与输入（文件路径）/ 回报格式（产出、依据、未完成或风险、待确认）」、空闲成员续接须绑定、429 冷却降并发/改档、`CONTEXT_WINDOW_EXCEEDED` 改派新 subagent 并带精简简报、单写者、上下文卫生、避免过度编队（小任务 1 名、最多 8）。基线实测 9876 字符（2026-12-31 只读 GET current state，84 行，18739 UTF-8 bytes）；目标 ≤9000 字符且较基线下降 ≥20%，按该基线严目标 ≤7900 字符。 | P0 | **v3.11.0 规划，尚未实现**；当前提示段仍为 v3.10、实测 9876 字符；规划自动化 `PROMPT-02`（待实现/待执行） |
+| FR-01-13 | **事件驱动的运行时调度与门禁加固（v3.11 规划，尚未实现）**：① turn 级委派门禁：基于 DSH `session/event`（`turn/start`、`tool/call`、`turn/end`）关联 root、session、turn、callId；仅当前 turn 的 `start_run` 就绪才放行根 Agent 的 `subagent` 调用，上一 turn 的就绪不授权本 turn，turn/end 清理，无法关联时 fail-open；未就绪返回 `MY_TEAMS_START_RUN_REQUIRED`。② 运行时并发上限：按 `subagent/start`、`subagent/end` 统计活动子 Agent，达上限拦截新 `subagent` 调用并返回 `MY_TEAMS_CONCURRENCY_LIMIT`；WorkBuddy 路由（`workbuddy` / `workbuddy-global`）有效并发上限 = `min(policy.maxConcurrent, 2)`，其他路由上限 = `policy.maxConcurrent`（1–8，默认 4；不新增配置字段）；状态未知 fail-open。③ 模型层 429 感知：订阅 `agent/request-finish`，`failure.code==="RATE_LIMIT"` 或 HTTP status 429 时按 provider/model 路由 + 成员记录 60 秒冷却；冷却内对受影响成员 `send_message` 返回 `MY_TEAMS_RATE_LIMIT_COOLDOWN`（含剩余秒数）；新 `subagent` 放行但提示降低并发/调整档位；`ACCOUNT_QUOTA` / `QUOTA_EXCEEDED` 等额度类不记 60 秒冷却；工具结果文本 429 仅兼容兜底；name 与 childId 正确配对避免误伤其他成员/路由。④ 上下文超限：识别 `agent/request-finish` 的 `failure.code==="CONTEXT_WINDOW_EXCEEDED"`，标记 `contextExhausted`（TTL 30 分钟或 `finish_run` 清除）；后续 `send_message` 到该 Agent 被拒并返回 `MY_TEAMS_CONTEXT_EXHAUSTED`，提示不要重试同一 Agent、改派新 `subagent` 并压缩简报；新 `subagent` 放行；429 冷却与上下文超限互不覆盖、各自 TTL 独立。⑤ 事件/字段/映射缺失或状态未知时 fail-open，不误拦既有调用。⑥ 派生调度快照 `delegation.scheduling`（baseConcurrency、effectiveConcurrency、activeCount、cooldowns、contextExhausted 等）与面板摘要见 FR-08-17 / FR-16-07；不新增 policy 字段、schema v6 不变；⑦ `starReportText` 精简见 §9.4 与 STAR-01，调度快照见 FR-16-07；不开放新动作。 | P1 | **v3.11.0 规划，尚未实现**；当前 v3.10.1 仍按 root+session（可取得 turn 时附加 turn）的 readiness 与 `tools/result` 文本 429 冷却执行（D-20）；规划自动化 `GATE-11~15`（待实现/待执行） |
 
 **验收标准**：调用 `preview` 或查看系统提示段，可见 8 条默认宪法；删除自定义宪法（置空）后仍输出默认 8 条；自由编队运行的 `roleCard` 中同样包含宪法小节；提示段首部包含「自动启用（最高优先级，无需用户触发）」小节与「不得要求用户 @ 团队或成员」约束；并包含「可见启用标记（必须执行）」「自动留痕（必须执行）」「必须并行委派（必须执行）」「历史成员不算本次团队」「状态如实上报」约束，分别要求用户可见的 `星阵已启用 · 本次编队：…` 标记、`start_run` + `log_decision` 上报、同一助手消息内一次性发起全部可并行 `subagent`、隔离历史可续接空闲成员与如实上报状态；同时包含「编程任务收尾：自动只读代码审查（v3.4 新增）」小节，明确编程任务触发、插件检查、完全权限启动（由子 Agent 执行 `codex_review_start`，主 Agent 只读轮询）与较低/未知权限先询问、只读边界与结果汇报；v3.8 起还包含「### 运行时硬门禁（主 Agent 只调度，不亲自执行）」章节，明确主 Agent 职责、禁止亲自执行清单、允许工具清单、失败/超时/429 时重新委派而非接管、状态上报只走 `star_report`，且原有协议锚点保留（自动化 PROMPT-01 验证）。v3.9 起提示段首部还包含「### 委派前置指令（最优先，极简照做）」：先 `star_report start_run`、同一条消息并行派发 `subagent`、主 Agent 只调度/拆解/验收、未先 `start_run` 的 `subagent` 被运行时拒绝（`MY_TEAMS_START_RUN_REQUIRED`）、0 名子 Agent 的运行不能 `finish_run`、429 调度（不重复唤醒同一失败 Agent，记录冷却、降低并发、顺序重试或改派）。v3.10 起提示段版本锚点为 `v3.10`（替换旧 `v3.9` 锚点），流程第 3 步与方法论库行说明智能模式（主 Agent 依据任务目标、复杂度、跨角色协作需要先调用 `match_playbook` / `match_standard` 智能选择匹配方法论或自由编队，不得牵强套用，也不得要求用户选择），运行护栏行包含「方法论策略：智能模式（根据任务情况智能选择）」或当前策略对应的中文名与指导（自动化 `POLICY-05` / `PROMPT-01` / `ORCH-01` 验证）。
 
@@ -239,7 +253,7 @@
 | FR-06-03 | 运行记录行业与标准状态：标准库命中 → `library`；未命中但存在与识别行业同名的待确认草案（或草案 `industries` 含该行业 id）→ `pending_confirmation`；否则 `none`；无识别行业时任何待确认草案都算相关。`standardIds` / `standardNames` 只记录标准库命中项，不包含待确认草案 | P0 | 已实现 |
 | FR-06-04 | 运行默认决策：自动匹配绑定时写匹配结论与置信度；用户显式指定方法论时写「用户指定方法论「名称」，按角色卡动态编队」且不含置信度；自由编队时说明由主 Agent 实时决定并全员遵守宪法（`smart` 自动匹配未命中 / `free` 未匹配均走此文案）；启动时写两条系统日志（创建运行 + 行业/标准结论）；运行记录 `methodologyPolicy` 快照（旧运行归一化为 `null`） | P1 | 已实现（v3.5.0 修复 D-01；v3.10.0 增策略快照）：运行记录 `playbookSource` 为 `user`/`matched`/`null`；仅 `typeof confidence === "number"` 时输出置信度，显式指定不再出现「置信度 null」 |
 | FR-06-05 | 新运行插入 `runs` 头部，最多保留 12 条；每次变更更新 `updatedAt`；同一会话可多次运行，目标实质变化时主 Agent 先 `finish_run` 再 `start_run` | P1 | 已实现；**服务端不强制结束已有运行**，仍可同时存在多条 `running`（多运行选择器未实现，见 D-07） |
-| FR-06-06 | `report_agent` 创建或更新子 Agent：按名称匹配；字段 name（必需）、role、task、model、effort、status、tokens、scopes、playbookId、runId；`decision` 可选更新当前决策 | P0 | 已实现；status 仅接受 planning/running/waiting/done/stopped，其余归 running；缺省 `runId` 取首个 `running` 运行；**不保存 `tier` 字段**，界面档位由 effort/model 推断（见 FR-08-05） |
+| FR-06-06 | `report_agent` 创建或更新子 Agent：按名称匹配；字段 name（必需）、role、task、model、effort、status、tokens、scopes、playbookId、runId；`decision` 可选更新当前决策 | P0 | 已实现；status 仅接受 planning/running/waiting/done/stopped，其余归 running；缺省 `runId` 取首个 `running` 运行；**不保存 `tier` 字段**，界面档位由 effort/model 推断（见 FR-08-05）；**v3.11 规划（尚未实现）**：接受 `status:"idle"` 并原样持久化，不再归为 running，见 FR-06-16、IDLE-01 |
 | FR-06-07 | 新建子 Agent 时检查数量上限 `policy.maxAgents`（硬上限，1–32，默认 8），达到上限拒绝并提示；更新已有成员不受该检查限制 | P0 | 已实现；创建/完成时写系统日志，`done` 仅在状态由非 done 变更为 done 时写完成日志 |
 | FR-06-08 | 提供 `sync_tasks` 用原生 `team_task_list` 快照整体替换任务镜像（首选），以及 `report_task` 单条新增/更新（兼容） | P0 | 已实现；`sync_tasks` 忽略无效项与重复 id，最多 80 条，`title||subject`、`blocked_by[]`→dep、`write_scopes[]`→scope；`report_task` 新增时超过 80 条失败，id 必填 |
 | FR-06-09 | 任务状态仅接受 pending/waiting/running/done，其余归 pending；字段截断：id/title 60/300，owner 60，model 120，dep 120，scope 160 | P1 | 已实现 |
@@ -247,8 +261,9 @@
 | FR-06-11 | `finish_run` 将运行标记为 `done`（默认）或 `stopped`（`status:"stopped"`），以 `summary` 或默认文案更新决策并追加日志，同时清空该运行的待处理干预队列；无运行可结束时失败 | P0 | 已实现；缺省 `runId` 取首个 `running` 运行 |
 | FR-06-14 | 待处理干预队列与动态调整协议：系统提示段每次生成时，若当前运行存在 `pendingInterventions`，必须追加「待处理的用户干预（最高优先级，必须执行）」清单（id、文本、提交时间）及「运行中动态调整」要求；提供只读 `pending_interventions` 查询与 `ack_intervention` 确认（按 id 或全部）；主 Agent 每完成一批子任务或到关键节点必须轮询，收到干预后重新规划并用 `report_agent`/`sync_tasks` 同步成员、模型与任务，完成后确认 | P0 | 已实现（v3.5.0）：`sectionText(current)` 动态读取当前运行队列；`pending_interventions` 属于只读动作不参与乐观并发冲突；`ack_intervention` 移除队列并追加「主 Agent 已确认处理用户干预」系统日志；`finish_run` 清理队列 |
 | FR-06-12 | `report_agent` 的 token 为自由文本（如 `3.2k`、`11.4k`、`2m` 不计 token）；面板统计时解析 k/m/纯数字 | P1 | 已实现于客户端 `parseTokenK()`：`m`×1000、无单位且 >1000 除以 1000、否则按原数；非数字按 0 |
-| FR-06-13 | 实际子 Agent 数量、并发、预算、模型路由由主 Agent 按协议遵守；插件只硬限制已上报的 `maxAgents` 与绑定策略 | P0 | 边界现状：`maxConcurrent`、`budgetK`、`modelTiers` 仅写入提示与界面，不做运行时强制（已知差距 D-03） |
+| FR-06-13 | 实际子 Agent 数量、并发、预算、模型路由由主 Agent 按协议遵守；插件只硬限制已上报的 `maxAgents` 与绑定策略 | P0 | 边界现状：`maxConcurrent`、`budgetK`、`modelTiers` 仅写入提示与界面，不做运行时强制（已知差距 D-03）；**v3.11 规划（尚未实现）**：WorkBuddy 路由有效并发 `min(maxConcurrent, 2)`、其他路由 `maxConcurrent` 的运行时上限见 FR-01-13 / §12.4 |
 | FR-06-15 | **`star_report` 原生上报工具（v3.8）**：注册原生工具 `star_report`（host `independent`，`required: ["action"]`，`additionalProperties: true`）作为主 Agent 唯一允许的星阵状态修改通道；**仅主 Agent（根 Agent）可调用**：工具入口 `execute(args, exec)` 用 `isRootAgentCall(pluginCtx, exec?.agent)` 判定，子 Agent 或无法判定调用方（无 `agent` / 缺 `exec`）时返回固定文本「星阵上报失败：仅主 Agent 可调用 star_report；请将结果直接回报给父 Agent，不要自行修改星阵运行状态。」且不改变状态（不抛异常）；直接辅助函数 `starReport(args)` 仍可用于单测/内部逻辑；参数与 `POST /plugins/my-teams/team` 的 payload 对齐，复用 `applyTeamAction` 的校验、冲突检测与持久化，返回紧凑文本（不回传完整 `state` / `promptText`）；开放 16 个动作（`list` / `preview` / `v3` / `match_playbook` / `match_standard` / `role_card` / `propose_standard` / `confirm_standard` / `start_run` / `report_agent` / `report_task` / `sync_tasks` / `log_decision` / `finish_run` / `pending_interventions` / `ack_intervention`），未开放 `intervene`（仅用户面板）、`update_policy`、方法论/标准/名册管理、`import` / `reset` 等；`log_decision` 经 `star_report` 与直接 `starReport()` 均强制 `kind:'system'`，外部传入 `kind:'user'` 被覆盖，不能伪造用户日志；HTTP 路由保留供面板/client/子 Agent 使用并与 `star_report` 读写同一状态 | P0 | 已实现（v3.8.0）：`starReportTool` / `starReport` / `starReportText`；工具说明包含仅根 Agent、`report_task` 与 `log_decision` 忽略 `kind:'user'`；未开放动作返回 `ok:false` 并列出可用动作；自动化 `REPORT-01~05`；详见 9.4 节 |
+| FR-06-16 | **`report_agent` 接受 `idle` 并持久化（v3.11 规划，尚未实现）**：`report_agent` 的 `status` 接受 `idle`（空闲），原样保存到运行成员状态并持久化，不再静默归为 `running`；仅实际执行的子 Agent 才可上报 `running`，空闲/等待成员如实上报 `idle` / `waiting`；不新增 `tier` 字段（仍由 effort/model 推断档位）；未知状态仍按旧规则归 `running`；不影响任务状态（pending/waiting/running/done）；历史成员与本次成员隔离规则不变。 | P0 | **v3.11.0 规划，尚未实现**；当前 v3.10.1 的 `report_agent` status 仅 planning/running/waiting/done/stopped，其余归 running；规划自动化 `IDLE-01`（待实现/待执行） |
 
 ### FR-07 模型与预算策略
 
@@ -286,6 +301,7 @@
 | FR-08-14 | 页面顶部显示操作反馈消息（成功提示 2.2 秒左右）与错误提示条；持久化失败时显示「改动仅保存在内存」警告 | P1 | 已实现：`copied` 状态、`error`、`storage.ok === false` 提示 |
 | FR-08-15 | 运行中提供快捷「调整档位」干预：成员卡片提供档位下拉（自动/经济/标准/强推理）、子 Agent 详情弹窗提供同款下拉，右侧提供快捷胶囊「测试改用经济模型」「代码改用强推理档」「架构改用标准档」；输入框识别对应档位语句（如「测试改用经济模型」「代码改用强推理档」）。调整只写入档位偏好并触发主 Agent 应用模型策略与上报实际路由，不改变成员分工、任务归属或运行状态；当前已是目标档位时提示无需调整 | P1 | **v3.7.0 规划，仅原型已实现并验证**：`adjustMemberPref()`、`select[data-agent-pref]`、`#agentDetailPref`、`[data-quick]`、`intervene()` 档位分支；插件真实干预仍仅入队待处理干预（FR-08-11），不会立即改模型 |
 | FR-08-16 | 面板实时反映模型策略与预算护栏结果：成员卡片与任务板展示主 Agent 上报后的模型与档位；策略保存、档位调整、预算预警/超限均写入编队决策日志；运行状态显示已停止（预算超限），暂停扩编时新建成员入口不可用或提示；预算、范围、偏好以策略服务端状态为准 | P1 | **v3.7.0 规划，仅原型已实现并验证**：`applyModelPolicy()`、`checkBudgetGuard()`、`renderAll()`；插件尚未接入 |
+| FR-08-17 | **高效调度面板可见性（v3.11 规划，尚未实现）**：运行中 live 面板展示调度摘要 `建议并发 X/Y · 429 冷却 N 项 · 上下文超限 M 项`；成员卡显示 `idle` 空闲、running、429 冷却、上下文超限（不可复用）；历史成员不计入本次运行；无活动显示「待命」或「—」；状态来自 `state.delegation.scheduling`（缺省/旧 state 兼容回退，不崩溃）。 | P1 | **v3.11.0 规划，尚未实现**；当前 v3.10.1 面板仅展示 delegates.ready 摘要（委派就绪/429 冷却/建议并发），不展示 `idle` 语义与上下文超限，不读取 `delegation.scheduling` 新字段；规划自动化 `PANEL-02`、可选原型验收 `PROTO-15`（待实现/待执行） |
 
 ### FR-09 任务板面板
 
@@ -372,6 +388,7 @@
 | FR-16-04 | `commit()` 归一化后更新单调递增的 `updatedAt`（若新时间不晚于旧值则旧值 +1ms）；写入失败记录 `lastSaveError` 并继续更新内存状态，`storage.ok=false` 与 `error` 暴露给面板 | P0 | 已实现 |
 | FR-16-05 | 写入使用 `~/.dsh/my-teams.json.lock` 排他锁（最多尝试 6 次，每次失败短暂等待约 15ms，锁文件超过 10 秒视为陈旧并删除）、临时文件 `my-teams.json.tmp-<pid>-<seq>`、优先 `rename` 原子替换（失败回退直接写），finally 释放 fd/清理临时文件与锁 | P0 | 已实现；锁仍忙时抛 `data file lock busy` |
 | FR-16-06 | 状态视图 `stateView()` 返回持久字段 + 派生 `playbooks`、`standards`、`industries`（仅 id/name/query）、`storage`、`promptText` | P0 | 已实现 |
+| FR-16-07 | **调度派生快照兼容（v3.11 规划，尚未实现）**：`stateView` / 状态接口在 `delegation.scheduling` 提供派生快照，包括 `baseConcurrency`、`effectiveConcurrency`、`activeCount`、`cooldowns`（成员、provider/model 路由、到期时间与计数）、`contextExhausted`（成员、标记时间、TTL 30 分钟与计数）等；字段名以实现落盘为准（规划）。缺 `scheduling` 的旧 state 兼容回退、不崩溃；不新增 policy 配置字段，`budgetK`（5–1000 整数，默认 100）、`methodologyPolicy`（smart/free/bind，默认 smart，旧 `bindPlaybookByDefault` 兼容）、`maxAgents`（1–32，默认 8）、`maxConcurrent`（1–8，默认 4）与 schema v6 不变；`starReportText` 精简成功后仍返回足够摘要信息（见 FR-01-13、STAR-01）。 | P1 | **v3.11.0 规划，尚未实现**；当前 v3.10.1 的 `stateView()` 仅返回持久字段 + playbooks/standards/industries/storage/promptText，`delegation.scheduling` 仅有既有 readiness/建议并发字段且无新调度状态；规划自动化 `GATE-12~15`、`PANEL-02`、`STAR-01`（待实现/待执行） |
 
 ### FR-17 独立原型
 
@@ -528,6 +545,7 @@
 | 运行 | `logs` | 归一化保留最近 100 条；运行时追加后截断最近 100 条 |
 | 子 Agent | `name` | ≤60 字，必需；按名称匹配更新 |
 | 子 Agent | `role` / `task` / `model` / `effort` / `tokens` / `scopes` | ≤80 / ≤300 / ≤120 / ≤40 / ≤40 / ≤160 字 |
+| 子 Agent | `status` | 当前 v3.10.1 仅接受 `planning` / `running` / `waiting` / `done` / `stopped`，其余归 `running`；**v3.11 规划（尚未实现）**：`report_agent` 接受 `idle` 并原样持久化，不再静默归为 `running`，仅显式上报 `running` 才表示实际执行；仍不保存 `tier`；见 FR-06-16、IDLE-01 |
 | 任务 | `id` / `title` | ≤60 / ≤300 字；`title` 兼容 `subject`；`sync_tasks` 去重且忽略无 id/非对象项 |
 | 任务 | `owner` / `model` / `dep` / `scope` | ≤60 / ≤120 / ≤120 / ≤160 字；兼容 `blocked_by[]`、`write_scopes[]` |
 | 标准 | `keywords` | ≤40 项，每项 ≤40 字小写去重；`principles` ≤12 条每项 ≤300；`checklist` ≤12 条每项 ≤200 |
@@ -590,7 +608,7 @@
 | 标准 | `add_standard` | `standard:{id,name,...}` | 需 id+name，内置 id 冲突失败；直接标记 `confirmedByUser:true` 并入库（同 id 自定义覆盖） |
 | 标准 | `delete_standard` | `id` | 内置失败；否则从 `customStandards` 移除（不存在也成功） |
 | 运行 | `start_run` | `goal`, `playbookId?`, `autoMatch?`, `workspaceHint?`, `industryId?` | 缺 goal 失败；按 `methodologyPolicy` 处理：`smart` 未指定且 `autoMatch!==false` 自动匹配/命中绑定/未命中自由编队，`free` 默认不自动匹配（显式 `autoMatch:true` 才匹配）、自由编队，`bind` 未指定且 `autoMatch!==false` 时可自动匹配、匹配不到（或 `autoMatch:false` 无显式）则拒绝并提示选择方法论/调整策略；显式 `playbookId` 始终放行；成功登记 `running` 运行（记录 `methodologyPolicy` 快照）并写两条日志 |
-| 运行 | `report_agent` | `runId?`, `name`, `role?`, `task?`, `model?`, `effort?`, `status?`, `tokens?`, `scopes?`, `playbookId?`, `decision?` | 缺 name 或无进行中运行失败；新建超过 `maxAgents` 失败；已存在则合并更新 |
+| 运行 | `report_agent` | `runId?`, `name`, `role?`, `task?`, `model?`, `effort?`, `status?`, `tokens?`, `scopes?`, `playbookId?`, `decision?` | 缺 name 或无进行中运行失败；新建超过 `maxAgents` 失败；已存在则合并更新；**v3.11 规划（尚未实现）**：`status:"idle"` 原样持久化，不再归为 `running`（FR-06-16 / IDLE-01） |
 | 运行 | `sync_tasks` | `runId?`, `tasks:[{id,title\|subject,status?,owner?,model?,blocked_by?\|dep?,write_scopes?\|scope?}]` | 无运行或 tasks 非数组失败；整体替换任务镜像，最多 80 条，忽略重复/无效 id |
 | 运行 | `report_task` | `runId?`, `id`, `title?`, `status?`, `owner?`, `model?`, `dep?`, `scope?` | 缺 id 或无运行失败；新增超过 80 条失败；存在则合并更新 |
 | 运行 | `log_decision` | `runId?`, `text`, `kind?`, `decision?` | 缺 text 或无运行失败；`kind:"user"` 才记为用户日志 |
@@ -619,6 +637,7 @@
 - 未开放（仍仅 HTTP / 面板 / 子 Agent 可用）：`intervene`（仅用户面板）、`update_policy`、`save_playbook` / `delete_playbook`、`add_standard` / `reject_standard` / `delete_standard`、`create_team` / `update_team` / `delete_team` / `activate` / `deactivate` / `set_mode` / `import` / `reset` 等。
 - 与 HTTP 路由的关系：两者读写同一份 `~/.dsh/my-teams.json`；HTTP 路由 `GET/POST /plugins/my-teams/state`、`POST /plugins/my-teams/team` 继续保留供面板、client 与子 Agent 使用，行为不变（自动化 `REPORT-04` 验证兼容）。
 - v3.9.0 调度约束（仅 `star_report` 工具入口）：`start_run` 成功后在当前 root + session（及可用 `turnId`）记录委派就绪（TTL 30 分钟），供根 Agent 的 `subagent` 门禁放行；`finish_run` 对 `running` 且已登记成员为 0 的运行返回失败并提示先创建子 Agent 并 `report_agent` 登记（如确需中止空运行，请用户面板操作）；成功后只清理该运行的 readiness。`list` / `v3` 返回的状态含 `protocolVersion:"3.10"`（v3.10.0 起）、`currentRunId`、`roster`、`delegation`，并输出调度状态（委派就绪 / 429 冷却 / 建议并发）。HTTP 路径的 `finish_run` 仍可结束 0 成员运行（面板中止用）。v3.10.0 策略同步：`start_run` 按 `policy.methodologyPolicy` 处理自动匹配与拒绝分支（见 FR-06-02），`list` / `v3` / `preview` 返回的 `state.policy` 含 `methodologyPolicy` 与同步后的 `bindPlaybookByDefault`，运行快照含 `methodologyPolicy`，提示段版本锚点为 `v3.10`；`star_report` 仍不开放 `update_policy`（策略修改走 HTTP / 面板）。
+- **v3.11.0 规划扩展（尚未实现）**：`report_agent` 接受并持久化 `status:"idle"`（不再静默归 running）；`starReportText` 成功响应精简，不再拼接完整 readiness `children` 或 `scheduling.cooldowns` JSON，保留紧凑摘要（委派就绪 是/否、429 冷却 N 项、建议并发 X/Y、当前运行与成员/任务计数）与必要信息（待处理干预、`match_*` / `role_card` 结果、错误与冲突关键 message），失败/冲突响应保留；`stateView` / 状态接口新增 `delegation.scheduling` 派生快照（`baseConcurrency`、`effectiveConcurrency`、`activeCount`、`cooldowns`、`contextExhausted` 及计数；字段名以实现落盘为准）；事件驱动调度与错误码见 FR-01-13 / §12.4，字段与动作开放范围不变。
 
 | 参数 | 类型 | 适用动作 / 说明 |
 | --- | --- | --- |
@@ -652,6 +671,8 @@
 | 安全 | 运行时委派门禁只拦截根 Agent 的具体执行类工具，不改变宿主权限模型；子 Agent 与面板不受限；未覆盖工具默认放行，不作为安全沙箱；第二轮加固新增拒绝 `plugin_manager` / `enter_worktree` / `exit_worktree` / `job_kill`，v3.9.0 补拒绝 `ops_edit_file` / `ops_write_file` / `ops_apply_patch` / `ops_delete_file` / `ops_move_file` 等文件编辑工具，新增放行只读检查工具 `ops_discover_tools` / `job_output` / `job_list` / `terminal_read` / `terminal_list` / `user_terminal_read` / `user_terminal_list` / `windows_mcp_doctor`；`star_report` 仅根 Agent 可调用，`log_decision` 强制 `system` 防伪造用户日志 | 已实现（v3.8.0 引入、v3.9.0 加固：`tools/pre-execute` + `tools.guard` + 委派就绪门禁）；残余边界见 D-17、D-20 |
 | 可靠性 | 根 Agent 的 `subagent` 仅在本次 `start_run` 就绪且运行仍 `running` 时放行；跨 turn、TTL 过期、`finish_run`/停止后拒绝并清理；0 子 Agent 运行不能由主 Agent 结束 | 已实现（v3.9.0，自动化 GATE-06/07/08） |
 | 可靠性 | 429 失败后记录冷却并降低建议并发，冷却期内不重复唤醒同一失败 Agent | 已实现（v3.9.0，`tools/result` 观察 + `tools/pre-execute` 拒绝，自动化 GATE-09、GATE-10）；依赖宿主回报失败文本，见 D-20 |
+| 可靠性 | **v3.11.0 规划（尚未实现）**：事件驱动 turn 级委派门禁、运行时并发上限（WorkBuddy 有效并发 `min(maxConcurrent, 2)`、其他 `maxConcurrent`）、模型层 429 冷却与上下文超限调度；事件/状态无法关联时 fail-open | 尚未实现；当前 v3.10.1 仍按 root+session/turn 的 readiness 与 `tools/result` 文本 429 冷却执行（D-20） |
+| 可用性 | **v3.11.0 规划（尚未实现）**：live 面板调度摘要 `建议并发 X/Y · 429 冷却 N 项 · 上下文超限 M 项`；成员卡 `idle` 空闲/running/429 冷却/上下文超限（不可复用）；无活动显示「待命」或「—」；旧 state 缺 `scheduling` 兼容回退 | 尚未实现；当前 v3.10.1 不展示 `idle` 与上下文超限（FR-08-17 / PANEL-02） |
 | 可靠性 | 状态写入不因单次失败丢失内存视图；写入原子化；并发写串行化 | 已实现：锁 + 临时文件 + rename 回退；`storage` 暴露最近结果；锁失败时 `lastSaveError` 记录并显示警告 |
 | 可靠性 | 其他插件更早短路 `tools/pre-execute` 时门禁仍生效 | 已实现：`tools.guard` 单调兜底（自动化 GATE-05） |
 | 可靠性 | 文件损坏、旧版本、字段缺失时自动回退/迁移，不让面板崩溃 | 已实现：`load()` 回退 seed；`normalize()` 补默认值；旧版本尝试写回归一化结果 |
@@ -786,6 +807,22 @@
 - [x] 自动化回归 `npm test` 39/39 通过（`tests/regression.test.mjs` 22 条 = 原 19 + BUDGET-04~06；`tests/delegation-gate.test.mjs` 17 条；逐文件实跑均为 22/22 与 17/17，2026-12-31）；`node --check index.js`、`node --check client.js` 通过。
 - [ ] 真实浏览器走查（D-24）：重载插件/刷新面板后打开「⚙ 模型与预算」，输入非法预算（如 2000）确认弹窗内出现错误且不保存、输入草稿保留；改为合法 137 保存后关闭并重开确认 137；模拟冲突确认错误可见且重试一次后保留草稿（待执行）。
 
+### 11.11 v3.11.0「高效调度」规划验收清单（尚未实现，全部未勾选）
+
+> 本清单对应 v3.11.0 规划规格与 `测试用例.md` 第 14G 节；当前实现基线 v3.10.1，以下各项均未实现/未执行，**不得计入当前通过数**。文档同步已完成（2026-12-31，PRD v1.12）；实现落盘并实跑后再更新本清单、FR 状态与计数。
+
+- [ ] IDLE-01（P0）：`report_agent` 接受并持久化 `status:"idle"`，不再静默归为 `running`；仅实际执行成员报 `running`；旧状态与未知状态行为兼容。
+- [ ] PROMPT-02（P0）：提示段锚点升级为 `## 星阵 · 动态编队协议（v3.11 · 自动启用）`；由只读基线 9876 字符压缩至 ≤9,000 字符且较基线下降 ≥20%（按基线严目标 ≤7,900 字符）；逐条保留 14G.1 全部旧锚点并写入高效调度规则。
+- [ ] GATE-12（P1，含 P0 常量）：WorkBuddy 路由有效并发 = `min(policy.maxConcurrent, 2)`，其他路由 = `policy.maxConcurrent`（1–8，默认 4；不新增配置字段）；`delegation.scheduling` 暴露 `baseConcurrency` / `effectiveConcurrency` / `activeCount` 等；`subagent/start` / `subagent/end` 活动计数达上限拦截新 `subagent` 并返回 `MY_TEAMS_CONCURRENCY_LIMIT`；状态未知 fail-open。
+- [ ] STAR-01（P0）：`starReportText` 成功响应不拼接完整 readiness `children` 或 `scheduling.cooldowns` JSON，保留紧凑摘要（委派就绪、429 冷却数、建议并发、当前运行/成员/任务计数）与必要信息；错误/冲突关键 message 与各动作语义不变。
+- [ ] GATE-11（P1）：基于 DSH `session/event`（`turn/start`、`tool/call`、`turn/end`）关联 turn 与 callId；上一 turn 的 `start_run` 不授权本 turn；本 turn 未就绪拦截 `subagent` 并返回 `MY_TEAMS_START_RUN_REQUIRED`；turn 结束清理；无法关联 fail-open。
+- [ ] GATE-13（P1）：模型层 `agent/request-finish` 429 / `RATE_LIMIT` 与 HTTP 429；按 provider/model 路由 + 成员冷却 60 秒；冷却内 `send_message` 拒绝 `MY_TEAMS_RATE_LIMIT_COOLDOWN`（含剩余秒数）；新 `subagent` 放行并提示降低并发/调整档位；`ACCOUNT_QUOTA` / `QUOTA_EXCEEDED` 等额度类不记 60 秒冷却；工具文本 429 仅兼容兜底；name 与 childId 正确配对。
+- [ ] GATE-14（P1）：`CONTEXT_WINDOW_EXCEEDED` 标记 `contextExhausted`（TTL 30 分钟或 `finish_run` 清除）；后续 `send_message` 拒绝 `MY_TEAMS_CONTEXT_EXHAUSTED`，提示不重试同一 Agent、改派新 `subagent` 并压缩简报；新 `subagent` 放行。
+- [ ] GATE-15（P1）：429 冷却与上下文超限互不覆盖，各自 TTL 独立；清理与未知/无法配对事件 fail-open；不破坏 GATE-06/07/09/10 既有行为。
+- [ ] PANEL-02（P1）：live 面板展示调度摘要 `建议并发 X/Y · 429 冷却 N 项 · 上下文超限 M 项`；成员卡显示 `idle` 空闲、running、429 冷却、上下文超限（不可复用）；历史成员不计本次；无活动显示「待命」或「—」；旧 state 缺 `scheduling` 兼容不崩溃；可选原型走查 PROTO-15。
+- [ ] 配置与兼容性：不新增 policy 字段；`budgetK`（5–1000 整数，默认 100）、`methodologyPolicy`（smart/free/bind，默认 smart，旧 `bindPlaybookByDefault` 兼容映射）、`maxAgents`（1–32，默认 8）、`maxConcurrent`（1–8，默认 4）、schema v6 均不变；v3.11 实现后既有 39 条回归保持通过。
+- [ ] 文档与实现/测试状态一致：实现落盘后更新 README、PRD（FR 当前实现列、D-25、§12.4、本清单）、测试用例 14G 状态与执行记录；当前仅文档规划同步，测试尚未实现/执行。
+
 ## 12. 已修复缺陷、实现边界与风险
 
 ### 12.1 已修复缺陷（v3.5.0）
@@ -838,11 +875,13 @@
 | D-19 | `star_report` 仅开放 16 个协议所需动作，未开放 `intervene`（仅用户面板）、`update_policy`、方法论/标准/名册管理（`save_playbook` / `delete_playbook` / `add_standard` / `reject_standard` / `delete_standard` / `create_team` / `update_team` / `delete_team` / `activate` / `deactivate` / `set_mode`）与 `import` / `reset`；返回为紧凑文本，不回传完整 `state` / `promptText`；仅根 Agent 可调用（子 Agent、无 `agent`、缺 `exec` 返回固定失败文本且状态不变）；`log_decision` 强制 `kind:'system'`，主 Agent 不能伪造用户日志 | 这些动作仍通过 HTTP 路由由面板、`client.js` 或（经主 Agent 委派的）子 Agent 调用；主 Agent 需要完整状态时可使用 `list` / `preview` / `v3` 动作或只读 `GET /plugins/my-teams/state`（由子 Agent 执行）。主 Agent 若调用未开放动作会收到失败提示与可用动作列表；子 Agent 应把结果以普通回复回报给父 Agent，而不是自行调用 `star_report` 修改运行状态 |
 
 | D-21 | v3.10.0 智能模式策略的「智能选择」只通过提示段引导主 Agent（依据任务目标、复杂度、跨角色协作需要先 `match_playbook` / `match_standard`），插件在 `start_run` 侧按策略自动匹配/回退/拒绝，但不会校验主 Agent 是否真的按所选方法论执行，也无法强制其「不牵强套用、不要求用户选择」；`free` 下主 Agent 仍可自行调用 `match_playbook` 参考；`smart` 自动匹配未命中时静默回退自由编队，用户可能不知道未绑定方法论；`bind` 拒绝提示依赖 `exec` 调用方能拿到错误回执（HTTP/`star_report` 均返回 `ok:false`）；`bind` 拒绝文案沿用了旧称「在『策略设置』中调整默认方法论策略」，而面板实际入口为「⚙ 模型与预算」弹窗（无「策略设置」标签），属文案不一致，待实现侧统一 | 真实会话中主 Agent 的行为质量需人工走查（`POLICY-M01`）；若希望强制提示未命中，可在面板或 `state.runs[].playbookSource` 查看；策略修改仍走 HTTP/面板，`star_report` 未开放 `update_policy` |
+| D-25 | **v3.11.0「高效调度」规划项尚未实现**：`status:"idle"` 持久化、提示段 v3.11 压缩、WorkBuddy 有效并发 `min(maxConcurrent, 2)`、`starReportText` 精简、事件驱动 turn 级门禁/运行时并发上限/模型层 429/上下文超限、面板调度摘要与 PROTO-15 原型走查均为规划目标 | 当前代码仍为 v3.10.1；现有 39 条自动化（regression 22 + delegation-gate 17）是当前基线，v3.11 规划自动化（IDLE-01、GATE-11~15、PANEL-02、STAR-01、PROMPT-02）尚未实现/执行，不得计入通过数。详见 §5.1、§11.11、§12.4 与测试用例 14G |
 
 ### 12.3 后续路线建议
 
 | 优先级 | 事项 |
 | --- | --- |
+| P0 | **v3.11.0「高效调度」规划（尚未实现）**：按 §12.4 完成 P0（`idle` 持久化、提示段 v3.11 压缩且保留锚点、WorkBuddy 有效并发常量、`starReportText` 精简）与 P1（事件驱动 turn 门禁、运行时并发上限、模型层 429/上下文超限、面板调度摘要）；实现并补齐 9 条规划自动化与回归后才更新状态；当前仍为 v3.10.1 / 39 条通过 |
 | P0 | 为 `index.js` 扩充纯函数单元测试与 HTTP 集成测试（当前已有 `tests/regression.test.mjs` 22 条 + `tests/delegation-gate.test.mjs` 17 条，共 39 条，v3.10.1 全部通过），纳入 CI |
 | P1 | 验证并加固真实干预的端到端链路（D-16）：宿主运行中提示段刷新/主动唤醒，主 Agent 轮询执行与确认；运行中「结束本次」与多运行选择器 |
 | P1 | v3.7.0 剩余模型策略与快捷档位干预落地：`update_policy` 扩展（`rolePrefs/memberPrefs/modelScope/budgetGuard`），`client.js` 接入成员卡片/详情下拉、快捷胶囊与预算护栏，并补充 `tests/` 回归；详见 FR-07-08~11、FR-08-15~16（FR-07-06/07 的插件部分已在 v3.7.0 实现） |
@@ -853,6 +892,67 @@
 | P2 | 运行报告导出/沉淀为模板；任务板筛选与搜索；多演示脚本；埋点与指标看板 |
 | P2 | 标准条款版本管理、来源可信度分级与到期复核提醒 |
 
+
+### 12.4 v3.11.0「高效调度」规划范围（尚未实现）
+
+> **状态声明**：本节全部为 v3.11.0 规划目标，文档版本 v1.12；当前代码基线仍为 v3.10.1，以下均未实现、未验证、未纳入现有 39 条自动化通过数。
+
+#### 12.4.1 目标、优先级与非目标
+
+- **P0（规划）**：① `report_agent` 接受并持久化 `status:"idle"`，不再静默归为 `running`，仅实际执行的子 Agent 才上报 `running`；② 提示段升级为 `## 星阵 · 动态编队协议（v3.11 · 自动启用）` 并压缩，保留全部旧锚点、写入高效调度规则；③ WorkBuddy 路由有效并发上限生效：`min(policy.maxConcurrent, 2)`（路由 `workbuddy` / `workbuddy-global`），其他路由为 `policy.maxConcurrent`（1–8，默认 4；不新增配置字段）；④ `starReportText` 成功摘要精简，不再拼接完整 readiness `children` / `scheduling.cooldowns` JSON。
+- **P1（规划，事件驱动、fail-open）**：turn 级委派门禁（`session/event` 关联 turn/callId，上一 turn 的 `start_run` 不授权本 turn；`GATE-11`）；运行时并发上限（`subagent/start` / `subagent/end` 活动计数，达上限拦截新 `subagent`；`GATE-12`）；模型层 429 冷却与路由隔离（`agent/request-finish`，`failure.code === "RATE_LIMIT"` 或 HTTP 429，冷却 60 秒；`GATE-13`）；`CONTEXT_WINDOW_EXCEEDED` 标记 `contextExhausted` 与改派（TTL 30 分钟或 `finish_run` 清除；`GATE-14`）；429 与上下文超限互不覆盖、清理与 fail-open（`GATE-15`）；面板调度摘要、成员 idle/429/上下文状态、旧 state 兼容（`PANEL-02`，可选原型 `PROTO-15`）。事件缺失、字段不完整或 root/session/turn/callId 关联不确定时 fail-open，不误拦既有调用。
+- **非目标 / 不纳入本次**：P2 可选项（如 `write_scopes` 重叠软告警）仅列后续路线；真实浏览器/真实会话端到端仍为探索项（`R0`），不计为自动化通过；不引入新配置字段，不改变 `budgetK`（5–1000 整数，默认 100）、`maxAgents`（1–32，默认 8）、`maxConcurrent`（1–8，默认 4）、`methodologyPolicy`（smart/free/bind，默认 smart；旧 `bindPlaybookByDefault` 兼容映射）的默认值/范围/校验规则，schema 仍为 v6。
+- **兼容性**：`star_report` 动作开放范围仍为 16 个；HTTP 路径行为兼容；旧运行/旧 state 缺失 `scheduling` 时回退不崩溃；不改变任务状态与既有 39 条回归预期。
+
+#### 12.4.2 提示段 v3.11 基线、目标与锚点
+
+- 只读基线实测（2026-12-31 10:15:51 Asia/Shanghai，Windows / Node v24.22.1，当前 Web GUI `http://127.0.0.1:62915`，只读 `GET /plugins/my-teams/state`，HTTP 200，未改动插件状态）：`promptText.length = 9876` 字符（code points 也 9876），84 行，UTF-8 18739 bytes；首行 `## 星阵 · 动态编队协议（v3.10 · 自动启用）`，尾行 `…star_report 直接写入插件状态，无需 GUI 端口，也无需 curl。`
+- 同一时刻只读 `state.policy`：`budgetK=1000`、`maxAgents=8`、`maxConcurrent=4`、`methodologyPolicy="smart"`、`bindPlaybookByDefault=false`；提示段长度含动态状态，测试须固定基线或按实测基线计算。
+- **PROMPT-02 目标（规划）**：新提示段 ≤9,000 字符，且较基线下降 ≥20%（`(baseLen - newLen) / baseLen * 100 >= 20`）。按本次基线 9876 字符，下降 ≥20% 要求 `newLen <= floor(9876 * 0.8) = 7900` 字符，因此严目标为 **≤7,900 字符**（同时 ≤9,000）；若实测基线不同，按两条件公式重算并记录。版本锚点必须为 v3.11，不得含 v3.10/v3.9/v3.8/v3.7 旧锚点。
+- 保留旧锚点（共 17 项，原文见测试用例 14G.1）：委派前置指令、同一条助手消息并行、0 名子 Agent 不能 `finish_run`、429 调度、不重复唤醒同一失败 Agent、记录冷却降低并发、具体任务/验收标准/写入范围/交付物、运行时硬门禁、必须并行委派、历史成员不算本次团队、可续接成员默认空闲、状态如实上报、仅实际执行成员报 `running`、同消息一次性发起全部可并行 `subagent` 调用、自动只读代码审查、不要自行调用 `codex_review_start`、复杂任务不得跳过编队。
+- 新增高效调度规范（写入 v3.11 提示段）：先拆解 DAG（依赖/可并行批次/验收标准/write_scopes）；同消息并行可并行批次；委派简报六要素「具体任务 / 验收标准 / 写入范围 / 交付物 / 背景与输入（文件路径）/ 回报格式（产出、依据、未完成或风险、待确认）」；复用空闲成员须明确续接并 `report_agent` 绑定；429 冷却时降低并发/调整档位；`CONTEXT_WINDOW_EXCEEDED` 不重试同一 Agent、改派新 `subagent` 并带精简简报；单写者（同文件同一时间仅一个写入者，`write_scopes` 重叠须串行或拆分）；上下文卫生（路径引用、不粘贴大段日志、简报紧凑）；避免过度编队（小任务 1 名、最多 8）。
+
+#### 12.4.3 事件驱动状态契约（规划）
+
+| 事件 / 来源 | 规划处理 | 派生状态 | fail-open 规则 |
+| --- | --- | --- | --- |
+| DSH `session/event`：`turn/start`、`tool/call`、`turn/end` | 关联 root + session + turn + callId；仅本 turn 的 `start_run` 就绪才放行根 Agent 的 `subagent` 调用；错误码 `MY_TEAMS_START_RUN_REQUIRED`；turn/end 清理本 turn 就绪 | `delegation.readiness`（按 turn） | 事件缺失或无法关联 turn/callId 时放行（保留当前可用就绪语义） |
+| `subagent/start`、`subagent/end` | 活动子 Agent 计数；达到上限拦截新 `subagent`，错误码 `MY_TEAMS_CONCURRENCY_LIMIT`，提示等待/复用/降低并发；WorkBuddy 路由有效并发 `min(maxConcurrent, 2)`，其他路由 `maxConcurrent` | `delegation.scheduling.activeCount`、`baseConcurrency`、`effectiveConcurrency`、`concurrencyLimit` | 计数/状态未知时 fail-open；不拦截已有子 Agent 内部执行 |
+| `agent/request-finish`：`failure.code === "RATE_LIMIT"` 或 HTTP status 429 | 按 provider/model 路由 + 成员记录 60 秒冷却；冷却内 `send_message` 返回 `MY_TEAMS_RATE_LIMIT_COOLDOWN`（含剩余秒数）；新 `subagent` 放行但提示降并发/调档；`ACCOUNT_QUOTA` / `QUOTA_EXCEEDED` 等额度类不记 60 秒冷却（另作提示） | `delegation.scheduling.cooldowns`（成员、路由、到期时间） | 事件缺失/映射不确定时不误伤；`tools/result` 文本 429 仅兼容兜底 |
+| `agent/request-finish`：`failure.code === "CONTEXT_WINDOW_EXCEEDED"` | 标记 `contextExhausted`，TTL 30 分钟或 `finish_run` 清除；后续 `send_message` 拒绝 `MY_TEAMS_CONTEXT_EXHAUSTED`，提示不重试同一 Agent、改派新 `subagent` 并压缩简报；新 `subagent` 放行；与 429 冷却互不覆盖 | `delegation.scheduling.contextExhausted`（成员、标记时间、TTL） | 事件缺失/字段不完整时不误伤；仍依赖主 Agent 遵循协议与宿主实际上报事件 |
+
+#### 12.4.4 面板、提示段与原生上报影响（规划）
+
+- `report_agent` 接受并持久化 `status:"idle"`（空闲），不再静默归为 `running`；仅实际执行的子 Agent 上报 `running`；不新增 `tier` 字段，不改变任务状态。
+- `starReportText` 成功响应不再拼接完整 readiness `children` 或 `scheduling.cooldowns` JSON；保留紧凑摘要（委派就绪 是/否、429 冷却 N 项、建议并发 X/Y、当前运行与成员/任务计数）与必要信息（待处理干预、`match_*` / `role_card` 结果、错误/冲突关键 message）；不改变各动作语义；失败/冲突响应保留关键原因。
+- `stateView` / 状态接口提供 `delegation.scheduling` 派生快照：`baseConcurrency`、`effectiveConcurrency`、`activeCount`、`cooldowns`、`contextExhausted` 及计数；缺省/旧 state 兼容回退不崩溃；字段名以实现落盘为准（规划）。
+- 运行中 live 面板显示调度摘要 `建议并发 X/Y · 429 冷却 N 项 · 上下文超限 M 项`；成员卡显示 `idle` 空闲、running、429 冷却、上下文超限（不可复用）；历史成员不计入本次运行；无活动显示「待命」或「—」；原型验收可选 `PROTO-15`。
+
+#### 12.4.5 验收与测试映射（规划，未执行）
+
+| 规划需求 | 优先级 | 规划用例（测试用例.md 14G） | 当前状态 |
+| --- | --- | --- | --- |
+| `report_agent status:"idle"` 持久化 | P0 | IDLE-01 | 待实现/待执行 |
+| 提示段 v3.11 压缩与旧锚点保留 | P0 | PROMPT-02 | 待实现/待执行（基线已只读实测 9876 字符） |
+| WorkBuddy 有效并发常量与运行时并发上限 | P0（常量）/ P1（事件驱动限制） | GATE-12 | 待实现/待执行 |
+| `starReportText` 成功摘要精简 | P0 | STAR-01 | 待实现/待执行 |
+| turn 级委派门禁（事件驱动、fail-open） | P1 | GATE-11 | 待实现/待执行 |
+| 模型层 429 冷却、路由隔离与额度区分 | P1 | GATE-13 | 待实现/待执行 |
+| `CONTEXT_WINDOW_EXCEEDED` 标记与改派 | P1 | GATE-14、GATE-15 | 待实现/待执行 |
+| 429 与上下文超限互不覆盖、清理与 fail-open | P1 | GATE-15 | 待实现/待执行 |
+| 面板调度摘要、idle、旧 state 兼容 | P1 | PANEL-02（可选原型 PROTO-15） | 待实现/待执行 |
+| 既有 39 条回归不破坏 | P0 | 现有 `npm test` 39 条（22 + 17） | 当前 v3.10.1 已通过；v3.11 回归待执行 |
+
+#### 12.4.6 风险与待确认项
+
+- **R0 规划未实现**：本版文档仅定义目标规格与验收口径，不代表 v3.11.0 已落地；当前代码/自动化仍为 39 条通过，规划新增测试尚未编写/执行。
+- **R1 宿主事件契约待验证**：`session/event`（`turn/start`、`tool/call`、`turn/end`）、`subagent/start` / `end`、`agent/request-finish` 的可用性、事件顺序、字段名与 429/上下文超限错误码需在 DSH 实现阶段实测；事件缺失必须 fail-open，不误拦。
+- **R2 提示段长度受动态状态影响**：预算、模型档位/选择状态、标准、任务板等都会改变提示段长度；自动化应固定基线或按实测基线计算。本文基线 9876 字符为 2026-12-31 只读实测，目标 ≤7900 字符尚未达成。
+- **R3 提示段压缩不得损失约束**：须保留 14G.1 全部旧锚点与新高效规范，避免删掉「主 Agent 只调度」「并行委派」「自动留痕」「只读审查」等强制规则。
+- **R4 运行时调度仅在插件进程内存生效**：并发计数、429 冷却与 `contextExhausted` 重启即清除；`maxConcurrent` 变为有效并发上限后可能改变既有配额语义，需验证不误拦正常并行；不拦截已有子 Agent 内部模型请求。
+- **R5 范围与原型边界**：`PROTO-15` 为可选原型手工走查；P2 的 `write_scopes` 重叠软告警仅列后续路线，不纳入本次 P0/P1；面板/原型改动不得与功能实现范围混淆。
+- **R6 计数口径**：当前自动化 39 条 = regression 22 + delegation-gate 17（2026-12-31 实跑）；历史实现子 Agent 报告 23 + 16 与实跑不符，已按实跑与旧 gate 17 口径保留说明；`npm test` 39/39 是 v3.10.1 基线，不是 v3.11.0 结果。
+
 ---
 
-*本文档基于 2026-12-31 的 v3.10.1 代码与原型实测状态编写，v1.11 记录 v3.10.1 预算校验与错误提示修复（D-24：服务端 `strictInt()` 严格校验 `budgetK`/`maxAgents`/`maxConcurrent`，非法返回精确错误且不提交/不写盘/不部分落库；客户端 `budgetErrorOf()` 预校验、0 次 POST；输入 `step:1`/`aria-label` 与范围/单位提示；弹窗内 `.mt3-err.mtp-modal-err`（`role="alert"`）错误区；`openPolicy()` 清空旧错误、轮询保留错误；409 最多自动重试一次并保留草稿；自动化 `BUDGET-04~06`，两文件共 39/39 通过 = regression 22 + delegation-gate 17；真实浏览器走查待执行）；v1.10 记录 v3.10.0 左侧菜单图标修复（FR-14-01、D-23：旧双人剪影根因为 `client.js` 硬编码 `ICON_SVG`，已替换为与 `icon.svg` 同源的星阵徽章内联 SVG，`Icon` 组件与 `sidebar.panellist` 注册沿用；自动化 `ICON-01`，当时两文件共 36/36 通过；真实界面刷新/重载走查 `ICON-M01` 待执行）；v1.9 记录 v3.10.0 预算策略保存修复（FR-07-04/05、D-22：`update_policy` 失败/冲突不覆盖草稿、冲突用最新 `updatedAt` 自动重试一次并保留输入、`/models` 加载或失败不阻塞预算/护栏保存；自动化 `BUDGET-01~03`，当时两文件 35/35 通过）；v1.8 记录 v3.10.0 智能模式方法论策略（`methodologyPolicy` 三策略、旧 `bindPlaybookByDefault` 兼容映射与同步、`update_policy` / `start_run` 行为、提示段 `v3.10` 锚点与三策略说明、面板三选项下拉、`protocolVersion:"3.10"`、运行策略快照与 `LIVE-01~02` 修复）；v1.7 记录 v3.9.0 调度加固（委派就绪硬门禁、前置委派指令、429 感知调度、面板成员隔离与 0 子 Agent 告警）；v1.6 记录 v3.8.0 运行时委派硬门禁与 `star_report` 原生上报工具（16 个动作，复用 `applyTeamAction`）；v1.5 记录 v3.7.0 模型与预算策略弹窗插件落地部分。门禁只覆盖已列出的工具名/模式，未知工具与 `mcp__*` 写操作默认放行；429 冷却依赖宿主失败文本回报，不拦截子 Agent 内部模型调用；智能模式的「智能选择」依赖主 Agent 遵循提示词，见 D-17、D-19、D-20、D-21；预算策略保存修复见 D-22，后续校验与错误可见性修复见 D-24。代码变更后应同步更新第 6、8、9、12 节及对应测试用例。*
+*本文档基于 2026-12-31 的 v3.10.1 代码与原型实测状态编写（规划目标 v3.11.0「高效调度」尚未实现）；v1.12 新增 §5.1 规划范围、G9、FR-01-12/13、FR-06-16、FR-08-17、FR-16-07、§8.2 子 Agent `status` 规划行、§9.3/§9.4 与 §10 规划注记、§11.11 未勾选验收清单、D-25、§12.3 路线与 §12.4 规划/事件状态契约/风险/测试映射；同步 README 与测试用例 14G（9 条规划自动化 + 可选 PROTO-15，均待实现/待执行）；提示段只读基线实测 9876 字符（2026-12-31，当前 Web GUI 62915），目标 ≤9000 且降幅 ≥20%（按基线严目标 ≤7900 字符）；当前自动化仍为 39/39（regression 22 + delegation-gate 17），v3.11 规划项未实现/未纳入计数；v1.11 记录 v3.10.1 预算校验与错误提示修复（D-24：服务端 `strictInt()` 严格校验 `budgetK`/`maxAgents`/`maxConcurrent`，非法返回精确错误且不提交/不写盘/不部分落库；客户端 `budgetErrorOf()` 预校验、0 次 POST；输入 `step:1`/`aria-label` 与范围/单位提示；弹窗内 `.mt3-err.mtp-modal-err`（`role="alert"`）错误区；`openPolicy()` 清空旧错误、轮询保留错误；409 最多自动重试一次并保留草稿；自动化 `BUDGET-04~06`，两文件共 39/39 通过 = regression 22 + delegation-gate 17；真实浏览器走查待执行）；v1.10 记录 v3.10.0 左侧菜单图标修复（FR-14-01、D-23：旧双人剪影根因为 `client.js` 硬编码 `ICON_SVG`，已替换为与 `icon.svg` 同源的星阵徽章内联 SVG，`Icon` 组件与 `sidebar.panellist` 注册沿用；自动化 `ICON-01`，当时两文件共 36/36 通过；真实界面刷新/重载走查 `ICON-M01` 待执行）；v1.9 记录 v3.10.0 预算策略保存修复（FR-07-04/05、D-22：`update_policy` 失败/冲突不覆盖草稿、冲突用最新 `updatedAt` 自动重试一次并保留输入、`/models` 加载或失败不阻塞预算/护栏保存；自动化 `BUDGET-01~03`，当时两文件 35/35 通过）；v1.8 记录 v3.10.0 智能模式方法论策略（`methodologyPolicy` 三策略、旧 `bindPlaybookByDefault` 兼容映射与同步、`update_policy` / `start_run` 行为、提示段 `v3.10` 锚点与三策略说明、面板三选项下拉、`protocolVersion:"3.10"`、运行策略快照与 `LIVE-01~02` 修复）；v1.7 记录 v3.9.0 调度加固（委派就绪硬门禁、前置委派指令、429 感知调度、面板成员隔离与 0 子 Agent 告警）；v1.6 记录 v3.8.0 运行时委派硬门禁与 `star_report` 原生上报工具（16 个动作，复用 `applyTeamAction`）；v1.5 记录 v3.7.0 模型与预算策略弹窗插件落地部分。门禁只覆盖已列出的工具名/模式，未知工具与 `mcp__*` 写操作默认放行；429 冷却依赖宿主失败文本回报，不拦截子 Agent 内部模型调用；智能模式的「智能选择」依赖主 Agent 遵循提示词，见 D-17、D-19、D-20、D-21；预算策略保存修复见 D-22，后续校验与错误可见性修复见 D-24。v3.11.0 规划项尚未实现，见 D-25；代码变更后应同步更新第 6、8、9、12 节及对应测试用例。*
