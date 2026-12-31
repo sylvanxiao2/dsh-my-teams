@@ -178,6 +178,7 @@ test('GATE-05: tools.guard 作为单调兜底：根 Agent 被拒绝，子 Agent 
 test('PROMPT-01: 系统提示包含运行时硬门禁规则、star_report 上报方式与失败重派规则，且保留既有协议', () => {
   assert.ok(promptSection, 'systemPrompt.section 必须已注册')
   const text = promptSection.text()
+  assert.match(text, PROMPT_TITLE_RE, '系统提示首部必须使用当前协议版本标题')
   assert.match(text, /运行时硬门禁（主 Agent 只调度，不亲自执行）/)
   assert.match(text, /禁止主 Agent 亲自做具体工作/)
   assert.match(text, /不要尝试绕过或改用其他工具自行执行/)
@@ -196,7 +197,7 @@ test('PROMPT-01: 系统提示包含运行时硬门禁规则、star_report 上报
   assert.match(text, /唯一允许的星阵状态修改通道/)
   assert.match(text, /无需 GUI 端口，也无需 curl/)
   assert.doesNotMatch(text, /用 bash 调 curl POST/)
-  assert.match(text, PROMPT_TITLE_RE)
+  assert.match(text, PROMPT_TITLE_RE, '系统提示首部必须使用当前协议版本标题')
   for (const legacy of LEGACY_PROTOCOL_VERSIONS) assert.doesNotMatch(text, new RegExp('v' + escapeRegex(legacy)))
   assert.match(text, /复杂任务不得跳过编队由主 Agent 单独完成/)
   assert.match(text, /必须并行委派（必须执行）/)
@@ -413,7 +414,7 @@ test('GATE-06: 委派就绪硬门禁：无 readiness 拒绝；start_run 后同 s
   const started = await rootExecute({ action: 'start_run', goal: '委派就绪硬门禁测试' })
   assert.match(started, /星阵上报成功（start_run）/)
   assert.match(started, /委派就绪：/)
-  assert.match(started, /429 冷却：/)
+  assert.match(started, /429 冷却 \d+ 项/)
   const allowed = await decide('subagent', rootAgent, { name: 'worker-a' })
   assert.equal(allowed.decision.kind, 'allow')
   assert.equal(allowed.nextCalled, true)
@@ -1323,20 +1324,29 @@ test('GATE-15: 429 冷却与上下文超限互不覆盖、TTL 独立、清理与
   }
 })
 
-test(`PROMPT-02: 提示段升级 v${PROTOCOL_VERSION}，压缩至 ≤9000、硬目标 ≤7850 字符且保留全部 17 条旧锚点与高效调度规则`, () => {
-  // 干净 fixture（提交 6c5d78c）实测：基线 9813 字符，升级后 7729 字符，减少 2084（21.24%）。
+test('PROMPT-02: 提示段升级 v3.11，压缩至 ≤9000、硬目标 ≤7850 字符且保留全部 17 条旧锚点与高效调度规则', () => {
+  // 干净最小 fixture（6c5d78c=1ef14e7^，package 3.10.1）复测基线：9813 字符 / 84 行；
+  // 1ef14e7 复测：7729 字符 / 87 行，减少 2084 字符 = 21.24%。9876 仅为历史 live state 观测值。
+  // 独立于用户 HOME/已持久化 state 与本文件其他测试改写的 policy。
   const BASE_LEN = 9813
   const HARD_TARGET = Math.floor(BASE_LEN * 0.8) // 7850
   const text = promptSection.text()
   const preview = mod.starReport({ action: 'preview' }).promptText || ''
   assert.equal(preview, text, 'preview.promptText 应与注册的 systemPrompt.section 完全一致')
   const newLen = text.length
+  assert.equal(text.split('\n').length, 87, '固定 fixture 行数应为 87')
+  assert.equal(newLen, 7729, `固定 fixture 应为 7729 字符；实测 ${newLen}`)
   assert.ok(newLen <= 9000, `提示段应 ≤9000 字符，实测 ${newLen}`)
   const dropRate = ((BASE_LEN - newLen) / BASE_LEN) * 100
-  assert.ok(dropRate >= 20, `较干净基线 9813 降幅应 ≥20%，实测 ${dropRate.toFixed(2)}%（${newLen} 字符）`)
+  assert.ok(dropRate >= 20, `较干净 fixture 基线 9813 降幅应 ≥20%，实测 ${dropRate.toFixed(2)}%（${newLen} 字符）`)
   assert.ok(newLen <= HARD_TARGET, `提示段应 ≤${HARD_TARGET} 字符（floor(9813×0.8)），实测 ${newLen}`)
 
   // 版本锚点：标题从导出常量派生，且不保留旧版本标题
+  const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
+  const expected = pkg.version.split('.')[0] + '.' + pkg.version.split('.')[1]
+  assert.equal(PROTOCOL_VERSION, expected, '导出的协议版本应与 package.json 次版本一致')
+  assert.equal(mod.PROTOCOL_VERSION, expected, '导出的 PROTOCOL_VERSION 必须与 package.json 一致')
+  assert.equal(PROTOCOL_VERSION, '3.11', '本次发布的协议版本契约应为 3.11')
   assert.match(text, PROMPT_TITLE_RE)
   for (const legacy of LEGACY_PROTOCOL_VERSIONS) assert.doesNotMatch(text, new RegExp('v' + escapeRegex(legacy)))
 
@@ -1386,6 +1396,23 @@ test(`PROMPT-02: 提示段升级 v${PROTOCOL_VERSION}，压缩至 ≤9000、硬�
   assert.match(text, /不重试同一 Agent/)
   assert.match(text, /改派新 `subagent`/)
   assert.match(text, /精简简报/)
+})
+
+
+
+test('PROTOCOL-CONTRACT: 协议版本契约（导出常量、package.json 与提示标题一致，旧版本标题不回归）', () => {
+  const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
+  const expected = pkg.version.split('.')[0] + '.' + pkg.version.split('.')[1]
+  const semver = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/
+  assert.match(pkg.version, semver)
+  assert.equal(PROTOCOL_VERSION, expected)
+  assert.equal(mod.PROTOCOL_VERSION, PROTOCOL_VERSION)
+  const text = promptSection.text()
+  assert.match(text, PROMPT_TITLE_RE)
+  for (const legacy of LEGACY_PROTOCOL_VERSIONS) assert.doesNotMatch(text, new RegExp('v' + escapeRegex(legacy)))
+  assert.doesNotMatch(text, /^## 星阵 · 动态编队协议（v3\.11[0-9] · 自动启用）$/m)
+  // 当前发布版本 3.11 的精确契约；未来合法升级时由 package.json 与导出常量联动验证。
+  if (pkg.version === '3.11.0') assert.equal(PROTOCOL_VERSION, '3.11')
 })
 
 test('STAR-01: starReportText 成功摘要精简，不拼接 readiness children / cooldowns JSON，必要信息不丢', async () => {
@@ -1814,5 +1841,237 @@ test('SCHED-01: 活动子 Agent 数超过建议并发时 schedulingSnapshot.hint
     mod.resetDelegationScheduling()
     await setPolicy(4)
     await new Promise((resolve) => server.close(resolve))
+  }
+})
+
+test('GATE-16: 并发预约在 subagent/start 前占位，同批并行不能突破上限；stale TTL、finish_run 清理且不误伤仍在运行的 child', async () => {
+  const realNow = Date.now
+  let now = realNow()
+  Date.now = () => now
+  mod.resetDelegationScheduling()
+  mod.resetTurnTracking()
+  mod.resetActiveSubagents()
+  mod.pruneDelegationReadiness(0)
+  const server = http.createServer(async (req, res) => {
+    const pathname = new URL(req.url, 'http://127.0.0.1').pathname
+    const handler = routes.get(pathname)
+    if (!handler) { res.writeHead(404); res.end(); return }
+    await handler(req, res)
+  })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const base = `http://127.0.0.1:${server.address().port}`
+  const setPolicy = async (maxConcurrent) => {
+    const res = await fetch(base + '/plugins/my-teams/team', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'update_policy', maxConcurrent })
+    })
+    const body = await res.json()
+    assert.equal(body.ok, true)
+    return body
+  }
+  try {
+    assert.match(await rootExecute({ action: 'start_run', goal: 'GATE-16 并发预约测试' }), /星阵上报成功（start_run）/)
+    await setPolicy(2)
+    const call = (id, name) => decide('subagent', rootAgent, { name }, { callId: id })
+    // 首批两条同批调用的预执行钩子都必须同时看到未占位的 0，随后两者才会进入 start；验证预约已占位。
+    const [allowA, allowB] = await Promise.all([
+      call('pending-call-1', 'pending-1'),
+      call('pending-call-2', 'pending-2')
+    ])
+    assert.equal(allowA.decision.kind, 'allow')
+    assert.equal(allowB.decision.kind, 'allow')
+    const pendingSnap = mod.schedulingSnapshot(now)
+    assert.equal(pendingSnap.pendingCount, 2)
+    assert.equal(pendingSnap.activeCount, 2)
+    assert.equal(pendingSnap.activeTracking, false)
+    const denyC = await call('pending-call-3', 'pending-3')
+    assert.equal(denyC.decision.kind, 'deny')
+    assert.equal(denyC.decision.info.code, 'MY_TEAMS_CONCURRENCY_LIMIT')
+    assert.equal(denyC.decision.info.activeCount, 2)
+
+    // 两个预约进入 subagent/start 后预约转为活动；结束后仍有一条活动 child，
+    // 再发起新调用时到达上限（2/2）应拦截。
+    emitSubagentStart({ id: 'pending-child-1', parentSessionId: 'session-root', name: 'pending-1', provider: 'plain', model: 'plain' })
+    emitSubagentStart({ id: 'pending-child-2', parentSessionId: 'session-root', name: 'pending-2', provider: 'plain', model: 'plain' })
+    emitSubagentEnd({ id: 'pending-child-1' })
+    // 两个 start 事件消费了两条预约后各有一个 active child；end 掉一条后仍为 1。
+    const activeSnap = mod.schedulingSnapshot(now)
+    assert.equal(activeSnap.activeCount, 1)
+    assert.equal(activeSnap.pendingCount, 0)
+    // 仍在执行的一个 child 已占用 1/2；下一个允许并形成新预约，随后调用被上限拦截。
+    const nextAllow = await call('pending-call-after-end', 'pending-after-end')
+    assert.equal(nextAllow.decision.kind, 'allow')
+    const blockedAgain = await call('pending-call-4b', 'pending-4b')
+    assert.equal(blockedAgain.decision.kind, 'deny')
+    assert.equal(blockedAgain.decision.info.code, 'MY_TEAMS_CONCURRENCY_LIMIT')
+    // 超过预约 TTL 后，未收到 start 的预约回收；已有 start 证据且未收到 end 的活 child 不得被误伤。
+    now += 3 * 60 * 1000
+    const afterPendingTtl = mod.schedulingSnapshot(now)
+    assert.equal(afterPendingTtl.pendingCount, 0)
+    assert.equal(afterPendingTtl.activeCount, 1)
+    assert.ok(afterPendingTtl.activeSubagents.some((a) => a.childId === 'pending-child-2'))
+
+    // 超过 active TTL 但没有 end，仍保留活 child；只有 end 才释放活动槽。
+    now += 28 * 60 * 1000
+    const afterLongTtl = mod.schedulingSnapshot(now)
+    assert.equal(afterLongTtl.activeCount, 1)
+    assert.ok(afterLongTtl.activeSubagents.some((a) => a.childId === 'pending-child-2'))
+    emitSubagentEnd({ id: 'pending-child-2' })
+    assert.equal(mod.schedulingSnapshot(now).activeCount, 0)
+    // 模拟时钟前进了 31 分钟后，旧 readiness 已过期；重新 start_run 获取新 readiness 再验 finish。
+    assert.match(await rootExecute({ action: 'start_run', goal: 'GATE-16 TTL 后新运行' }), /星阵上报成功（start_run）/)
+
+    // finish_run 清理本 run 的预约与活动，不遗留占位。
+    const cleanupStart = await call('pending-call-cleanup', 'pending-cleanup')
+    assert.equal(cleanupStart.decision.kind, 'allow')
+    emitSubagentStart({ id: 'pending-child-cleanup', parentSessionId: 'session-root', name: 'pending-cleanup', provider: 'plain', model: 'plain' })
+    assert.equal(mod.schedulingSnapshot(now).activeCount, 1)
+    assert.match(await rootExecute({ action: 'report_agent', name: 'pending-cleanup', role: 'coder', status: 'done' }), /星阵上报成功（report_agent）/)
+    assert.match(await rootExecute({ action: 'finish_run', summary: 'GATE-16 完成' }), /星阵上报成功（finish_run）/)
+    assert.equal(mod.schedulingSnapshot(now).activeCount, 0)
+    assert.equal(mod.schedulingSnapshot(now).pendingCount, 0)
+
+    // 历史成员仍不计入新运行本次成员。
+    const fresh = mod.starReport({ action: 'list' }).state.roster
+    assert.deepEqual(fresh.currentMembers, [])
+    assert.ok(fresh.historyMembers.some((m) => m.name === 'pending-cleanup'))
+  } finally {
+    Date.now = realNow
+    await new Promise((resolve) => server.close(resolve))
+    mod.resetDelegationScheduling()
+    mod.resetTurnTracking()
+    mod.resetActiveSubagents()
+  }
+})
+
+test('GATE-17: 同 root/turn 跨会话 readiness 不串台，A 结束不能给 B 继承', async () => {
+  mod.resetDelegationScheduling()
+  mod.resetTurnTracking()
+  mod.resetActiveSubagents()
+  mod.pruneDelegationReadiness(0)
+  const rootObj = { id: 'shared-root' }
+  const agentA = { id: 'shared-root', root: rootObj, session: { id: 'session-cross-A' }, turnId: 'turn-shared' }
+  const agentB = { id: 'shared-root', root: rootObj, session: { id: 'session-cross-B' }, turnId: 'turn-shared' }
+  const runTool = (agent, args, callId) => registeredTools.get('star_report').execute(args, { agent, callId })
+  const callGate = (agent, callId, name) => decide('subagent', agent, { name }, { callId })
+  const startedA = await runTool(agentA, { action: 'start_run', goal: 'GATE-17 A 运行' }, 'start-A')
+  assert.match(startedA, /星阵上报成功（start_run）/)
+  let runs = mod.starReport({ action: 'list' }).state.runs
+  const runA = runs.find((r) => r.goal === 'GATE-17 A 运行')
+  assert.equal(runA.sessionId, 'session-cross-A')
+  assert.ok(mod.delegationReadinessSnapshot().some((r) => r.runId === runA.id && r.sessionId === 'session-cross-A'))
+  const bGate = await callGate(agentB, 'call-B-before-start', 'B-before')
+  assert.equal(bGate.decision.kind, 'deny')
+  assert.equal(bGate.decision.info.code, 'MY_TEAMS_START_RUN_REQUIRED')
+  assert.ok(!mod.delegationReadinessSnapshot().some((r) => r.sessionId === 'session-cross-B'))
+  const aGate = await callGate(agentA, 'call-A', 'A-child')
+  assert.equal(aGate.decision.kind, 'allow')
+  emitSubagentStart({ id: 'cross-A-child', parentSessionId: 'session-cross-A', name: 'A-child', provider: 'plain', model: 'plain' })
+  emitSubagentEnd({ id: 'cross-A-child' })
+  assert.match(await runTool(agentA, { action: 'report_agent', name: 'cross-A-member', role: 'coder', status: 'done' }, 'report-A'), /星阵上报成功（report_agent）/)
+  // 同 root/turn 的 B 发 start_run 只能建立自己的 run，不覆盖 A readiness；A 运行中的 subagent 仍归属 A。
+  assert.match(await runTool(agentB, { action: 'start_run', goal: 'GATE-17 B 运行' }, 'start-B'), /星阵上报成功（start_run）/)
+  runs = mod.starReport({ action: 'list' }).state.runs
+  const runB = runs.find((r) => r.goal === 'GATE-17 B 运行')
+  assert.ok(runB && runB.sessionId === 'session-cross-B')
+  assert.match(await runTool(agentA, { action: 'finish_run', summary: 'A 完成' }, 'finish-A'), /星阵上报成功（finish_run）/)
+  // B 现在拥有自己的 readiness，因此 A 结束后 B 仍可委派自身运行；不能把 B 的合法就绪误判为串台。
+  const bAfterDone = await callGate(agentB, 'call-B-after-A-done', 'B-after')
+  assert.equal(bAfterDone.decision.kind, 'allow', 'B 启动自己的 run 后应可使用 B 自有 readiness')
+  assert.equal(mod.starReport({ action: 'list' }).state.runs.find((r) => r.id === runA.id).status, 'done')
+  assert.equal(mod.starReport({ action: 'list' }).state.runs.find((r) => r.id === runB.id).status, 'running')
+  // 再验证 A 运行中时，同 root/turn 的 B 发 start_run 也不会把 A 的 readiness 覆盖成 B。
+  const startedAgainA = await runTool(agentA, { action: 'start_run', goal: 'GATE-17 A 二次运行' }, 'start-A2')
+  assert.match(startedAgainA, /星阵上报成功（start_run）/)
+  const a2 = mod.starReport({ action: 'list' }).state.runs.find((r) => r.goal === 'GATE-17 A 二次运行')
+  assert.ok(a2 && a2.sessionId === 'session-cross-A')
+  assert.match(await runTool(agentB, { action: 'start_run', goal: 'GATE-17 B 二次运行' }, 'start-B2'), /星阵上报成功（start_run）/)
+  const b2 = mod.starReport({ action: 'list' }).state.runs.find((r) => r.goal === 'GATE-17 B 二次运行')
+  assert.ok(b2 && b2.sessionId === 'session-cross-B')
+  const aWhileB = await callGate(agentA, 'call-A-while-B', 'A-while-B')
+  assert.equal(aWhileB.decision.kind, 'allow')
+  assert.ok(mod.delegationReadinessSnapshot().some((r) => r.sessionId === 'session-cross-A' && r.runId === a2.id))
+  assert.ok(mod.delegationReadinessSnapshot().some((r) => r.sessionId === 'session-cross-B' && r.runId === b2.id))
+})
+
+test('GATE-18: pullLiveBoardTasks 只镜像 sessionId 匹配的 readiness run，双会话任务板互不串台', async () => {
+  mod.resetDelegationScheduling()
+  mod.resetTurnTracking()
+  mod.resetActiveSubagents()
+  mod.pruneDelegationReadiness(0)
+  const rootA = { id: 'live-root-A' }
+  const rootB = { id: 'live-root-B' }
+  const agentA = { ...rootA, session: { id: 'live-session-A' } }
+  const agentB = { ...rootB, session: { id: 'live-session-B' } }
+  const svc = {
+    isEnabled: () => true,
+    listTasks: (root) => root === rootA
+      ? [{ id: 'task-A', subject: 'A 任务', status: 'in_progress', owner: 'worker-A', model: 'mA' }]
+      : [{ id: 'task-B', subject: 'B 任务', status: 'pending', owner: 'worker-B', model: 'mB' }]
+  }
+  const ctx = {
+    get (name) {
+      if (name === 'agentTeams') return svc
+      if (name === 'agents') return { list: () => [rootA, rootB] }
+      if (name === 'subagents') return { rootOf: (a) => a.root || a }
+      return services[name]
+    }
+  }
+  const tool = registeredTools.get('star_report')
+  const runTool = (agent, args) => tool.execute(args, { agent })
+  try {
+    assert.match(await runTool(agentA, { action: 'start_run', goal: 'GATE-18 live A' }), /星阵上报成功/)
+    assert.match(await runTool(agentB, { action: 'start_run', goal: 'GATE-18 live B' }), /星阵上报成功/)
+    const runs = mod.starReport({ action: 'list' }).state.runs
+    const runA = runs.find((r) => r.goal === 'GATE-18 live A')
+    const runB = runs.find((r) => r.goal === 'GATE-18 live B')
+    assert.ok(runA && runB)
+    const changed = mod.pullLiveBoardTasks(ctx)
+    assert.equal(changed, 2)
+    const after = mod.starReport({ action: 'list' }).state.runs
+    assert.deepEqual(after.find((r) => r.id === runA.id).tasks.map((t) => t.id), ['task-A'])
+    assert.deepEqual(after.find((r) => r.id === runB.id).tasks.map((t) => t.id), ['task-B'])
+    assert.ok(!after.find((r) => r.id === runA.id).tasks.some((t) => t.id === 'task-B'))
+  } finally {
+    mod.resetDelegationScheduling()
+    mod.resetTurnTracking()
+    mod.resetActiveSubagents()
+  }
+})
+
+test('GATE-19: finish_run 只清本 session run 的 subagent 状态，空 session 不清理其他会话 pending/active', async () => {
+  mod.resetDelegationScheduling()
+  mod.resetTurnTracking()
+  mod.resetActiveSubagents()
+  mod.pruneDelegationReadiness(0)
+  const agentA = { id: 'session-finish-A' }
+  const agentB = { id: 'session-finish-B' }
+  const runTool = (agent, args, callId) => registeredTools.get('star_report').execute(args, { agent, callId })
+  const callGate = (agent, callId, name) => decide('subagent', agent, { name }, { callId })
+  try {
+    assert.match(await runTool(agentA, { action: 'start_run', goal: 'GATE-19 A' }), /星阵上报成功/)
+    assert.match(await runTool(agentB, { action: 'start_run', goal: 'GATE-19 B' }), /星阵上报成功/)
+    // 给 A 登记成员，保留 B 的预约（未 start）。
+    assert.match(await runTool(agentA, { action: 'report_agent', name: 'A-final', role: 'coder', status: 'done' }), /星阵上报成功/)
+    const bReserve = await callGate(agentB, 'g19-b-pending', 'B-pending')
+    assert.equal(bReserve.decision.kind, 'allow')
+    // A 的预约转 active。
+    const aReserve = await callGate(agentA, 'g19-a-pending', 'A-active')
+    assert.equal(aReserve.decision.kind, 'allow')
+    emitSubagentStart({ id: 'g19-a-child', parentSessionId: 'session-finish-A', name: 'A-active', provider: 'plain', model: 'plain' })
+    const aRun = mod.starReport({ action: 'list' }).state.runs.find((r) => r.goal === 'GATE-19 A')
+    assert.match(await runTool(agentA, { action: 'finish_run', summary: 'A 结束' }), /星阵上报成功/)
+    const snap = mod.schedulingSnapshot()
+    assert.ok(snap.activeSubagents.some((r) => r.childId === 'g19-a-child') === false, '本 run active 已清理')
+    assert.ok(snap.pendingSlots.some((r) => r.callId === 'g19-b-pending'), 'B 会话 pending 必须保留')
+    const aAfterFinish = await callGate(agentA, 'g19-a-after-finish', 'A-after')
+    assert.equal(aAfterFinish.decision.kind, 'deny')
+    assert.equal(aAfterFinish.decision.info.code, 'MY_TEAMS_START_RUN_REQUIRED', 'A 结束后不能再委派')
+    assert.ok(aRun)
+  } finally {
+    mod.resetDelegationScheduling()
+    mod.resetTurnTracking()
+    mod.resetActiveSubagents()
   }
 })

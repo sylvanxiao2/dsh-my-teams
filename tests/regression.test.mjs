@@ -196,6 +196,7 @@ test('MODEL-03: Host 启用时只标记白名单路由可用，提示词要求�
 test('ORCH-01: 协议要求并行委派、隔离历史空闲成员并如实上报状态', () => {
   const prompt = promptText()
   assert.match(prompt, PROMPT_TITLE_RE)
+  for (const legacy of LEGACY_PROTOCOL_VERSIONS) assert.doesNotMatch(prompt, new RegExp('v' + escapeRegex(legacy)))
   assert.match(prompt, /委派前置指令（最优先，极简照做）/)
   assert.match(prompt, /未先 `start_run` 的 `subagent` 调用会被运行时拒绝/)
   assert.match(prompt, /复杂任务不得跳过编队由主 Agent 单独完成/)
@@ -997,6 +998,105 @@ test('ICON-01: 左侧菜单星阵图标为 icon.svg 同源徽章，不再使用�
 
   // 左侧菜单 sidebar.panellist 注册仍把 Icon 作为渲染组件
   assert.match(source, /ctx\.slots\.inject\('sidebar\.panellist',[\s\S]*?\}, Icon\)\)/)
+})
+
+test('TASKS-01: 真实 running 运行同步任务快照后，任务板标签渲染 active.tasks（标题/负责人/模型/依赖/写范围）且不再显示空态', async () => {
+  const started = await team({ action: 'start_run', goal: '真实运行任务板渲染回归' })
+  assert.equal(started.ok, true)
+  const runId = started.state.runs[0].id
+  const synced = await team({
+    action: 'sync_tasks',
+    runId,
+    tasks: [
+      { id: 't1', title: '实现真实运行任务板渲染', status: 'running', owner: 'taskboard-fixer', model: 'deepseek-v4.1-flash · high', dep: '—', scope: 'client.js' },
+      { id: 't2', title: '补充任务板自动化回归测试', status: 'pending', owner: 'qa', model: 'deepseek-v4.1-flash · medium', dep: 't1', scope: 'tests/**' }
+    ]
+  })
+  assert.equal(synced.ok, true)
+  const run = synced.state.runs.find((r) => r.id === runId)
+  assert.equal(run.status, 'running')
+  assert.equal(run.tasks.length, 2)
+  assert.equal(run.tasks[0].title, '实现真实运行任务板渲染')
+  assert.equal(run.tasks[0].owner, 'taskboard-fixer')
+  assert.equal(run.tasks[0].model, 'deepseek-v4.1-flash · high')
+  assert.equal(run.tasks[1].dep, 't1')
+  assert.equal(run.tasks[1].scope, 'tests/**')
+
+  const harness = createPanelHarness({})
+  await harness.flush(4)
+
+  // 实时编队标签：任务进度指标仍读取 active.tasks（2 条任务，0 条完成）
+  const taskMetric = harness.findByClass('mtp-metric').find((n) => harness.textOf(n).startsWith('任务进度'))
+  assert.ok(taskMetric, '应渲染任务进度指标')
+  assert.equal(harness.textOf(taskMetric).replace(/\s+/g, ''), '任务进度0/2')
+
+  // 切换到「任务板」标签
+  const tasksTab = harness.findByClass('mtp-tab').find((n) => harness.textOf(n).trim() === '任务板')
+  assert.ok(tasksTab, '应存在任务板标签按钮')
+  harness.click(tasksTab)
+  await harness.flush(2)
+
+  const tables = harness.findByClass('mtp-table')
+  assert.equal(tables.length, 1, '真实运行任务板应渲染任务表格')
+  const boardText = harness.textOf(tables[0])
+  assert.match(boardText, /t1 · 实现真实运行任务板渲染/)
+  assert.match(boardText, /t2 · 补充任务板自动化回归测试/)
+  assert.match(boardText, /taskboard-fixer/)
+  assert.match(boardText, /deepseek-v4\.1-flash · high/)
+  assert.match(boardText, /qa/)
+  assert.match(boardText, /deepseek-v4\.1-flash · medium/)
+  assert.match(boardText, /依赖 t1 · tests\/\*\*/)
+  assert.match(boardText, /运行中/)
+  assert.match(boardText, /待处理/)
+  const notes = harness.findByClass('mtp-note').map((n) => harness.textOf(n))
+  assert.ok(!notes.some((s) => s.includes('暂无任务')), '真实运行有任务时不应显示「暂无任务」空态')
+
+  // 清理：结束本次运行，避免影响后续测试
+  const finished = await team({ action: 'finish_run', runId, summary: 'TASKS-01 清理' })
+  assert.equal(finished.ok, true)
+})
+
+test('TASKS-02: 真实运行无任务仍显示空态；无运行时的演示模式任务板仍读取 view.tasks 不回归', async () => {
+  const policy = { maxAgents: 8, maxConcurrent: 4, budgetK: 100, modelTiers: {} }
+  const emptyHarness = createPanelHarness({
+    getState: () => ({
+      runs: [{ id: 'run-empty', status: 'running', goal: '空任务运行', decision: '', agents: [], tasks: [] }],
+      playbooks: [], constitution: [], policy
+    })
+  })
+  await emptyHarness.flush(4)
+  emptyHarness.click(emptyHarness.findByClass('mtp-tab').find((n) => emptyHarness.textOf(n).trim() === '任务板'))
+  await emptyHarness.flush(2)
+  assert.equal(emptyHarness.findByClass('mtp-table').length, 0, '空任务运行不应渲染任务表格')
+  const emptyNotes = emptyHarness.findByClass('mtp-note').map((n) => emptyHarness.textOf(n))
+  assert.ok(emptyNotes.some((s) => s.includes('暂无任务。启动团队运行后')), '空任务运行应显示「暂无任务」空态')
+
+  const missingHarness = createPanelHarness({
+    getState: () => ({
+      runs: [{ id: 'run-notasks', status: 'running', goal: '缺少 tasks 字段的运行', decision: '', agents: [] }],
+      playbooks: [], constitution: [], policy
+    })
+  })
+  await missingHarness.flush(4)
+  missingHarness.click(missingHarness.findByClass('mtp-tab').find((n) => missingHarness.textOf(n).trim() === '任务板'))
+  await missingHarness.flush(2)
+  assert.equal(missingHarness.findByClass('mtp-table').length, 0, '无 tasks 字段不应渲染任务表格')
+  assert.ok(missingHarness.findByClass('mtp-note').map((n) => missingHarness.textOf(n)).some((s) => s.includes('暂无任务')))
+
+  // 演示模式：无运行记录时面板自动展示演示快照，任务板仍应显示演示任务
+  const demoHarness = createPanelHarness({
+    getState: () => ({ runs: [], playbooks: [], constitution: [], policy })
+  })
+  await demoHarness.flush(4)
+  demoHarness.click(demoHarness.findByClass('mtp-tab').find((n) => demoHarness.textOf(n).trim() === '任务板'))
+  await demoHarness.flush(2)
+  const demoTables = demoHarness.findByClass('mtp-table')
+  assert.equal(demoTables.length, 1, '演示模式任务板应渲染演示任务表格')
+  const demoText = demoHarness.textOf(demoTables[0])
+  assert.match(demoText, /T1 · 梳理验收标准与边界条件/)
+  assert.match(demoText, /analyst/)
+  assert.match(demoText, /deepseek-chat · low/)
+  assert.ok(!demoHarness.findByClass('mtp-note').map((n) => demoHarness.textOf(n)).some((s) => s.includes('暂无任务')), '演示模式不应显示空态')
 })
 
 test('PANEL-02: 实时面板调度摘要、idle/429/上下文成员状态展示，历史成员隔离与旧 state 兼容', async () => {

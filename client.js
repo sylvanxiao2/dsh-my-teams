@@ -81,13 +81,42 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * 通用工作宪法编辑草稿解析与前端预校验（与后端/原型规则一致，仅作预校验，非法不发请求）：
+     * 按换行拆分、trim、丢弃纯空行；1–24 条；每条按首个「：」或「:」切分，标题 trim 后非空；
+     * 每条 trim 后总长不超过 300 字符。返回 { lines } 或 { error }。
+     */
+    function parseConstitutionLines (raw) {
+      const lines = String(raw == null ? '' : raw).split(/\r?\n/).map((s) => s.trim()).filter(Boolean)
+      if (!lines.length) return { error: '至少保留 1 条宪法条目' }
+      if (lines.length > 24) return { error: '通用工作宪法最多 24 条' }
+      const out = []
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i]
+        const cn = line.indexOf('：')
+        const en = line.indexOf(':')
+        let idx = -1
+        if (cn >= 0 && en >= 0) idx = Math.min(cn, en)
+        else idx = cn >= 0 ? cn : en
+        if (idx < 0) return { error: `第 ${i + 1} 条缺少标题（格式：标题：描述）` }
+        const title = line.slice(0, idx).trim()
+        const desc = line.slice(idx + 1).trim()
+        if (!title) return { error: `第 ${i + 1} 条缺少标题（格式：标题：描述）` }
+        if (line.length > 300) return { error: `第 ${i + 1} 条超过 300 字上限` }
+        out.push(title + '：' + desc)
+      }
+      return { lines: out }
+    }
+
+    /**
      * update_policy 仅在成功（res.ok===true）时用服务端 state 刷新数据与弹窗草稿；
      * 失败或并发冲突（res.ok===false）时必须保留用户正在编辑的草稿，不能用旧策略覆盖。
+     * update_constitution / reset_constitution 同样仅在成功时应用服务端 state。
      * 其它 action 保持原有响应处理不变。
      */
     function shouldApplyState (action, res) {
       if (!res || !res.state) return false
       if (action === 'update_policy') return res.ok === true
+      if (action === 'update_constitution' || action === 'reset_constitution') return res.ok === true
       return true
     }
 
@@ -238,6 +267,7 @@ window.__ModuleLoader__.load({
 .mt3-wrap{--mtp-bg:var(--surface-1,#fff);--mtp-line:var(--mt3-line);--mtp-text:var(--text-primary,#1f2937);
   --mtp-text2:var(--text-secondary,#6b7280);--mtp-gray-soft:var(--mt3-soft2);--mtp-accent:#10a37f;
   --mtp-blue:#2563eb;--mtp-amber:#d97706;--mtp-purple:#7c3aed;--mtp-red:#dc2626;
+  --mtp-text3:var(--text-tertiary,#8b94a3);
   --mtp-green-soft:rgba(16,163,127,.14);--mtp-blue-soft:rgba(37,99,235,.11);--mtp-amber-soft:rgba(217,119,6,.13);
   --mtp-purple-soft:rgba(124,58,237,.12);--mtp-red-soft:rgba(220,38,38,.11)}
 .mtp-spacer{flex:1}
@@ -400,7 +430,90 @@ window.__ModuleLoader__.load({
 .mtp-kv{display:flex;gap:8px;font-size:12px;line-height:1.7;padding:3px 0;flex-wrap:wrap}
 .mtp-kv .k{color:var(--mtp-text2);flex:0 0 72px}
 .mtp-kv .v{flex:1;min-width:0;word-break:break-word}
+
+/* ---------- 方法论库：pill 切换 + 两栏卡片化详情（对齐 prototype.html） ---------- */
+.mt3-wrap .pb-tabs{display:flex;gap:7px;flex-wrap:wrap;margin-bottom:12px}
+.mt3-wrap .pb-tab{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--mtp-line);
+  background:var(--mtp-bg);color:var(--mtp-text2);border-radius:20px;padding:5px 11px;font-size:12px;
+  line-height:1.5;transition:.15s}
+.mt3-wrap .pb-tab::before{content:attr(data-icon);font-size:13px;line-height:1}
+.mt3-wrap .pb-tab:hover{border-color:#b8e6d8;color:var(--mtp-text);background:#f4fbf8}
+.mt3-wrap .pb-tab.on{background:var(--mtp-accent);border-color:var(--mtp-accent);color:#fff;font-weight:650;
+  box-shadow:0 2px 8px rgba(16,163,127,.26)}
+.mt3-wrap .pb-tab.on:hover{background:var(--mtp-accent);border-color:var(--mtp-accent);color:#fff}
+.mt3-wrap .pb-tab-n,.mt3-wrap .pb-tab-flag{display:inline-flex;align-items:center;justify-content:center;
+  font-weight:600;line-height:16px;border-radius:10px;font-variant-numeric:tabular-nums}
+.mt3-wrap .pb-tab-n{font-size:10px;min-width:18px;padding:0 5px;background:var(--mtp-gray-soft);color:var(--mtp-text2)}
+.mt3-wrap .pb-tab-n::before{content:attr(data-n)}
+.mt3-wrap .pb-tab.on .pb-tab-n{background:rgba(255,255,255,.24);color:#fff}
+.mt3-wrap .pb-tab-flag{font-size:9px;line-height:15px;padding:0 5px;border-radius:8px;
+  background:var(--mtp-purple-soft);color:var(--mtp-purple)}
+.mt3-wrap .pb-tab-flag::before{content:attr(data-flag)}
+.mt3-wrap .pb-tab.on .pb-tab-flag{background:rgba(255,255,255,.24);color:#fff}
+.mt3-wrap .pb-detail{background:var(--mtp-bg);border:1px solid var(--mtp-line);border-radius:14px;
+  box-shadow:0 1px 2px rgba(16,24,40,.04),0 4px 16px rgba(16,24,40,.04);padding:16px 18px 18px}
+.mt3-wrap .pb-head{display:flex;align-items:flex-start;gap:11px;flex-wrap:wrap}
+.mt3-wrap .pb-icon{width:40px;height:40px;flex:none;border-radius:11px;display:grid;place-items:center;
+  font-size:19px;line-height:1;background:linear-gradient(135deg,var(--mtp-green-soft) 0%,var(--mtp-blue-soft) 100%)}
+.mt3-wrap .pb-head-main{flex:1;min-width:180px}
+.mt3-wrap .pb-name{margin:0;font-size:16px;font-weight:650;line-height:1.4;display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.mt3-wrap .pb-route{font-size:12px;color:var(--mtp-text2);margin-top:3px;line-height:1.5}
+.mt3-wrap .pb-arrow{color:var(--mtp-accent);font-weight:600;margin:0 2px}
+.mt3-wrap .pb-actions{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin-left:auto;padding-top:2px}
+.mt3-wrap .pb-actions .mt3-btn.sm{padding:5px 11px;font-size:12px}
+.mt3-wrap .pb-del{color:var(--mtp-red);border-color:rgba(220,38,38,.35);background:#fff}
+.mt3-wrap .pb-del:hover:not(:disabled){background:var(--mtp-red-soft);border-color:#eaa9a9}
+.mt3-wrap .pb-desc{margin:10px 0 9px;font-size:12px;color:var(--mtp-text2);line-height:1.65}
+.mt3-wrap .pb-kw{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:14px}
+.mt3-wrap .pb-kw .tag{font-size:11px;border-radius:20px;padding:2px 9px;background:var(--mtp-gray-soft);
+  border:1px solid var(--mtp-line);color:var(--mtp-text2)}
+.mt3-wrap .pb-kw .tag::before{content:"#";color:var(--mtp-accent);font-weight:600;margin-right:1px}
+.mt3-wrap .pb-grid{display:grid;grid-template-columns:minmax(250px,38%) minmax(0,1fr);gap:14px;align-items:start}
+.mt3-wrap .pb-side{display:flex;flex-direction:column;gap:10px;min-width:0}
+.mt3-wrap .pb-box{background:var(--mtp-gray-soft);border:1px solid var(--mtp-line);border-radius:10px;padding:11px 12px}
+.mt3-wrap .pb-box-h{display:flex;align-items:center;gap:6px;font-size:12px;font-weight:650;color:var(--mtp-text);margin-bottom:8px;line-height:1.4}
+.mt3-wrap .pb-box-ic{width:18px;height:18px;flex:none;border-radius:5px;display:grid;place-items:center;
+  font-size:10px;font-weight:700;background:var(--mtp-green-soft);color:var(--mtp-accent)}
+.mt3-wrap .pb-box-ic.blue{background:var(--mtp-blue-soft);color:var(--mtp-blue)}
+.mt3-wrap .pb-box-ic.amber{background:var(--mtp-amber-soft);color:var(--mtp-amber)}
+.mt3-wrap .pb-count{margin-left:auto;font-size:10px;font-weight:600;color:var(--mtp-text3);background:var(--mtp-bg);
+  border:1px solid var(--mtp-line);border-radius:10px;padding:0 7px;line-height:16px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.mt3-wrap .pb-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:7px}
+.mt3-wrap .pb-list li{position:relative;font-size:12px;color:var(--mtp-text2);line-height:1.6;padding-left:20px}
+.mt3-wrap .pb-list li b{color:var(--mtp-text);font-weight:600}
+.mt3-wrap .pb-num{counter-reset:pbp}
+.mt3-wrap .pb-num li{counter-increment:pbp}
+.mt3-wrap .pb-num li::before{content:counter(pbp);position:absolute;left:0;top:2px;width:15px;height:15px;
+  border-radius:50%;background:var(--mtp-green-soft);color:var(--mtp-accent);font-size:9px;font-weight:700;display:grid;place-items:center}
+.mt3-wrap .pb-check li::before{content:"✓";position:absolute;left:0;top:1px;width:15px;height:15px;
+  border-radius:4px;background:var(--mtp-blue-soft);color:var(--mtp-blue);font-size:9px;font-weight:700;display:grid;place-items:center}
+.mt3-wrap .pb-std{display:flex;gap:5px;flex-wrap:wrap}
+.mt3-wrap .pb-std .tag{font-size:10.5px;background:var(--mtp-bg);border:1px solid var(--mtp-line);
+  color:var(--mtp-text2);padding:2px 7px;line-height:1.5}
+.mt3-wrap .pb-roles{display:flex;flex-direction:column;gap:8px;min-width:0}
+.mt3-wrap .pb-col-h{display:flex;align-items:center;gap:8px;font-size:12px;font-weight:650;color:var(--mtp-text);line-height:1.4;padding:1px 2px}
+.mt3-wrap .pb-role{background:var(--mtp-gray-soft);border:1px solid var(--mtp-line);border-radius:10px;
+  padding:9px 11px 10px;transition:border-color .15s,background .15s,box-shadow .15s}
+.mt3-wrap .pb-role:hover{border-color:#b8e6d8;background:#f5fbf9;box-shadow:0 2px 10px rgba(16,163,127,.08)}
+.mt3-wrap .pb-role-top{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.mt3-wrap .pb-role-name{font-size:12.5px;font-weight:650;color:var(--mtp-text);line-height:1.4}
+.mt3-wrap .pb-role-id{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:10px;color:var(--mtp-text3);
+  background:var(--mtp-bg);border:1px solid var(--mtp-line);border-radius:5px;padding:0 5px;line-height:16px}
+.mt3-wrap .pb-role-top .mtp-pill{font-size:10px;padding:1px 7px}
+.mt3-wrap .pb-role-btn{margin-left:auto;background:var(--mtp-bg);border:1px solid var(--mtp-line);
+  color:var(--mtp-text2);border-radius:6px;padding:2px 8px;font-size:10px;line-height:1.5;cursor:pointer;transition:.15s}
+.mt3-wrap .pb-role-btn:hover{background:var(--mtp-blue-soft);border-color:#c7dbff;color:var(--mtp-blue)}
+.mt3-wrap .pb-role-rows{display:flex;flex-direction:column;gap:4px;margin-top:7px}
+.mt3-wrap .pb-row{display:flex;align-items:flex-start;gap:7px}
+.mt3-wrap .pb-row-k{flex:none;font-size:10px;font-weight:600;line-height:16px;padding:0 5px;border-radius:4px;min-width:32px;text-align:center}
+.mt3-wrap .pb-row-k.k-duty{background:var(--mtp-green-soft);color:var(--mtp-accent)}
+.mt3-wrap .pb-row-k.k-deliv{background:var(--mtp-blue-soft);color:var(--mtp-blue)}
+.mt3-wrap .pb-row-k.k-dod{background:var(--mtp-amber-soft);color:var(--mtp-amber)}
+.mt3-wrap .pb-row-v{flex:1;min-width:0;font-size:11.5px;color:var(--mtp-text2);line-height:1.6;word-break:break-word}
+
 @media(max-width:1180px){.mtp-metrics{grid-template-columns:repeat(3,1fr)}}
+@media(max-width:1060px){.mt3-wrap .pb-grid{grid-template-columns:1fr}}
+@media(max-width:760px){.mt3-wrap .pb-actions{margin-left:0}}
 @media(max-width:980px){
   .mtp-main{flex-direction:column}
   .mtp-inspector{width:auto;flex:0 0 auto;max-height:320px;border-left:0;border-top:1px solid var(--mtp-line)}
@@ -784,6 +897,11 @@ window.__ModuleLoader__.load({
       const [modelsLoading, setModelsLoading] = useState(false)
       const [reportRun, setReportRun] = useState(null)
       const [agentModal, setAgentModal] = useState(null)
+      const [constitutionDraft, setConstitutionDraft] = useState(null)
+      const [constitutionError, setConstitutionError] = useState('')
+      const [constitutionBusy, setConstitutionBusy] = useState(false)
+      const [constitutionResetOpen, setConstitutionResetOpen] = useState(false)
+      const [constitutionResetError, setConstitutionResetError] = useState('')
       const importRef = useRef(null)
       const pendingRef = useRef(0)
       const policyRevRef = useRef('')
@@ -794,6 +912,18 @@ window.__ModuleLoader__.load({
       if (!autoDemoRef.current) autoDemoRef.current = demoSnapshot()
 
       useEffect(() => { ensureStyle() }, [])
+
+      // 宪法编辑 / 恢复默认弹窗支持 Esc 取消（忙碌提交中不响应；与点击遮罩一致）。
+      useEffect(() => {
+        if (typeof document.addEventListener !== 'function') return undefined
+        const onKey = (e) => {
+          if (!e || e.key !== 'Escape' || constitutionBusy) return
+          if (constitutionDraft != null) { setConstitutionDraft(null); setConstitutionError('') }
+          if (constitutionResetOpen) { setConstitutionResetOpen(false); setConstitutionResetError('') }
+        }
+        document.addEventListener('keydown', onKey)
+        return () => { document.removeEventListener('keydown', onKey) }
+      }, [constitutionDraft != null, constitutionResetOpen, constitutionBusy])
 
       function load () {
         const url = sessionId ? ROUTE + '?sessionId=' + encodeURIComponent(sessionId) : ROUTE
@@ -876,6 +1006,7 @@ window.__ModuleLoader__.load({
 
       const playbooks = (data && data.playbooks) || []
       const constitution = (data && data.constitution) || []
+      const constitutionModified = !!(data && data.constitutionModified)
       const runs = (data && data.runs) || []
       const roster = (data && data.roster) || null
       // 服务端已按当前会话/所选 run 统一给出 currentRunId 与 roster。显式 currentRunId=null
@@ -910,9 +1041,13 @@ window.__ModuleLoader__.load({
       const schedEff = sched ? Math.max(1, schedNum(sched.effectiveConcurrency, schedBase)) : schedBase
       const schedCool = sched ? (Array.isArray(sched.cooldowns) ? sched.cooldowns.length : 0) : 0
       const schedCtx = sched ? (Array.isArray(sched.contextExhausted) ? sched.contextExhausted.length : 0) : 0
-      const schedLine = '建议并发 ' + schedEff + '/' + schedBase + ' · 429 冷却 ' + schedCool + ' 项 · 上下文超限 ' + schedCtx + ' 项'
+      const schedActive = sched ? Math.max(0, schedNum(sched.activeCount, 0)) : 0
+      const schedLine = '建议并发 ' + schedEff + '/' + schedBase +
+        (schedActive > 0 ? ' · 活动子 Agent ' + schedActive + ' 个' : '') +
+        ' · 429 冷却 ' + schedCool + ' 项 · 上下文超限 ' + schedCtx + ' 项' +
+        (schedActive > schedEff ? ' · 当前活动超过建议并发，请等待活动成员或复用空闲成员' : '')
       const agentList = view ? (viewIsDemo ? Object.values(view.agents || {}) : (view.agents || [])) : []
-      const taskList = view ? (view.tasks || []) : []
+      const taskList = view ? (view.tasks || []) : (active && Array.isArray(active.tasks) ? active.tasks : [])
       const logList = view ? (view.logs || []) : []
       const viewStatus = deriveViewStatus(view, liveRun)
       const doneTasks = taskList.filter((x) => x.status === 'done').length
@@ -1040,6 +1175,64 @@ window.__ModuleLoader__.load({
         }).catch((e) => { setError('请求失败: ' + e.message) })
       }
 
+      /* ---------- 通用工作宪法：编辑 / 恢复默认 ---------- */
+      function openConstitutionEditor () {
+        setConstitutionError('')
+        setConstitutionDraft(constitution.join('\n'))
+      }
+
+      function closeConstitutionEditor () {
+        if (constitutionBusy) return
+        setConstitutionDraft(null)
+        setConstitutionError('')
+      }
+
+      function saveConstitution () {
+        if (constitutionBusy || constitutionDraft == null) return
+        const parsed = parseConstitutionLines(constitutionDraft)
+        if (parsed.error) { setConstitutionError(parsed.error); return }
+        setConstitutionError('')
+        setConstitutionBusy(true)
+        api('update_constitution', { constitution: parsed.lines }).then((res) => {
+          if (res && res.ok) {
+            setConstitutionDraft(null)
+            setConstitutionError('')
+          } else {
+            setConstitutionError((res && res.message) || '保存通用工作宪法失败，请重试。')
+          }
+        }).catch((e) => {
+          setConstitutionError('请求失败: ' + ((e && e.message) || String(e)))
+        }).finally(() => { setConstitutionBusy(false) })
+      }
+
+      function openConstitutionReset () {
+        if (!constitutionModified) return
+        setConstitutionResetError('')
+        setConstitutionResetOpen(true)
+      }
+
+      function closeConstitutionReset () {
+        if (constitutionBusy) return
+        setConstitutionResetOpen(false)
+        setConstitutionResetError('')
+      }
+
+      function confirmConstitutionReset () {
+        if (constitutionBusy) return
+        setConstitutionResetError('')
+        setConstitutionBusy(true)
+        api('reset_constitution', {}).then((res) => {
+          if (res && res.ok) {
+            setConstitutionResetOpen(false)
+            setConstitutionResetError('')
+          } else {
+            setConstitutionResetError((res && res.message) || '恢复默认通用工作宪法失败，请重试。')
+          }
+        }).catch((e) => {
+          setConstitutionResetError('请求失败: ' + ((e && e.message) || String(e)))
+        }).finally(() => { setConstitutionBusy(false) })
+      }
+
       function startRun (playbookId) {
         const free = chosenPb === 'free'
         api('start_run', {
@@ -1131,7 +1324,7 @@ window.__ModuleLoader__.load({
       function renderLiveProto () {
         const maxAgents = Number(p.maxAgents) || 8
         const shownAgents = view ? agentList : currentMembers
-        const protoTasks = view ? taskList : (active && Array.isArray(active.tasks) ? active.tasks : [])
+        const protoTasks = taskList
         const protoDoneTasks = protoTasks.filter((x) => x && x.status === 'done').length
         const protoTotalK = shownAgents.reduce((s, a) => s + parseTokenK(a && a.tokens), 0)
         const protoTierCount = new Set(shownAgents.map((a) => tierOf(a))).size
@@ -1665,57 +1858,151 @@ window.__ModuleLoader__.load({
         return h('div', null,
           h('div', { className: 'mt3-card' },
             h('div', { className: 'mt3-bar', style: { justifyContent: 'space-between', marginBottom: 6 } },
-              h('h2', { style: { margin: 0 } }, '通用工作宪法 · 始终生效'),
-              h('span', { className: 'mt3-tag green' }, '自由编队同样适用')
+              h('div', { className: 'mt3-bar' },
+                h('h2', { style: { margin: 0 } }, '通用工作宪法 · 始终生效'),
+                h('span', { className: 'mt3-tag green' }, '自由编队同样适用'),
+                h('span', {
+                  className: 'mt3-tag ' + (constitutionModified ? 'amber' : 'green'),
+                  'data-role': 'constitution-state',
+                  title: constitutionModified ? '当前内容与默认的 8 条不同' : '当前为最初的 8 条默认宪法'
+                }, constitutionModified ? '已自定义' : '默认')
+              ),
+              h('div', { className: 'mt3-bar' },
+                h('button', {
+                  id: 'mt3-constitution-edit', className: 'mt3-btn sm', disabled: busy || constitutionBusy,
+                  title: '编辑通用工作宪法', onClick: openConstitutionEditor
+                }, '✎ 编辑宪法'),
+                h('button', {
+                  id: 'mt3-constitution-reset', className: 'mt3-btn sm', disabled: busy || constitutionBusy || !constitutionModified,
+                  title: constitutionModified ? '还原为最初的 8 条默认宪法' : '当前已是默认内容',
+                  onClick: openConstitutionReset
+                }, '↺ 恢复默认')
+              )
             ),
             h('p', { className: 'mt3-sub' }, '无论是否绑定方法论，所有子 Agent 的 prompt 都无条件包含以下原则；它是自由编队的最低行为契约。'),
+            h('p', { className: 'mt3-note', style: { marginTop: 4 } }, '修改保存到本机插件状态，对所有会话生效；可随时「恢复默认」逐字还原最初的 8 条默认宪法。'),
             h('ul', { className: 'mt3-list', style: { marginTop: 10 } }, constitution.map((c, i) => h('li', { key: i }, c)))
           ),
           h('div', { className: 'mt3-card' },
             h('h2', null, '方法论库（Playbooks）'),
             h('p', { className: 'mt3-sub' }, '主 Agent 根据目标自动匹配；未命中时自由编队。也可手动选用或生成角色卡查看注入内容。'),
-            h('div', { className: 'mt3-pills', style: { marginTop: 12 } }, playbooks.map((pb) =>
-              h('button', { key: pb.id, className: 'mt3-pill ' + (currentPb && currentPb.id === pb.id ? 'on' : ''), onClick: () => setPbId(pb.id) },
-                pb.name + (pb.builtin ? '' : ' · 自定义')
+            h('div', { className: 'pb-tabs', role: 'tablist', style: { marginTop: 12 } }, playbooks.map((pb) => {
+              const on = !!(currentPb && currentPb.id === pb.id)
+              return h('button', {
+                key: pb.id, type: 'button', role: 'tab', 'aria-selected': on,
+                className: 'pb-tab' + (on ? ' on' : ''),
+                'data-icon': pb.icon || '🧩',
+                title: pb.description || pb.name,
+                onClick: () => setPbId(pb.id)
+              },
+                h('span', null, pb.name),
+                h('span', { className: 'pb-tab-n', title: '推荐角色数', 'data-n': (pb.roles || []).length }),
+                !pb.builtin && h('span', { className: 'pb-tab-flag', 'data-flag': '自定义' })
               )
-            )),
-            currentPb && h('div', null,
-              h('div', { className: 'mt3-bar', style: { justifyContent: 'space-between' } },
-                h('h3', { style: { fontSize: 15 } }, currentPb.name),
-                h('div', { className: 'mt3-bar' },
-                  h('button', { className: 'mt3-btn sm ghost', onClick: () => openRoleCard(currentPb, currentPb.roles[0] && currentPb.roles[0].name) }, '预览角色卡'),
-                  h('button', { className: 'mt3-btn sm primary', disabled: busy, onClick: () => { setChosenPb(currentPb.id); openNewTeam(currentPb.id) } }, '选用此方法论')
-                )
-              ),
-              h('p', { className: 'mt3-sub', style: { margin: '6px 0 12px' } }, currentPb.description),
-              h('div', { className: 'mt3-chips', style: { marginBottom: 12 } },
-                (currentPb.keywords || []).slice(0, 12).map((k) => h('span', { key: k, className: 'mt3-tag' }, k))
-              ),
-              h('div', { className: 'mt3-grid' },
-                h('div', null,
-                  h('h3', null, '领域原则'),
-                  h('ul', { className: 'mt3-list' }, (currentPb.principles || []).map((x, i) => h('li', { key: i }, x))),
-                  h('h3', { style: { marginTop: 14 } }, '验收清单'),
-                  h('ul', { className: 'mt3-list' }, (currentPb.checklist || []).map((x, i) => h('li', { key: i }, x)))
+            })),
+            currentPb && (() => { const pb = currentPb
+              const roles = pb.roles || []
+              const principles = pb.principles || []
+              const checklist = (pb.checklist && pb.checklist.length)
+                ? pb.checklist
+                : roles.map((r) => (r.doD || []).join('；')).filter(Boolean)
+              const standards = (pb.standards && pb.standards.length) ? pb.standards : ['通用工作宪法']
+              const asList = (v, sep) => Array.isArray(v) ? v.join(sep) : (v ? String(v) : '')
+              const pbTierClass = (tier) => tier === 'strong' ? 'purple' : (tier === 'economy' ? 'green' : 'blue')
+              return h('div', { className: 'pb-detail', role: 'tabpanel', 'aria-label': pb.name + ' 详情' },
+                h('div', { className: 'pb-head' },
+                  h('div', { className: 'pb-icon', 'aria-hidden': 'true' }, pb.icon || '◈'),
+                  h('div', { className: 'pb-head-main' },
+                    h('h3', { className: 'pb-name' }, pb.name,
+                      h('span', { className: 'mtp-pill ' + (pb.builtin ? 'gray' : 'purple') }, pb.builtin ? '内置' : '自定义')
+                    ),
+                    pb.description && h('div', { className: 'pb-route' }, pb.description.split('→').map((s, i, arr) =>
+                      i === 0 ? s : [h('span', { className: 'pb-arrow', 'aria-hidden': 'true' }, '→'), s]
+                    ))
+                  ),
+                  h('div', { className: 'pb-actions' },
+                    !pb.builtin && h('button', {
+                      className: 'mt3-btn sm pb-del', disabled: busy,
+                      onClick: () => api('delete_playbook', { id: pb.id }).then(() => setPbId('software-engineering'))
+                    }, '删除此自定义方法论'),
+                    h('button', {
+                      className: 'mt3-btn sm ghost',
+                      onClick: () => openRoleCard(pb, roles[0] && roles[0].name)
+                    }, '预览角色卡'),
+                    h('button', {
+                      className: 'mt3-btn sm primary', disabled: busy,
+                      onClick: () => { setChosenPb(currentPb.id); openNewTeam(currentPb.id) }
+                    }, '选用此方法论')
+                  )
                 ),
-                h('div', null,
-                  h('h3', null, '角色分工与模型档位'),
-                  (currentPb.roles || []).map((r) =>
-                    h('div', { className: 'mt3-roleline', key: r.name },
-                      h('div', { className: 'mt3-bar' },
-                        h('b', null, r.role),
-                        h('span', { className: 'mt3-tag violet' }, TIER_LABEL[r.tier] || r.tier),
-                        h('button', { className: 'mt3-btn sm ghost', style: { marginLeft: 'auto' }, onClick: () => openRoleCard(currentPb, r.name) }, '角色卡')
+                h('p', { className: 'pb-desc' }, pb.description || ''),
+                h('div', { className: 'pb-kw' }, (pb.keywords || []).slice(0, 12).map((k) =>
+                  h('span', { key: k, className: 'tag' }, k)
+                )),
+                h('div', { className: 'pb-grid' },
+                  h('div', { className: 'pb-side' },
+                    h('section', { className: 'pb-box', 'data-pb': 'principles' },
+                      h('div', { className: 'pb-box-h' },
+                        h('span', { className: 'pb-box-ic', 'aria-hidden': 'true' }, '◆'), '领域原则',
+                        h('span', { className: 'pb-count' }, principles.length + ' 条')
                       ),
-                      h('p', { className: 'mt3-note' }, (r.responsibilities || []).join('；')),
-                      r.deliverables && r.deliverables.length && h('p', { className: 'mt3-note' }, '交付：' + r.deliverables.join(' / ')),
-                      r.doD && r.doD.length && h('p', { className: 'mt3-note' }, 'DoD：' + r.doD.join('；'))
+                      h('ol', { className: 'pb-list pb-num' }, principles.length
+                        ? principles.map((x, i) => h('li', { key: i }, x))
+                        : h('li', null, '遵循通用工作宪法。'))
+                    ),
+                    h('section', { className: 'pb-box', 'data-pb': 'checklist' },
+                      h('div', { className: 'pb-box-h' },
+                        h('span', { className: 'pb-box-ic blue', 'aria-hidden': 'true' }, '✓'), '验收清单',
+                        h('span', { className: 'pb-count' }, checklist.length + ' 项')
+                      ),
+                      h('ul', { className: 'pb-list pb-check' }, checklist.length
+                        ? checklist.map((x, i) => h('li', { key: i }, x))
+                        : h('li', null, '交付物经主 Agent 验收通过。'))
+                    ),
+                    h('section', { className: 'pb-box', 'data-pb': 'standards' },
+                      h('div', { className: 'pb-box-h' },
+                        h('span', { className: 'pb-box-ic amber', 'aria-hidden': 'true' }, '§'), '适用标准',
+                        h('span', { className: 'pb-count' }, standards.length + ' 条')
+                      ),
+                      h('div', { className: 'pb-std' }, standards.map((s, i) =>
+                        h('span', { key: i, className: 'tag' }, s)
+                      ))
                     )
+                  ),
+                  h('div', { className: 'pb-roles' },
+                    h('div', { className: 'pb-col-h' }, '角色分工与模型档位',
+                      h('span', { className: 'pb-count' }, roles.length + ' 个角色')
+                    ),
+                    roles.map((r, ri) => h('article', { key: r.name, className: 'pb-role', 'data-pb-role': ri },
+                      h('div', { className: 'pb-role-top' },
+                        h('b', { className: 'pb-role-name' }, r.role || r.name),
+                        h('span', { className: 'pb-role-id' }, r.name),
+                        h('span', { className: 'mtp-pill ' + pbTierClass(r.tier) }, (TIER_LABEL[r.tier] || r.tier || '标准') + '档'),
+                        h('button', {
+                          type: 'button', className: 'pb-role-btn',
+                          title: '查看 ' + r.name + ' 的角色卡',
+                          onClick: () => openRoleCard(pb, r.name)
+                        }, '角色卡 →')
+                      ),
+                      h('div', { className: 'pb-role-rows' },
+                        h('div', { className: 'pb-row' },
+                          h('span', { className: 'pb-row-k k-duty' }, '职责'),
+                          h('span', { className: 'pb-row-v' }, asList(r.responsibilities, '；') || (r.role || ''))
+                        ),
+                        h('div', { className: 'pb-row' },
+                          h('span', { className: 'pb-row-k k-deliv' }, '交付'),
+                          h('span', { className: 'pb-row-v' }, asList(r.deliverables, ' / ') || '按职责提交可验收产出')
+                        ),
+                        h('div', { className: 'pb-row' },
+                          h('span', { className: 'pb-row-k k-dod' }, 'DoD'),
+                          h('span', { className: 'pb-row-v' }, asList(r.doD, '；') || '交付物经主 Agent 验收通过')
+                        )
+                      )
+                    ))
                   )
                 )
-              ),
-              !currentPb.builtin && h('button', { className: 'mt3-btn sm danger', style: { marginTop: 10 }, disabled: busy, onClick: () => api('delete_playbook', { id: currentPb.id }).then(() => setPbId('software-engineering')) }, '删除此自定义方法论')
-            )
+              )
+            })()
           ),
           h('div', { className: 'mt3-card' },
             h('h2', null, '新建自定义方法论'),
@@ -1912,6 +2199,50 @@ window.__ModuleLoader__.load({
         )
       }
 
+      function renderConstitutionEditor () {
+        const draft = constitutionDraft == null ? '' : constitutionDraft
+        const count = draft.split(/\r?\n/).map((s) => s.trim()).filter(Boolean).length
+        return h('div', { className: 'mtp-modal-mask', 'data-role': 'constitution-editor-mask', onClick: closeConstitutionEditor },
+          h('div', { className: 'mtp-modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': '编辑通用工作宪法', 'data-role': 'constitution-editor', onClick: (e) => e.stopPropagation() },
+            h('h3', null, '编辑通用工作宪法'),
+            h('p', { className: 'desc' }, '每行一条，格式：标题：描述；1–24 条，每条不超过 300 字。保存后立即作用于通用宪法列表、角色卡预览与所有会话的提示词；可随时「恢复默认」逐字还原最初的 8 条。'),
+            constitutionError && h('div', { className: 'mt3-err mtp-modal-err', role: 'alert', 'data-role': 'constitution-error' }, constitutionError),
+            h('div', { className: 'mtp-field' },
+              h('label', { htmlFor: 'mt3-constitution-input' }, '宪法条目（每行一条）'),
+              h('textarea', {
+                id: 'mt3-constitution-input', 'data-role': 'constitution-input', className: 'mt3-textarea', rows: 12,
+                style: { minHeight: 220, lineHeight: 1.7, fontFamily: 'inherit' },
+                value: draft, disabled: constitutionBusy,
+                placeholder: '先读后改：改前先读现状与约定，不凭猜测覆盖。\n最小变更：只做范围内必要改动，不擅自扩大或引入无关依赖。',
+                onChange: (e) => {
+                  setConstitutionDraft(e.target.value)
+                  if (constitutionError) setConstitutionError('')
+                }
+              }),
+              h('div', { className: 'mtp-hint', 'data-role': 'constitution-count' }, `当前 ${count} 条（1–24 条，每条不超过 300 字）`)
+            ),
+            h('div', { className: 'mtp-modal-foot' },
+              h('button', { id: 'mt3-constitution-cancel', className: 'mt3-btn', disabled: constitutionBusy, onClick: closeConstitutionEditor }, '取消'),
+              h('button', { id: 'mt3-constitution-save', className: 'mt3-btn primary', disabled: constitutionBusy, onClick: saveConstitution }, constitutionBusy ? '保存中…' : '保存宪法')
+            )
+          )
+        )
+      }
+
+      function renderConstitutionResetModal () {
+        return h('div', { className: 'mtp-modal-mask', 'data-role': 'constitution-reset-mask', onClick: closeConstitutionReset },
+          h('div', { className: 'mtp-modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': '恢复默认通用工作宪法', 'data-role': 'constitution-reset-modal', onClick: (e) => e.stopPropagation() },
+            h('h3', null, '恢复默认通用工作宪法？'),
+            h('p', { className: 'desc' }, '将把通用工作宪法逐字还原为最初的 8 条默认内容，当前自定义的内容会被覆盖，且无法撤销。'),
+            constitutionResetError && h('div', { className: 'mt3-err mtp-modal-err', role: 'alert', 'data-role': 'constitution-reset-error' }, constitutionResetError),
+            h('div', { className: 'mtp-modal-foot' },
+              h('button', { id: 'mt3-constitution-reset-cancel', className: 'mt3-btn', disabled: constitutionBusy, onClick: closeConstitutionReset }, '取消'),
+              h('button', { id: 'mt3-constitution-reset-confirm', className: 'mt3-btn danger', disabled: constitutionBusy, onClick: confirmConstitutionReset }, constitutionBusy ? '恢复中…' : '恢复默认')
+            )
+          )
+        )
+      }
+
       return h('div', { className: 'mt3-wrap' },
         h('div', { className: 'mtp-top' },
           h('div', { className: 'mtp-brand' },
@@ -1959,7 +2290,9 @@ window.__ModuleLoader__.load({
         newTeamOpen && renderNewTeamModal(),
         policyOpen && renderPolicyModal(),
         reportRun && renderReportModal(),
-        agentModal && renderAgentModal()
+        agentModal && renderAgentModal(),
+        constitutionDraft != null && renderConstitutionEditor(),
+        constitutionResetOpen && renderConstitutionResetModal()
       )
     }
 

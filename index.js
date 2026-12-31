@@ -74,6 +74,36 @@ const CONSTITUTION = [
   '遵循平台原生能力：复用 subagent、共享任务板与投影，不重复造调度器。'
 ]
 
+/** 通用工作宪法可编辑约束：至少 1 条、最多 24 条、单条 ≤300 字、格式「标题：描述」。 */
+const CONSTITUTION_MAX_ITEMS = 24
+const CONSTITUTION_MAX_LENGTH = 300
+
+/** 校验并归一化通用工作宪法输入：返回 { ok: true, list } 或 { ok: false, message }（纯函数，不读写 state）。 */
+function validateConstitutionInput (raw) {
+  if (!Array.isArray(raw)) return { ok: false, message: '通用工作宪法需为字符串数组（格式：标题：描述）。' }
+  if (raw.length < 1) return { ok: false, message: '至少保留 1 条宪法条目' }
+  if (raw.length > CONSTITUTION_MAX_ITEMS) return { ok: false, message: `通用工作宪法最多 ${CONSTITUTION_MAX_ITEMS} 条` }
+  const list = []
+  for (let i = 0; i < raw.length; i++) {
+    const n = i + 1
+    const value = raw[i]
+    if (typeof value !== 'string') return { ok: false, message: `第 ${n} 条不能为空` }
+    const text = value.trim()
+    if (!text) return { ok: false, message: `第 ${n} 条不能为空` }
+    const colon = text.search(/[：:]/)
+    const title = colon >= 0 ? text.slice(0, colon).trim() : ''
+    if (!title) return { ok: false, message: `第 ${n} 条缺少标题（格式：标题：描述）` }
+    if (text.length > CONSTITUTION_MAX_LENGTH) return { ok: false, message: `第 ${n} 条超过 ${CONSTITUTION_MAX_LENGTH} 字上限` }
+    list.push(text)
+  }
+  return { ok: true, list }
+}
+
+/** 当前宪法是否与默认基线不同（JSON 深比较；默认 CONSTITUTION 常量始终只读）。 */
+function constitutionModifiedOf (list) {
+  return !Array.isArray(list) || list.length !== CONSTITUTION.length || list.some((x, i) => x !== CONSTITUTION[i])
+}
+
 const TIER_DEFAULT = {
   strong: 'deepseek-reasoner · high',
   standard: 'deepseek-chat · medium',
@@ -343,7 +373,10 @@ function clip (value, max) {
   return String(value ?? '').trim().slice(0, max)
 }
 
-/** v3.11 多会话归属：所有 sessionId 入口与比较共用同一规范化（去首尾空白、截断 120）。 */
+/** v3.11 多会话归属：所有 sessionId 入口与比较共用同一规范化（去首尾空白、截断 120）。
+ * 旧 state 的 run 可能不带 sessionId；只有无 sourceSessionId 的遗留 run 才允许跨会话回落，
+ * 来源会话明确时绝不能借当前全局 currentRunId 读取他人的 roster。
+ */
 function normalizeSessionId (value) {
   return clip(value, 120)
 }
@@ -995,7 +1028,10 @@ function isRootAgentCall (ctx, agent) {
   if (!subagents || typeof subagents.rootOf !== 'function') return false
   try {
     const root = subagents.rootOf(agent)
-    return !!root && root === agent
+    if (!root) return false
+    if (root === agent) return true
+    if (typeof agent.id === 'string' && typeof root.id === 'string' && agent.id === root.id) return true
+    return false
   } catch {
     return false
   }
@@ -1032,8 +1068,18 @@ function execDelegationScope (ctx, exec) {
   const rootKey = rootObjectKey(ctx, agent)
   let rawSessionId = ''
   try { rawSessionId = agent?.session?.id ?? agent?.sessionId ?? exec?.sessionId ?? '' } catch { rawSessionId = '' }
+  let rootAgent = agent
+  try {
+    const subagents = ctx?.get?.('subagents')
+    if (subagents && typeof subagents.rootOf === 'function') rootAgent = subagents.rootOf(agent) || agent
+  } catch { rootAgent = agent }
+  if (!rawSessionId) {
+    try {
+      rawSessionId = rootAgent?.session?.id ?? rootAgent?.sessionId ?? exec?.agent?.session?.id ?? '' } catch { rawSessionId = '' }
+  }
   let sessionId = normalizeSessionId(rawSessionId)
   if (!sessionId) sessionId = normalizeSessionId(rootKey) || rootKey
+  if (!sessionId && agent && typeof agent === 'object' && agent.id) sessionId = normalizeSessionId(agent.id) || sessionId
   let turnId = ''
   const candidates = [
     exec?.turnId,
@@ -1053,11 +1099,27 @@ function execDelegationScope (ctx, exec) {
 
 function pruneDelegationReadiness (now = Date.now()) {
   for (const [key, rec] of delegationReadiness) {
-    const run = Array.isArray(state?.runs) ? state.runs.find((r) => r.id === rec.runId) : null
-    if (!rec || !run || run.status !== 'running' || (now - rec.startedAt) > DELEGATION_READINESS_TTL_MS) {
+    const run = Array.isArray(state?.runs) ? state.runs.find((r) => r && r.id === rec.runId) : null
+    if (!rec || !run || run.status !== 'running' ||
+      (normalizeSessionId(run.sessionId) && normalizeSessionId(run.sessionId) !== normalizeSessionId(rec.sessionId)) ||
+      (now - rec.startedAt) > DELEGATION_READINESS_TTL_MS) {
       delegationReadiness.delete(key)
     }
   }
+}
+
+/** readiness 不能只靠 root+session 字面匹配；必须确认 runId 指向的运行仍属于该会话。 */
+function readinessRunForSession (rec, scope) {
+  if (!rec || !rec.runId || !scope) return null
+  const run = Array.isArray(state?.runs) ? state.runs.find((r) => r && r.id === rec.runId) : null
+  if (!run || run.status !== 'running') return null
+  if (normalizeSessionId(rec.sessionId) !== normalizeSessionId(scope.sessionId)) return null
+  // 新 run 必须显式属于本 session；只有历史持久化的无 sessionId run 才兼容空值。
+  // 注意不能反向用 runBelongsToSession(run, '')（空 session 恒 true）放行。
+  const runSession = normalizeSessionId(run.sessionId)
+  if (runSession && runSession !== normalizeSessionId(scope.sessionId)) return null
+  if (!runSession && rec.sessionId && rec.legacyUnscoped !== true) return null
+  return run
 }
 
 function readinessForExec (ctx, exec) {
@@ -1067,6 +1129,7 @@ function readinessForExec (ctx, exec) {
   if (!rec) return { scope, rec: null, turnMismatch: false }
   if (rec.rootKey !== scope.rootKey) return { scope, rec: null, turnMismatch: false }
   if (normalizeSessionId(rec.sessionId) !== normalizeSessionId(scope.sessionId)) return { scope, rec: null, turnMismatch: false }
+  if (!readinessRunForSession(rec, scope)) return { scope, rec: null, turnMismatch: false }
   if (rec.turnId && scope.turnId && rec.turnId !== scope.turnId) {
     return { scope, rec: null, turnMismatch: true }
   }
@@ -1077,6 +1140,8 @@ function recordDelegationStart (ctx, exec, runId) {
   if (!runId) return null
   pruneDelegationReadiness()
   const scope = execDelegationScope(ctx, exec)
+  const run = Array.isArray(state?.runs) ? state.runs.find((r) => r && r.id === runId) : null
+  if (!run || run.status !== 'running' || normalizeSessionId(run.sessionId) !== normalizeSessionId(scope.sessionId)) return null
   const callId = typeof exec?.callId === 'string' ? exec.callId : ''
   const callRec = callId ? delegationScheduling.callTurns.get(callId) : null
   const trackedTurn = scope.turnId || (callRec && callRec.sessionId === scope.sessionId ? callRec.turn : '') || delegationScheduling.activeTurnBySession.get(scope.sessionId) || null
@@ -1084,11 +1149,14 @@ function recordDelegationStart (ctx, exec, runId) {
     key: scope.key,
     rootKey: scope.rootKey,
     sessionId: scope.sessionId,
+    legacyUnscoped: !normalizeSessionId(run.sessionId),
     turnId: trackedTurn ? String(trackedTurn) : scope.turnId,
     runId,
     startedAt: Date.now(),
     children: []
   }
+  // start_run 只能把当前会话/当前 turn 的 readiness 指向该会话自己的运行。
+  if (run.sessionId && normalizeSessionId(run.sessionId) !== normalizeSessionId(scope.sessionId)) return null
   delegationReadiness.set(scope.key, rec)
   if (trackedTurn) markTurnReadyForExec(ctx, exec, runId)
   return rec
@@ -1114,6 +1182,208 @@ function delegationReadinessSnapshot () {
 }
 
 /**
+ * 任务板自动镜像（v3.11）：以宿主共享任务板（ctx.agentTeams.listTasks）为唯一事实来源，
+ * 把 TeamTaskView 归一化为面板任务条目写回 run.tasks；仅在内容变化时 commit。
+ */
+const TEAM_TASK_TOOL_PATTERN = /^team_task_/
+const TASK_COMPARE_FIELDS = ['id', 'title', 'status', 'owner', 'model', 'dep', 'scope']
+
+/** 宿主任务状态（pending|in_progress|completed|deleted）与面板状态（pending|waiting|running|done）互转。 */
+function mapTeamTaskStatus (raw) {
+  const s = String(raw ?? '').trim().toLowerCase().replace(/[\s-]+/g, '_')
+  if (s === 'in_progress' || s === 'running') return 'running'
+  if (s === 'completed' || s === 'done') return 'done'
+  if (s === 'deleted') return 'deleted'
+  if (s === 'waiting') return 'waiting'
+  return 'pending'
+}
+
+function taskJoinList (value) {
+  if (Array.isArray(value)) {
+    return value
+      .map((x) => (x && typeof x === 'object' ? (x.id ?? x.name ?? '') : x))
+      .filter((x) => x !== '' && x != null)
+      .join(',')
+  }
+  if (typeof value === 'string') return value
+  return ''
+}
+
+function taskOwnerOf (raw) {
+  for (const c of [raw.owner, raw.ownerName, raw.ownerId]) {
+    if (typeof c === 'string' && c.trim()) return c.trim()
+    if (c && typeof c === 'object') {
+      const n = c.name ?? c.id
+      if (typeof n === 'string' && n.trim()) return n.trim()
+    }
+  }
+  return ''
+}
+
+/** 纯函数：把宿主任务板（TeamTaskView[]）映射为面板任务条目；deleted 跳过，上限 80，保留既有 model。 */
+function boardToPanelTasks (board, prevById, agents) {
+  const prevGet = (id) => {
+    if (!prevById) return null
+    if (typeof prevById.get === 'function') return prevById.get(id) || null
+    return prevById[id] || null
+  }
+  const modelByOwner = new Map()
+  if (Array.isArray(agents)) {
+    for (const a of agents) {
+      if (a && typeof a.name === 'string' && typeof a.model === 'string' && a.model && !modelByOwner.has(a.name)) {
+        modelByOwner.set(a.name, a.model)
+      }
+    }
+  }
+  const out = []
+  const seen = new Set()
+  if (!Array.isArray(board)) return out
+  for (const raw of board) {
+    if (!raw || typeof raw !== 'object') continue
+    const id = clip(raw.id, 60)
+    if (!id || seen.has(id)) continue
+    const status = mapTeamTaskStatus(raw.status)
+    if (status === 'deleted') continue
+    seen.add(id)
+    const prev = prevGet(id)
+    const owner = clip(taskOwnerOf(raw), LIMITS.memberName)
+    const model = clip(raw.model || prev?.model || (owner ? modelByOwner.get(owner) : '') || '', 120)
+    out.push({
+      id,
+      title: clip(raw.subject || raw.title, LIMITS.task),
+      status,
+      owner,
+      model,
+      dep: clip(taskJoinList(raw.blockedBy ?? raw.blocked_by ?? raw.dep), 120),
+      scope: clip(taskJoinList(raw.writeScopes ?? raw.write_scopes ?? raw.scope), 160)
+    })
+    if (out.length >= 80) break
+  }
+  return out
+}
+
+/** 比较两份任务列表的展示字段是否等价（避免 GET /state 轮询时无谓写盘）。 */
+function tasksEqual (a, b) {
+  const listA = Array.isArray(a) ? a : []
+  const listB = Array.isArray(b) ? b : []
+  if (listA.length !== listB.length) return false
+  for (let i = 0; i < listA.length; i++) {
+    const x = listA[i] && typeof listA[i] === 'object' ? listA[i] : {}
+    const y = listB[i] && typeof listB[i] === 'object' ? listB[i] : {}
+    for (const f of TASK_COMPARE_FIELDS) {
+      if (String(x[f] ?? '') !== String(y[f] ?? '')) return false
+    }
+  }
+  return true
+}
+
+/** 从宿主任务板镜像单个运行的 tasks；仅当内容变化时 commit，返回是否写入。 */
+function mirrorRunTasksFromBoard (ctx, root, run) {
+  if (!ctx || typeof ctx.get !== 'function' || !root || !run || !run.id) return false
+  let svc = null
+  try { svc = ctx.get('agentTeams') } catch { svc = null }
+  if (!svc || typeof svc.listTasks !== 'function') return false
+  let board
+  try {
+    if (typeof svc.isEnabled === 'function' && !svc.isEnabled(root)) return false
+    board = svc.listTasks(root)
+  } catch { return false }
+  if (!Array.isArray(board)) return false
+  const target = Array.isArray(state.runs) ? state.runs.find((r) => r.id === run.id) : null
+  if (!target) return false
+  const prevById = new Map((Array.isArray(target.tasks) ? target.tasks : []).map((t) => [t && t.id, t]))
+  const tasks = boardToPanelTasks(board, prevById, target.agents)
+  // 保守防误清空（R1）：宿主任务板为空（或全部为 deleted）时不覆盖已有任务——
+  // 手工 sync_tasks / report_task 只写插件 state 不写宿主任务板，空任务板不代表任务被删光。
+  if (tasks.length === 0 && Array.isArray(target.tasks) && target.tasks.length > 0) return false
+  if (tasksEqual(target.tasks, tasks)) return false
+  target.tasks = tasks
+  target.updatedAt = stamp()
+  const next = commit({ ...state, runs: state.runs.map((r) => r.id === target.id ? target : r) })
+  return !!next
+}
+
+/** tools/result 回调：team_task_* 工具成功后，把对应根 Agent 的任务板镜像到其绑定的运行。 */
+function mirrorTasksOnToolResult (ctx, exec, result) {
+  if (!ctx || !exec || typeof exec !== 'object') return false
+  const tool = String(exec.name ?? '').trim()
+  if (!TEAM_TASK_TOOL_PATTERN.test(tool)) return false
+  if (!result || typeof result !== 'object' || result.isError === true) return false
+  const agent = exec.agent
+  if (!agent || typeof agent !== 'object') return false
+  let root = agent
+  try {
+    const subagents = ctx.get('subagents')
+    if (subagents && typeof subagents.rootOf === 'function') root = subagents.rootOf(agent) || agent
+  } catch { root = agent }
+  const rootKey = rootObjectKey(ctx, root)
+  try { pruneDelegationReadiness() } catch { /* non-fatal */ }
+  let target = null
+  for (const rec of delegationReadiness.values()) {
+    if (!rec || rec.rootKey !== rootKey) continue
+    const run = Array.isArray(state.runs) ? state.runs.find((r) => r.id === rec.runId && r.status === 'running') : null
+    if (!run) continue
+    if (!target || (rec.startedAt || 0) > (target.startedAt || 0)) target = { run, startedAt: rec.startedAt || 0 }
+  }
+  if (target) return mirrorRunTasksFromBoard(ctx, root, target.run)
+  const cur = currentRun()
+  if (!cur) return false
+  for (const rec of delegationReadiness.values()) {
+    if (rec && rec.runId === cur.id && rec.rootKey !== rootKey) return false
+  }
+  return mirrorRunTasksFromBoard(ctx, root, cur)
+}
+
+function iterateAgentList (list) {
+  if (!list) return []
+  if (Array.isArray(list)) return list
+  if (typeof list.values === 'function') { try { return [...list.values()] } catch { /* fallthrough */ } }
+  if (typeof list[Symbol.iterator] === 'function') { try { return [...list] } catch { /* fallthrough */ } }
+  if (typeof list === 'object') { try { return Object.values(list) } catch { return [] } }
+  return []
+}
+
+/** GET /state 前的轻量校正：按 delegationReadiness 的 rootKey↔runId 绑定，从存活根 Agent 的实时任务板拉取。 */
+function pullLiveBoardTasks (ctx = pluginCtx) {
+  if (!ctx || typeof ctx.get !== 'function') return 0
+  try { pruneDelegationReadiness() } catch { return 0 }
+  let svc = null
+  try { svc = ctx.get('agentTeams') } catch { svc = null }
+  if (!svc || typeof svc.listTasks !== 'function') return 0
+  const roots = new Map()
+  try {
+    const subagents = ctx.get('subagents')
+    const agentsSvc = ctx.get('agents')
+    const list = agentsSvc && typeof agentsSvc.list === 'function' ? agentsSvc.list() : null
+    for (const agent of iterateAgentList(list)) {
+      if (!agent || typeof agent !== 'object') continue
+      let root = agent
+      try {
+        if (subagents && typeof subagents.rootOf === 'function') root = subagents.rootOf(agent) || agent
+      } catch { root = agent }
+      const key = rootObjectKey(ctx, root)
+      if (key && !roots.has(key)) roots.set(key, root)
+    }
+  } catch { /* agents service unavailable */ }
+  let changed = 0
+  for (const rec of [...delegationReadiness.values()]) {
+    try {
+      if (!rec) continue
+      const run = Array.isArray(state.runs) ? state.runs.find((r) => r.id === rec.runId && r.status === 'running') : null
+      if (!run) continue
+      // 任务板镜像同样必须验证 readiness 的来源会话与 run.sessionId，不能把其他会话的 live board 写入本 run。
+      if (!runBelongsToSession(run, rec.sessionId)) continue
+      if (normalizeSessionId(run.sessionId) && normalizeSessionId(run.sessionId) !== normalizeSessionId(rec.sessionId)) continue
+      const root = roots.get(rec.rootKey)
+      if (!root) continue
+      if (typeof svc.isEnabled === 'function' && !svc.isEnabled(root)) continue
+      if (mirrorRunTasksFromBoard(ctx, root, run)) changed += 1
+    } catch { /* skip this record */ }
+  }
+  return changed
+}
+
+/**
  * 429 感知调度状态（v3.9）：观察 subagent / spawn / send 类工具的最终结果，
  * 失败且命中 429/限流时记录冷却（按 Agent 名），并在冷却期内拦截对同一失败 Agent 的重复唤醒。
  */
@@ -1124,6 +1394,7 @@ const delegationScheduling = {
   lastRateLimitAt: 0,
   // v3.11 事件驱动调度状态
   active: new Map(), // childId -> { key, childId, runId, provider, model, routeKey, workbuddy, name, startedAt }
+  pendingSlots: new Map(), // callId -> { callId, sessionId, startedAt, expiresAt } 尚未收到 subagent/start 的并发预约
   activeEventsSeen: false,
   directory: new Map(), // childId -> { childId, name, provider, model, routeKey, boundAt }
   pendingSpawns: new Map(), // callId -> { callId, parentSessionId, name, provider, model, at }
@@ -1325,7 +1596,7 @@ function handleSubagentStart (ctx, info) {
     const childId = String(data.id ?? data.childId ?? data.childKey ?? data.key ?? data.agentId ?? '').trim()
     const runTag = String(data.runId ?? data.rootRunId ?? '').trim()
     if (!childId && !runTag) return false
-    const parentSessionId = String(data.parentSessionId ?? data.parentSession ?? '').trim()
+    const parentSessionId = normalizeSessionId(data.parentSessionId ?? data.parentSession ?? '')
     let provider = String(data.provider ?? data.providerId ?? data.route?.provider ?? data.model?.provider ?? '').trim()
     let model = String(data.model ?? data.modelId ?? data.route?.model ?? data.model?.id ?? '').trim()
     if (typeof data.model === 'object' && data.model !== null) model = String(data.model.id ?? data.model.model ?? data.model.modelId ?? '').trim()
@@ -1336,10 +1607,10 @@ function handleSubagentStart (ctx, info) {
     let memberName = String(data.name ?? data.agentName ?? '').trim()
     let matched = null
     const entries = [...delegationScheduling.pendingSpawns.values()]
-      .filter((p) => p && (!parentSessionId || !p.parentSessionId || p.parentSessionId === parentSessionId))
-      .sort((a, b) => (a.at || 0) - (b.at || 0))
+      .filter((p) => p && parentSessionId && p.parentSessionId === parentSessionId)
+      .sort((a, b) => (b.at || 0) - (a.at || 0))
     if (entries.length) {
-      matched = (memberName && entries.find((p) => p.name === memberName)) || entries[0]
+      matched = memberName ? entries.find((p) => p.name === memberName) || null : entries[0] || null
       if (matched) {
         delegationScheduling.pendingSpawns.delete(matched.callId)
         if (!memberName && matched.name) memberName = matched.name
@@ -1349,6 +1620,7 @@ function handleSubagentStart (ctx, info) {
     }
     const route = normalizeModelRoute({ provider, model }) || null
     const key = childId || runTag
+    const consumed = consumeSubagentSlot(matched?.callId || childId, runTag, Date.now(), parentSessionId)
     const rec = {
       key,
       childId,
@@ -1359,8 +1631,12 @@ function handleSubagentStart (ctx, info) {
       model: route?.model || '',
       routeKey: route ? routeKeyOf(route) : '',
       workbuddy: route ? route.workbuddy : false,
-      startedAt: Date.now()
+      startedAt: Date.now(),
+      lastSeenAt: Date.now(),
+      expiresAt: Date.now() + SUBAGENT_ACTIVE_TTL_MS,
+      reserved: consumed
     }
+    pruneScheduleState()
     delegationScheduling.active.set(key, rec)
     delegationScheduling.activeEventsSeen = true
     if (childId) {
@@ -1395,9 +1671,93 @@ function handleSubagentEnd (ctx, info) {
         removed = true
       }
     }
+    for (const [k, rec] of [...delegationScheduling.pendingSlots]) {
+      if (!rec) continue
+      if (childId && (k === childId || rec.callId === childId)) {
+        delegationScheduling.pendingSlots.delete(k)
+      }
+    }
     return removed
   } catch { return false }
 }
+
+/** 并发门禁需要同时计入运行中的 child 与尚未收到 subagent/start 的预约；
+ * 预约由同一 callId 的预执行钩子创建，并从待配对 spawn 中独立跟踪，避免一批并行调用同时看到 0 active。
+ * 找不到 child/event 时预约只保留有界 TTL，过期自动回收，不永久污染后续会话。
+ */
+/** active 只有在无任何存活信号、且超过 stale 阈值时才回收；live 宿主子 Agent 若可用则优先保留。 */
+const SUBAGENT_ACTIVE_TTL_MS = 30 * 60 * 1000
+const SUBAGENT_PENDING_TTL_MS = 2 * 60 * 1000
+const SUBAGENT_STALE_GRACE_MS = 60 * 1000
+
+function pruneSubagentPending (now = Date.now()) {
+  for (const [id, p] of [...delegationScheduling.pendingSlots]) {
+    if (!p || (p.expiresAt || 0) <= now) delegationScheduling.pendingSlots.delete(id)
+  }
+}
+
+function isSubagentStillLive (rec, ctx = pluginCtx) {
+  if (!rec) return false
+  try {
+    const svc = ctx && typeof ctx.get === 'function' ? ctx.get('subagents') : null
+    if (svc && typeof svc.list === 'function') {
+      for (const a of iterateAgentList(svc.list())) {
+        if (!a) continue
+        const id = String(a.id ?? a.childId ?? a.childKey ?? '').trim()
+        if (id && (id === rec.childId || id === rec.key)) return true
+      }
+    }
+  } catch { /* service unavailable: use event timestamps only */ }
+  return Number.isFinite(rec.lastSeenAt) && (Date.now() - rec.lastSeenAt) <= SUBAGENT_STALE_GRACE_MS
+}
+
+function pruneSubagentActive (now = Date.now(), ctx = pluginCtx) {
+  for (const [id, rec] of [...delegationScheduling.active]) {
+    if (!rec) {
+      delegationScheduling.active.delete(id)
+      continue
+    }
+    // subagent/end 缺失时，只有超过 TTL 且没有宿主存活/近期信号才回收；
+    // 仍存活的 child 不能因一次定时清理被误删。
+    const staleAt = rec.staleAt ?? (rec.expiresAt ? rec.expiresAt + SUBAGENT_STALE_GRACE_MS : rec.startedAt + SUBAGENT_ACTIVE_TTL_MS + SUBAGENT_STALE_GRACE_MS)
+    if (now > staleAt && !isSubagentStillLive(rec, ctx)) delegationScheduling.active.delete(id)
+  }
+  for (const [id, rec] of [...delegationScheduling.pendingSlots]) {
+    if (!rec || (rec.expiresAt || 0) <= now) delegationScheduling.pendingSlots.delete(id)
+  }
+}
+
+function reserveSubagentSlot (callId, scope, now = Date.now()) {
+  if (!callId) return null
+  pruneSubagentPending(now)
+  const existing = delegationScheduling.pendingSlots.get(callId) || null
+  if (existing && existing.expiresAt > now) return existing
+  const rec = { callId, sessionId: scope?.sessionId || '', startedAt: now, expiresAt: now + SUBAGENT_PENDING_TTL_MS }
+  delegationScheduling.pendingSlots.set(callId, rec)
+  trimMap(delegationScheduling.pendingSlots, 256)
+  return rec
+}
+
+function consumeSubagentSlot (childId, runTag, startedAt = Date.now(), parentSessionId = '') {
+  if (childId) {
+    const pending = delegationScheduling.pendingSlots.get(childId)
+    if (pending) {
+      delegationScheduling.pendingSlots.delete(childId)
+      return true
+    }
+  }
+  // 宿主通常在 subagent/start 才给出 childId，而预执行只有 callId；消费最早的一条同根/近期预约。
+  for (const [id, rec] of [...delegationScheduling.pendingSlots]) {
+    const sameRun = rec && runTag && rec.sessionId === runTag
+    const sameParent = rec && parentSessionId && rec.sessionId === parentSessionId
+    if (rec && (sameRun || sameParent || (!runTag && !parentSessionId && !rec.sessionId)) && rec.expiresAt > startedAt) {
+      delegationScheduling.pendingSlots.delete(id)
+      return true
+    }
+  }
+  return false
+}
+
 
 /** 解析子 Agent childId→成员名：以目录映射为准，映射缺失/冲突时不误伤具名成员。 */
 function resolveMemberForChild (childId, payloadName) {
@@ -1459,7 +1819,24 @@ function handleAgentRequestFinish (ctx, payload) {
     const now = Date.now()
     const agentName = member.name || ''
     const key = agentName ? rateLimitTargetKey(agentName) : (childId ? `child:${childId}` : '(unknown)')
-    const runId = currentRun()?.id || ''
+    const childActiveRec = childId ? delegationScheduling.active.get(childId) : null
+    const parentSession = normalizeSessionId(data.parentSessionId ?? data.parentSession ?? childActiveRec?.parentSessionId ?? '')
+    const byName = !childActiveRec && agentName && parentSession
+      ? [...delegationScheduling.active.values()].find((r) => r && r.name === agentName && normalizeSessionId(r.parentSessionId) === parentSession)
+      : null
+    const activeRec = childActiveRec || byName || null
+    let runId = activeRec?.runId || ''
+    if (!runId) {
+      const bySession = parentSession ? [...delegationReadiness.values()].find((r) => r && normalizeSessionId(r.sessionId) === parentSession) : null
+      runId = bySession?.runId || ''
+    }
+    if (!runId) {
+      for (const r of state?.runs || []) {
+        if (!r || r.status !== 'running') continue
+        if (agentName && Array.isArray(r.agents) && r.agents.some((a) => a && a.name === agentName)) { runId = r.id; break }
+      }
+    }
+    if (!runId) runId = currentRun()?.id || ''
     pruneScheduleState(now)
     delegationScheduling.lastFailure = { agent: agentName, childId, code, status, at: now }
     if (MODEL_FAILURE_CODE_QUOTA.test(code)) {
@@ -1546,8 +1923,34 @@ function clearContextExhaustedForRun (runId) {
   return removed
 }
 
+function clearSubagentStateForRun (runId) {
+  if (!runId) return
+  const run = Array.isArray(state?.runs) ? state.runs.find((r) => r && r.id === runId) : null
+  const sessionId = normalizeSessionId(run?.sessionId)
+  const legacyUnscoped = !sessionId
+  for (const [k, rec] of [...delegationScheduling.active]) {
+    if (!rec) continue
+    if (rec.runId && rec.runId === runId) {
+      delegationScheduling.active.delete(k)
+      continue
+    }
+    // 只有本次 run 明确拥有 sessionId 时才按 parentSessionId 清理；空 session 不能吞掉
+    // 其他会话/遗留 run 的 pending/active。
+    if ((sessionId && normalizeSessionId(rec.parentSessionId) === sessionId && (!rec.runId || rec.runId === runId)) ||
+      (legacyUnscoped && !rec.runId && !rec.parentSessionId)) {
+      delegationScheduling.active.delete(k)
+    }
+  }
+  for (const [k, rec] of [...delegationScheduling.pendingSlots]) {
+    if (!rec) continue
+    if ((sessionId && normalizeSessionId(rec.sessionId) === sessionId) ||
+      (legacyUnscoped && !rec.sessionId)) delegationScheduling.pendingSlots.delete(k)
+  }
+}
+
 function pruneScheduleState (now = Date.now()) {
   pruneRateLimitCooldowns(now)
+  pruneSubagentActive(now, pluginCtx)
   for (const [k, rc] of [...delegationScheduling.routeCooldowns]) {
     if (!rc || (rc.expiresAt ?? rc.retryAt) <= now) delegationScheduling.routeCooldowns.delete(k)
   }
@@ -1615,10 +2018,12 @@ function schedulingSnapshot (now = Date.now(), policy = state?.policy) {
   const contextExhausted = [...delegationScheduling.contextExhausted.values()]
   const quotaNotices = delegationScheduling.quotaNotices.map((q) => ({ ...q }))
   const activeSubagents = [...delegationScheduling.active.values()].map((a) => ({ ...a }))
+  const pendingSlots = [...delegationScheduling.pendingSlots.values()].map((p) => ({ ...p }))
   const lastRoute = delegationScheduling.lastRoute ? { ...delegationScheduling.lastRoute } : null
   const workbuddy = !!(lastRoute && lastRoute.workbuddy)
   const concurrencyLimit = workbuddy ? Math.min(baseConcurrency, WORKBUDDY_CONCURRENCY_CAP) : baseConcurrency
   const memberCooldownCount = active.length
+  const activeCount = activeSubagents.length + pendingSlots.length
   const effectiveConcurrency = Math.max(1, concurrencyLimit - Math.max(memberCooldownCount, routeCooldowns.length))
   const hints = []
   if (active.length) {
@@ -1631,16 +2036,22 @@ function schedulingSnapshot (now = Date.now(), policy = state?.policy) {
   if (quotaNotices.length) {
     hints.push(`额度提示：${quotaNotices.map((q) => q.agent || q.code).join('、')}（额度类错误不冷却成员；建议降低并发或调整档位）。`)
   }
-  if (activeSubagents.length > effectiveConcurrency) {
-    hints.push(`当前活动子 Agent ${activeSubagents.length} 个，超过建议并发 ${effectiveConcurrency}（${activeSubagents.length}/${effectiveConcurrency}）：请等待运行中的成员完成、复用空闲成员，或降低并发/减少同时创建的子 Agent。`)
+  if (activeCount > effectiveConcurrency) {
+    const pendingText = pendingSlots.length ? `（含待启动预约 ${pendingSlots.length} 个）` : ''
+    hints.push(`当前活动子 Agent ${activeCount} 个${pendingText}，超过建议并发 ${effectiveConcurrency}（${activeCount}/${effectiveConcurrency}）：请等待运行中的成员完成、复用空闲成员，或降低并发/减少同时创建的子 Agent。`)
+  }
+  if (activeCount > effectiveConcurrency && !hints.length) {
+    hints.push(`当前活动子 Agent ${activeCount} 个，超过并发上限 ${effectiveConcurrency}（${activeCount}/${effectiveConcurrency}）。`)
   }
   const hint = hints.join(' ')
   return {
     baseConcurrency,
     effectiveConcurrency,
     concurrencyLimit,
-    activeCount: activeSubagents.length,
+    activeCount,
     activeSubagents,
+    pendingCount: pendingSlots.length,
+    pendingSlots,
     activeTracking: delegationScheduling.activeEventsSeen,
     workbuddy,
     lastRoute,
@@ -1664,6 +2075,7 @@ function resetDelegationScheduling () {
   delegationScheduling.totalRateLimits = 0
   delegationScheduling.lastRateLimitAt = 0
   delegationScheduling.active.clear()
+  delegationScheduling.pendingSlots.clear()
   delegationScheduling.activeEventsSeen = false
   delegationScheduling.directory.clear()
   delegationScheduling.pendingSpawns.clear()
@@ -1756,19 +2168,32 @@ function routeDeferHint (cd, now, target) {
   return `新 subagent 已放行；但路由 ${route} 曾触发 429 冷却（约 ${waitSec} 秒后可重试），建议降低并发、调整档位或改派其他路由，不要重复唤醒失败成员 ${cd.agent || target || '(unknown)'}。`
 }
 
-/** v3.11 运行时并发门禁：仅在已收到 subagent/start 事件（活动计数已知）时生效；事件缺失 fail-open。 */
+/** v3.11 运行时并发门禁：优先使用 pendingSlots 预约；仅有事件流确认过的活动数才限制，
+ * 事件完全缺失时保持 fail-open，避免未知宿主状态误拦普通调用。
+ */
 function concurrencyDecision (exec, ctx) {
-  if (!delegationScheduling.activeEventsSeen) return { kind: 'allow' }
   const now = Date.now()
   pruneScheduleState(now)
+  const scope = execDelegationScope(ctx, exec)
+  const callId = typeof exec?.callId === 'string' ? exec.callId : ''
+  const reserved = callId ? delegationScheduling.pendingSlots.get(callId) : null
+  // 持有有效 callId 的 subagent 调用可自行建立预约，不依赖先收到 start 事件；
+  // 宿主没有 callId 且尚未观察到任何事件时仍 fail-open。
+  const trackingKnown = delegationScheduling.activeEventsSeen || delegationScheduling.active.size > 0 || delegationScheduling.pendingSlots.size > 0 || !!reserved || !!callId
+  if (!trackingKnown) return { kind: 'allow' }
   const base = Math.max(1, Number(state?.policy?.maxConcurrent) || 4)
   const explicitRoute = routeFromToolExec(exec)
   const route = explicitRoute || delegationScheduling.lastRoute || null
   const workbuddy = !!(route && route.workbuddy)
   const limit = workbuddy ? Math.min(base, WORKBUDDY_CONCURRENCY_CAP) : base
-  const activeCount = delegationScheduling.active.size
+  let activeCount = delegationScheduling.active.size + delegationScheduling.pendingSlots.size
+  // 同一 callId 的重入判定不把自己的预约计两次；其他并行调用全部能看到彼此预约。
+  if (reserved) activeCount -= 1
   if (activeCount < limit) {
-    return { kind: 'allow', hint: workbuddy ? `WorkBuddy 路由有效并发上限 min(maxConcurrent, ${WORKBUDDY_CONCURRENCY_CAP}) = ${limit}（当前活动 ${activeCount}）。` : '' }
+    if (callId) reserveSubagentSlot(callId, scope, now)
+    const pendingCount = delegationScheduling.pendingSlots.size
+    const reserveNote = pendingCount ? `（含待启动预约 ${pendingCount} 个）` : ''
+    return { kind: 'allow', hint: workbuddy ? `WorkBuddy 路由有效并发上限 min(maxConcurrent, ${WORKBUDDY_CONCURRENCY_CAP}) = ${limit}（当前活动 ${activeCount} ${reserveNote}）。` : '' }
   }
   const memberTarget = scheduleTargetFromExec(exec)
   const routeLabel = route ? `${route.provider || '?'}/${route.model || '?'}` : '未知路由'
@@ -1834,6 +2259,7 @@ function resetTurnTracking () {
 
 function resetActiveSubagents () {
   delegationScheduling.active.clear()
+  delegationScheduling.pendingSlots.clear()
   delegationScheduling.activeEventsSeen = false
   delegationScheduling.directory.clear()
 }
@@ -1869,15 +2295,19 @@ function evaluateToolGate (ctx, exec, opts = {}) {
       // v3.11 turn 级门禁：仅当本 turn 已就绪（star_run 在本 turn 内成功）且运行仍在进行时放行。
       const rec = turnGate.rec
       let run = rec && rec.runId ? state.runs.find((r) => r.id === rec.runId) : null
-      let ready = !!(rec && rec.ready && run && run.status === 'running' && runBelongsToSession(run, turnGate.scope.sessionId))
+      // readinessRunForSession 是唯一判定：即使 legacy run.sessionId 为空，
+      // 仍要求 readiness 记录属于同一 root+session，不能用空会话放行其他 turn/session。
+      const currentReadyRun = rec && rec.ready && run ? readinessRunForSession(rec, turnGate.scope) : null
+      let ready = !!(rec && rec.ready && run && currentReadyRun && run.id === currentReadyRun.id)
       if (!ready) {
         // 兼容 starReport 直接调用（未经 tool.execute 标记 turn）：同 root+session 的 readiness 的 turnId 必须等于本 turn。
         const legacyRec = delegationReadiness.get(turnGate.scope.key) || null
         const lrun = legacyRec ? state.runs.find((r) => r.id === legacyRec.runId) : null
-        if (legacyRec && legacyRec.rootKey === turnGate.scope.rootKey && normalizeSessionId(legacyRec.sessionId) === normalizeSessionId(turnGate.scope.sessionId) && legacyRec.turnId && String(legacyRec.turnId) === String(turnGate.turn) && lrun && lrun.status === 'running' && runBelongsToSession(lrun, turnGate.scope.sessionId)) {
+        const legacyRun = lrun && lrun.status === 'running' && runBelongsToSession(lrun, turnGate.scope.sessionId) ? lrun : null
+        if (legacyRec && legacyRec.rootKey === turnGate.scope.rootKey && normalizeSessionId(legacyRec.sessionId) === normalizeSessionId(turnGate.scope.sessionId) && legacyRec.turnId && String(legacyRec.turnId) === String(turnGate.turn) && legacyRun && readinessRunForSession(legacyRec, turnGate.scope)) {
           rec.ready = true
           rec.runId = legacyRec.runId
-          run = lrun
+          run = legacyRun
           ready = true
         }
       }
@@ -1893,7 +2323,7 @@ function evaluateToolGate (ctx, exec, opts = {}) {
     } else if (!turnGate.tracked || turnGate.legacy) {
       const { rec, turnMismatch } = readinessForExec(ctx, exec)
       const run = rec ? state.runs.find((r) => r.id === rec.runId) : null
-      if (!rec || !run || run.status !== 'running' || !runBelongsToSession(run, turnGate.scope.sessionId)) {
+      if (!rec || !run || run.status !== 'running' || !readinessRunForSession(rec, turnGate.scope) || !runBelongsToSession(run, turnGate.scope.sessionId)) {
         const prefix = turnMismatch
           ? '本 turn 尚未通过 star_report 的 start_run 启动本次团队运行'
           : (rec ? '对应的团队运行已不在进行中（已结束或已停止）' : '尚未检测到本次运行通过 star_report 的 start_run 启动团队运行')
@@ -2011,8 +2441,8 @@ function starReportText (res, action) {
   const activeCount = scheduling.activeCount || 0
   const summaryBits = [
     `委派就绪：${readyNow ? '是' : '否'}`,
-    `429 冷却：${cooldownCount} 项（429 冷却 ${cooldownCount} 项）`,
-    `上下文超限：${ctxCount} 项（上下文超限 ${ctxCount} 项）`,
+    `429 冷却 ${cooldownCount} 项`,
+    `上下文超限 ${ctxCount} 项`,
     `建议并发 ${scheduling.effectiveConcurrency}/${scheduling.baseConcurrency}`,
     ...(scheduling.activeTracking ? [`活动子 Agent ${activeCount} 个`] : [])
   ]
@@ -2101,7 +2531,7 @@ const starReportTool = {
     if (res && res.ok) {
       if (action === 'start_run') {
         const run = res.state && Array.isArray(res.state.runs) ? res.state.runs[0] : null
-        if (run && run.status === 'running') recordDelegationStart(pluginCtx, exec, run.id)
+    if (run && run.status === 'running') recordDelegationStart(pluginCtx, exec, run.id)
       } else if (action === 'finish_run') {
         if (finishRunId) clearDelegationReadinessForRun(finishRunId)
         clearContextExhaustedForRun(finishRunId)
@@ -2197,7 +2627,7 @@ function sectionText (current = state) {
   for (const s of allStandards(current)) {
     lines.push(`- ${s.id}·${s.code ? s.code + ' ' : ''}${s.name}｜${s.industry || '通用'}`)
   }
-  const interventionRun = currentRun(current)
+  const interventionRun = sectionInterventionRun(current)
   if (interventionRun && Array.isArray(interventionRun.pendingInterventions) && interventionRun.pendingInterventions.length) {
     lines.push(
       '',
@@ -2257,6 +2687,31 @@ function runRoster (current = state, selection = {}) {
   return { currentRunId: target ? target.id : null, currentMembers, historyMembers }
 }
 
+/** 按调用来源会话投影 teams/roster：currentRunId/roster 与本次成员严格归属本会话；
+ * runs 仍保留全量只读历史以保证既有 API/runId 查看契约，但带其他 sessionId 的 run 不参与
+ * currentMembers/isCurrent，也不会因请求带 sessionId 被当成当前运行。
+ */
+function sessionScopedTeamView (current, sessionId, requestedRunId = '') {
+  const sid = normalizeSessionId(sessionId)
+  if (!sid) return stateView(current)
+  const runs = Array.isArray(current?.runs) ? current.runs : []
+  const selected = requestedRunId
+    ? runs.find((r) => r && r.id === requestedRunId) || null
+    : selectViewRun(current, { sessionId: sid })
+  const roster = runRoster({ ...current, runs }, { sessionId: sid })
+  const scopedRuns = runs.map((r) => {
+    if (!r) return r
+    const other = !!normalizeSessionId(r.sessionId) && normalizeSessionId(r.sessionId) !== sid
+    return {
+      ...r,
+      isCurrent: !other && !!roster.currentRunId && r.id === roster.currentRunId,
+      memberScope: !other && roster.currentRunId && r.id === roster.currentRunId ? 'current' : 'history',
+      agentCount: Array.isArray(r.agents) ? r.agents.length : 0
+    }
+  })
+  return stateView({ ...current, runs: scopedRuns }, { sessionId: sid, runId: requestedRunId })
+}
+
 function stateView (current = state, selection = {}) {
   const roster = runRoster(current, selection)
   const baseRuns = Array.isArray(current.runs) ? current.runs : []
@@ -2281,6 +2736,7 @@ function stateView (current = state, selection = {}) {
     standards: allStandards(current),
     industries: INDUSTRIES.map(({ id, name, query }) => ({ id, name, query })),
     storage: { ok: !lastSaveError, error: lastSaveError },
+    constitutionModified: constitutionModifiedOf(current.constitution),
     promptText: sectionText(current)
   }
 }
@@ -2414,6 +2870,29 @@ function currentRun (current = state) {
   return current.runs.find((r) => r.status === 'running') || null
 }
 
+/** 系统提示注入干预时优先取当前会话的 running run；无会话上下文时保持旧全局兼容。 */
+function sectionInterventionRun (current = state) {
+  const runs = Array.isArray(current?.runs) ? current.runs : []
+  const scopes = [...delegationReadiness.values()].filter((rec) => rec && runs.some((r) => r && r.id === rec.runId && r.status === 'running'))
+  const secSessions = delegationScheduling.eventStreamSessions
+  const activeTurns = delegationScheduling.activeTurnBySession
+  const activeSessionIds = [...new Set([...activeTurns.keys()])]
+  const candidates = scopes.length ? scopes : []
+  if (candidates.length === 1) {
+    return runs.find((r) => r && r.id === candidates[0].runId && r.status === 'running') || currentRun(current)
+  }
+  if (candidates.length > 1) {
+    // 当多个 readiness 并存时，按 session 的活跃 turn 选取本会话最近就绪的 run；
+    // 不再用第一条全局 running，避免 A 看到 B 的干预。
+    const ranked = candidates
+      .filter((rec) => activeSessionIds.includes(normalizeSessionId(rec.sessionId)) || secSessions.has(normalizeSessionId(rec.sessionId)))
+      .sort((a, b) => (b.startedAt || 0) - (a.startedAt || 0))
+    if (ranked[0]) return runs.find((r) => r && r.id === ranked[0].runId && r.status === 'running') || null
+    return null
+  }
+  return currentRun(current)
+}
+
 /**
  * v3.11 多会话归属：按显式 runId → 当前 exec 的 sessionId → readiness run → 全局默认 running
  * 解析动作目标运行；显式 sessionId 对应的运行都已结束时不再回退到其他会话的运行。
@@ -2439,7 +2918,7 @@ function resolveTeamRun (current = state, sel = {}) {
       if (ready) return ready
     }
     // 仅允许回落到 sessionId 为 null/'' 的遗留 run；带其他 sessionId 的 running 绝不跨会话写入。
-    return runs.find((r) => r && r.status === 'running' && !normalizeSessionId(r.sessionId)) || null
+    return runs.find((r) => r && r.status === 'running' && !normalizeSessionId(r.sessionId) && runBelongsToSession(r, sessionId)) || null
   }
   return runs.find((r) => r && r.status === 'running') || null
 }
@@ -2458,7 +2937,7 @@ function selectViewRun (current = state, sel = {}) {
     }
     const own = runs.find((r) => r && normalizeSessionId(r.sessionId) === sessionId)
     if (own) return own
-    const legacy = runs.find((r) => r && r.status === 'running' && !normalizeSessionId(r.sessionId))
+    const legacy = runs.find((r) => r && r.status === 'running' && !normalizeSessionId(r.sessionId) && runBelongsToSession(r, sessionId))
     if (legacy) return legacy
     return null
   }
@@ -2713,17 +3192,26 @@ function applyTeamAction (body, ctxSelection) {
       const run = resolveTeamRun(state, viewSelection)
       const id = clip(body.id, 60)
       if (!id || !run) return fail('需要任务 id 与进行中的团队运行。')
-      const status = ['pending', 'waiting', 'running', 'done'].includes(body.status) ? body.status : 'pending'
+      const idx = run.tasks.findIndex((t) => t.id === id)
+      const status = mapTeamTaskStatus(body.status)
+      if (status === 'deleted') {
+        if (idx >= 0) {
+          run.tasks.splice(idx, 1)
+          run.updatedAt = stamp()
+          const next = commit({ ...state, runs: state.runs.map((r) => r.id === run.id ? run : r) })
+          return ok(`已移除任务 ${id}。`, view(next))
+        }
+        return ok(`任务 ${id} 已不存在。`, view())
+      }
       const task = {
         id,
         title: clip(body.title, LIMITS.task),
         status,
         owner: clip(body.owner, LIMITS.memberName),
-        model: clip(body.model, 120),
+        model: clip(body.model || (idx >= 0 ? run.tasks[idx].model : ''), 120),
         dep: clip(body.dep, 120),
         scope: clip(body.scope, 160)
       }
-      const idx = run.tasks.findIndex((t) => t.id === id)
       if (idx < 0) {
         if (run.tasks.length >= 80) return fail('任务板条目已达上限 80。')
         run.tasks.push(task)
@@ -2741,19 +3229,23 @@ function applyTeamAction (body, ctxSelection) {
       if (!list) return fail('sync_tasks 需要 tasks 数组（来自 team_task_list 的快照）。')
       const tasks = []
       const seen = new Set()
+      const prevById = new Map((Array.isArray(run.tasks) ? run.tasks : []).map((t) => [t && t.id, t]))
       for (const raw of list) {
         if (!raw || typeof raw !== 'object') continue
         const id = clip(raw.id, 60)
         if (!id || seen.has(id)) continue
+        const status = mapTeamTaskStatus(raw.status)
+        if (status === 'deleted') continue
         seen.add(id)
+        const prev = prevById.get(id)
         tasks.push({
           id,
           title: clip(raw.title || raw.subject, LIMITS.task),
-          status: ['pending', 'waiting', 'running', 'done'].includes(raw.status) ? raw.status : 'pending',
-          owner: clip(raw.owner, LIMITS.memberName),
-          model: clip(raw.model, 120),
-          dep: Array.isArray(raw.blocked_by) ? clip(raw.blocked_by.join(','), 120) : clip(raw.dep, 120),
-          scope: Array.isArray(raw.write_scopes) ? clip(raw.write_scopes.join(','), 160) : clip(raw.scope, 160)
+          status,
+          owner: clip(taskOwnerOf(raw), LIMITS.memberName),
+          model: clip(raw.model || prev?.model || '', 120),
+          dep: clip(taskJoinList(raw.blockedBy ?? raw.blocked_by ?? raw.dep), 120),
+          scope: clip(taskJoinList(raw.writeScopes ?? raw.write_scopes ?? raw.scope), 160)
         })
         if (tasks.length >= 80) break
       }
@@ -2827,6 +3319,7 @@ function applyTeamAction (body, ctxSelection) {
       const next = commit({ ...state, runs: state.runs.map((r) => r.id === run.id ? run : r) })
       clearDelegationReadinessForRun(run.id)
       clearContextExhaustedForRun(run.id)
+      clearSubagentStateForRun(run.id)
       return ok(run.decision, view(next))
     }
 
@@ -2863,6 +3356,20 @@ function applyTeamAction (body, ctxSelection) {
       }
       const next = commit({ ...state, policy: p })
       return ok('策略已更新。', view(next))
+    }
+
+    case 'update_constitution': {
+      const checked = validateConstitutionInput(body.constitution)
+      if (!checked.ok) return fail(checked.message)
+      const next = commit({ ...state, constitution: checked.list })
+      if (!next) return fail('通用工作宪法保存失败。')
+      return ok('已保存通用工作宪法。', view(next))
+    }
+
+    case 'reset_constitution': {
+      const next = commit({ ...state, constitution: [...CONSTITUTION] })
+      if (!next) return fail('恢复默认通用工作宪法失败。')
+      return ok('已恢复默认通用工作宪法。', view(next))
     }
 
     case 'save_playbook': {
@@ -2996,12 +3503,16 @@ async function teamHandler (req, res) {
   if (body === undefined) return
   if (body === null) return json(res, 400, { error: 'invalid json' })
   const result = applyTeamAction(body)
+  if (result && result.ok && body && body.sessionId) {
+    result.state = sessionScopedTeamView(state, body.sessionId, body.runId)
+  }
   return json(res, result.ok ? 200 : (result.conflict ? 409 : 400), result)
 }
 
 async function handler (req, res) {
   if (!trusted(req)) return json(res, 403, { error: 'forbidden' })
   if (req.method === 'GET') {
+    try { pullLiveBoardTasks(pluginCtx) } catch { /* non-fatal */ }
     let selection = {}
     try {
       const parsed = new URL(req.url || '/', 'http://127.0.0.1')
@@ -3010,7 +3521,7 @@ async function handler (req, res) {
         runId: parsed.searchParams.get('runId') || ''
       }
     } catch { selection = {} }
-    return json(res, 200, stateView(state, selection))
+    return json(res, 200, sessionScopedTeamView(state, selection.sessionId, selection.runId))
   }
   if (req.method !== 'POST') return json(res, 405, { error: 'method not allowed' })
   const body = await readableBody(req, res)
@@ -3201,6 +3712,7 @@ export function apply (ctx) {
     // 观察 subagent / spawn / send 类工具的最终结果：失败且命中 429 时记录冷却并降低建议并发。
     ctx.on('tools/result', (exec, result) => {
       try { observeToolOutcome(exec, result) } catch { /* non-fatal */ }
+      try { mirrorTasksOnToolResult(ctx, exec, result) } catch { /* non-fatal */ }
     })
     // v3.11 事件驱动调度：turn 级门禁、运行时并发、模型层 429/额度/上下文超限。
     ctx.on('session/event', (session, event) => {
@@ -3274,7 +3786,15 @@ export {
   QUOTA_NOTICE_TTL_MS,
   clearDelegationReadinessForRun,
   pruneDelegationReadiness,
+  mapTeamTaskStatus,
+  boardToPanelTasks,
+  tasksEqual,
+  mirrorRunTasksFromBoard,
+  mirrorTasksOnToolResult,
+  pullLiveBoardTasks,
   normalize,
+  validateConstitutionInput,
+  constitutionModifiedOf,
   DELEGATION_READINESS_TTL_MS,
   RATE_LIMIT_COOLDOWN_MS
 }
