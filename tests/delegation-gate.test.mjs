@@ -11,6 +11,13 @@ process.env.HOME = tmp
 
 const mod = await import('../index.js')
 
+// 版本/标题断言从导出常量派生，避免每次升级版本都要批量改测试字面量。
+const PROTOCOL_VERSION = mod.PROTOCOL_VERSION
+const escapeRegex = (text) => String(text).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+const PROMPT_TITLE = '## 星阵 · 动态编队协议（v' + PROTOCOL_VERSION + ' · 自动启用）'
+const PROMPT_TITLE_RE = new RegExp('^' + escapeRegex(PROMPT_TITLE) + '$', 'm')
+const LEGACY_PROTOCOL_VERSIONS = ['3.10', '3.9', '3.8', '3.7'].filter((v) => v !== PROTOCOL_VERSION)
+
 const rootAgent = { id: 'session-root' }
 const childAgent = { id: 'session-child', root: rootAgent }
 const services = {
@@ -189,10 +196,8 @@ test('PROMPT-01: 系统提示包含运行时硬门禁规则、star_report 上报
   assert.match(text, /唯一允许的星阵状态修改通道/)
   assert.match(text, /无需 GUI 端口，也无需 curl/)
   assert.doesNotMatch(text, /用 bash 调 curl POST/)
-  assert.match(text, /## 星阵 · 动态编队协议（v3\.11 · 自动启用）/)
-  assert.doesNotMatch(text, /v3\.9/)
-  assert.doesNotMatch(text, /v3\.8/)
-  assert.doesNotMatch(text, /v3\.7/)
+  assert.match(text, PROMPT_TITLE_RE)
+  for (const legacy of LEGACY_PROTOCOL_VERSIONS) assert.doesNotMatch(text, new RegExp('v' + escapeRegex(legacy)))
   assert.match(text, /复杂任务不得跳过编队由主 Agent 单独完成/)
   assert.match(text, /必须并行委派（必须执行）/)
   assert.match(text, /历史成员不算本次团队/)
@@ -477,7 +482,7 @@ test('GATE-08: 历史成员不计本次运行；state 暴露 currentRunId/roster
 
   assert.match(await rootExecute({ action: 'start_run', goal: '历史成员隔离测试 B' }), /星阵上报成功/)
   const state = mod.starReport({ action: 'list' }).state
-  assert.equal(state.protocolVersion, '3.11')
+  assert.equal(state.protocolVersion, PROTOCOL_VERSION)
   assert.equal(state.runs[0].isCurrent, true)
   assert.equal(state.runs[0].memberScope, 'current')
   assert.equal(state.runs[0].agentCount, 0)
@@ -1318,23 +1323,22 @@ test('GATE-15: 429 冷却与上下文超限互不覆盖、TTL 独立、清理与
   }
 })
 
-test('PROMPT-02: 提示段升级 v3.11，压缩至 ≤7900 字符且保留全部 17 条旧锚点与高效调度规则', () => {
-  const BASE_LEN = 9876
+test(`PROMPT-02: 提示段升级 v${PROTOCOL_VERSION}，压缩至 ≤9000、硬目标 ≤7850 字符且保留全部 17 条旧锚点与高效调度规则`, () => {
+  // 干净 fixture（提交 6c5d78c）实测：基线 9813 字符，升级后 7729 字符，减少 2084（21.24%）。
+  const BASE_LEN = 9813
+  const HARD_TARGET = Math.floor(BASE_LEN * 0.8) // 7850
   const text = promptSection.text()
   const preview = mod.starReport({ action: 'preview' }).promptText || ''
   assert.equal(preview, text, 'preview.promptText 应与注册的 systemPrompt.section 完全一致')
   const newLen = text.length
   assert.ok(newLen <= 9000, `提示段应 ≤9000 字符，实测 ${newLen}`)
   const dropRate = ((BASE_LEN - newLen) / BASE_LEN) * 100
-  assert.ok(dropRate >= 20, `较基线 9876 降幅应 ≥20%，实测 ${dropRate.toFixed(2)}%（${newLen} 字符）`)
-  assert.ok(newLen <= Math.floor(BASE_LEN * 0.8), `提示段应 ≤${Math.floor(BASE_LEN * 0.8)} 字符，实测 ${newLen}`)
+  assert.ok(dropRate >= 20, `较干净基线 9813 降幅应 ≥20%，实测 ${dropRate.toFixed(2)}%（${newLen} 字符）`)
+  assert.ok(newLen <= HARD_TARGET, `提示段应 ≤${HARD_TARGET} 字符（floor(9813×0.8)），实测 ${newLen}`)
 
-  // 版本锚点：仅 v3.11，不保留旧版本标题
-  assert.match(text, /^## 星阵 · 动态编队协议（v3\.11 · 自动启用）$/m)
-  assert.doesNotMatch(text, /v3\.10/)
-  assert.doesNotMatch(text, /v3\.9/)
-  assert.doesNotMatch(text, /v3\.8/)
-  assert.doesNotMatch(text, /v3\.7/)
+  // 版本锚点：标题从导出常量派生，且不保留旧版本标题
+  assert.match(text, PROMPT_TITLE_RE)
+  for (const legacy of LEGACY_PROTOCOL_VERSIONS) assert.doesNotMatch(text, new RegExp('v' + escapeRegex(legacy)))
 
   // 14G.1 旧锚点 17 条逐项断言
   const anchors = [
@@ -1452,5 +1456,177 @@ test('STAR-01: starReportText 成功摘要精简，不拼接 readiness children 
     mod.resetDelegationScheduling()
     mod.resetTurnTracking()
     mod.resetActiveSubagents()
+  }
+})
+
+test('RUN-01: 多会话并发时 star_report 缺省 runId 按 exec sessionId 归属本会话运行，state/GET 支持 sessionId/runId 选择', async () => {
+  mod.resetDelegationScheduling()
+  mod.resetTurnTracking()
+  mod.resetActiveSubagents()
+  mod.pruneDelegationReadiness(0)
+  const tool = registeredTools.get('star_report')
+  const agentA = { id: 'session-A' }
+  const agentB = { id: 'session-B' }
+  const runTool = (agent, args) => tool.execute(args, { agent })
+  const list = () => mod.starReport({ action: 'list' }).state
+  const server = http.createServer(async (req, res) => {
+    const pathname = new URL(req.url, 'http://127.0.0.1').pathname
+    const handler = routes.get(pathname)
+    if (!handler) { res.writeHead(404); res.end(); return }
+    await handler(req, res)
+  })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const base = `http://127.0.0.1:${server.address().port}`
+  const getState = async (qs) => fetch(base + '/plugins/my-teams/state' + qs, { cache: 'no-store' }).then((r) => r.json())
+  const postTeam = async (body) => fetch(base + '/plugins/my-teams/team', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body)
+  }).then((r) => r.json())
+  try {
+    // A 先启动，B 后启动使全局最新/默认 running 变成 B
+    assert.match(await runTool(agentA, { action: 'start_run', goal: 'RUN-01 会话 A 并发运行' }), /星阵上报成功（start_run）/)
+    assert.match(await runTool(agentB, { action: 'start_run', goal: 'RUN-01 会话 B 并发运行' }), /星阵上报成功（start_run）/)
+    const runs0 = list().runs
+    const runA = runs0.find((r) => r.goal === 'RUN-01 会话 A 并发运行')
+    const runB = runs0.find((r) => r.goal === 'RUN-01 会话 B 并发运行')
+    assert.ok(runA && runB && runA.id !== runB.id)
+    assert.equal(runA.sessionId, 'session-A')
+    assert.equal(runB.sessionId, 'session-B')
+    assert.equal(runs0.find((r) => r.id === runA.id).isCurrent, false)
+    assert.equal(runs0.find((r) => r.id === runB.id).isCurrent, true)
+
+    // A 不带 runId 上报仍归 A，不落到全局最新 running（B）
+    assert.match(await runTool(agentA, { action: 'report_agent', name: 'alpha-A', role: 'coder', task: 'A 的工作', status: 'running' }), /星阵上报成功（report_agent）/)
+    let runs = list().runs
+    assert.deepEqual(runs.find((r) => r.id === runA.id).agents.map((a) => a.name), ['alpha-A'])
+    assert.equal(runs.find((r) => r.id === runB.id).agents.length, 0)
+
+    // B 不带 runId 上报归 B
+    assert.match(await runTool(agentB, { action: 'report_agent', name: 'beta-B', role: 'qa', task: 'B 的工作', status: 'running' }), /星阵上报成功（report_agent）/)
+    runs = list().runs
+    assert.deepEqual(runs.find((r) => r.id === runA.id).agents.map((a) => a.name), ['alpha-A'])
+    assert.deepEqual(runs.find((r) => r.id === runB.id).agents.map((a) => a.name), ['beta-B'])
+
+    // 编辑链式回复：OK 重置后旧运行 C 已结束、全局最新 running 是 B，A 仍能通过 sessionId 解析到自己 running（验证不是靠全局首条）
+    await runTool(agentA, { action: 'finish_run', summary: 'A 暂存' })
+    assert.match(await runTool(agentA, { action: 'start_run', goal: 'RUN-01 会话 A 新运行' }), /星阵上报成功（start_run）/)
+    runs = list().runs
+    const runA2 = runs.find((r) => r.goal === 'RUN-01 会话 A 新运行')
+    assert.equal(runA2.sessionId, 'session-A')
+    assert.match(await runTool(agentA, { action: 'report_agent', name: 'alpha-A2', role: 'coder', status: 'done' }), /星阵上报成功（report_agent）/)
+    runs = list().runs
+    assert.deepEqual(runs.find((r) => r.id === runA2.id).agents.map((a) => a.name), ['alpha-A2'])
+    assert.equal(runs.find((r) => r.id === runB.id).agents.map((a) => a.name).join(','), 'beta-B')
+
+    // 默认无 session：向后兼容全局最新 running（runA2）
+    const defaultState = await getState('')
+    assert.equal(defaultState.currentRunId, runA2.id)
+    assert.equal(defaultState.runs.find((r) => r.id === runA2.id).isCurrent, true)
+    assert.equal(defaultState.runs.find((r) => r.id === runB.id).isCurrent, false)
+    assert.equal(defaultState.protocolVersion, PROTOCOL_VERSION)
+
+    // GET sessionId=session-B：currentRunId/roster/runs[].isCurrent 同源指向 B
+    const stateB = await getState('?sessionId=session-B')
+    assert.equal(stateB.currentRunId, runB.id)
+    assert.equal(stateB.roster.currentRunId, runB.id)
+    assert.deepEqual(stateB.roster.currentMembers.map((m) => m.name), ['beta-B'])
+    assert.equal(stateB.runs.find((r) => r.id === runB.id).isCurrent, true)
+    assert.equal(stateB.runs.find((r) => r.id === runB.id).memberScope, 'current')
+    assert.equal(stateB.runs.find((r) => r.id === runB.id).agentCount, 1)
+    assert.equal(stateB.runs.find((r) => r.id === runA2.id).isCurrent, false)
+    assert.ok(!stateB.roster.historyMembers.some((m) => m.name === 'beta-B'))
+    assert.ok(stateB.roster.historyMembers.some((m) => m.name === 'alpha-A2' && m.runId === runA2.id))
+
+    // GET sessionId=session-A：同源指向 A 的最新运行
+    const stateA = await getState('?sessionId=session-A')
+    assert.equal(stateA.currentRunId, runA2.id)
+    assert.equal(stateA.roster.currentRunId, runA2.id)
+    assert.deepEqual(stateA.roster.currentMembers.map((m) => m.name), ['alpha-A2'])
+    assert.equal(stateA.runs.find((r) => r.id === runA2.id).isCurrent, true)
+    assert.equal(stateA.runs.find((r) => r.id === runB.id).isCurrent, false)
+    assert.ok(stateA.roster.historyMembers.some((m) => m.name === 'beta-B' && m.runId === runB.id))
+
+    // GET runId 优先于 sessionId 显式选择
+    const stateRun = await getState('?runId=' + encodeURIComponent(runB.id) + '&sessionId=session-A')
+    assert.equal(stateRun.currentRunId, runB.id)
+    assert.equal(stateRun.roster.currentRunId, runB.id)
+
+    // HTTP POST 带 sessionId 的默认解析同样归本会话
+    const aHttp = await postTeam({ action: 'report_agent', sessionId: 'session-A', name: 'alpha-http', role: 'qa', status: 'done' })
+    assert.equal(aHttp.ok, true)
+    assert.equal(aHttp.state.currentRunId, runA2.id)
+    assert.ok(aHttp.state.runs.find((r) => r.id === runA2.id).agents.some((a) => a.name === 'alpha-http'))
+    assert.ok(!aHttp.state.runs.find((r) => r.id === runB.id).agents.some((a) => a.name === 'alpha-http'))
+
+    // HTTP 无 session 的旧行为：默认落到全局最新 running（runA2）
+    const legacy = await postTeam({ action: 'report_agent', name: 'legacy-global', role: 'qa', status: 'running' })
+    assert.equal(legacy.ok, true)
+    assert.equal(legacy.state.currentRunId, runA2.id)
+    assert.ok(legacy.state.runs.find((r) => r.id === runA2.id).agents.some((a) => a.name === 'legacy-global'))
+
+    // 清理：分别结束 A 当前运行与 B 运行（显式归档）
+    assert.match(await runTool(agentA, { action: 'finish_run', summary: 'A2 完成' }), /星阵上报成功（finish_run）/)
+    assert.match(await runTool(agentB, { action: 'finish_run', summary: 'B 完成' }), /星阵上报成功（finish_run）/)
+    runs = list().runs
+    assert.equal(runs.find((r) => r.id === runA2.id).status, 'done')
+    assert.equal(runs.find((r) => r.id === runB.id).status, 'done')
+  } finally {
+    await new Promise((resolve) => server.close(resolve))
+  }
+})
+
+test('SCHED-01: 活动子 Agent 数超过建议并发时 schedulingSnapshot.hint 给出等待/复用/降并发提示，不改变上限字段', async () => {
+  mod.resetDelegationScheduling()
+  mod.resetTurnTracking()
+  mod.resetActiveSubagents()
+  const server = http.createServer(async (req, res) => {
+    const pathname = new URL(req.url, 'http://127.0.0.1').pathname
+    const handler = routes.get(pathname)
+    if (!handler) { res.writeHead(404); res.end(); return }
+    await handler(req, res)
+  })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const base = `http://127.0.0.1:${server.address().port}`
+  const setPolicy = async (maxConcurrent) => {
+    const res = await fetch(base + '/plugins/my-teams/team', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'update_policy', maxConcurrent })
+    })
+    return res.json()
+  }
+  try {
+    const upd = await setPolicy(2)
+    assert.equal(upd.ok, true)
+    for (let i = 1; i <= 3; i++) {
+      emitSubagentStart({ id: `over-child-${i}`, parentSessionId: 'session-over', name: `over-worker-${i}`, provider: 'other-provider', model: 'other-model' })
+    }
+    const snap = mod.schedulingSnapshot()
+    assert.equal(snap.baseConcurrency, 2)
+    assert.equal(snap.effectiveConcurrency, 2)
+    assert.equal(snap.concurrencyLimit, 2)
+    assert.equal(snap.activeCount, 3)
+    assert.equal(snap.activeTracking, true)
+    assert.equal(snap.workbuddy, false)
+    assert.match(snap.hint, /当前活动子 Agent 3 个/)
+    assert.match(snap.hint, /超过建议并发 2/)
+    assert.match(snap.hint, /3\/2/)
+    assert.match(snap.hint, /等待|复用|降低并发/)
+    for (const f of ['activeSubagents', 'cooldowns', 'routeCooldowns', 'contextExhausted', 'quotaNotices', 'events', 'activeCount', 'effectiveConcurrency']) {
+      assert.ok(Object.prototype.hasOwnProperty.call(snap, f), `schedulingSnapshot 应保留字段 ${f}`)
+    }
+    assert.equal(snap.activeSubagents.length, 3)
+
+    // 未超限时不产生该提示（活动数 2 = 建议并发 2）
+    emitSubagentEnd({ id: 'over-child-3' })
+    const okSnap = mod.schedulingSnapshot()
+    assert.equal(okSnap.activeCount, 2)
+    assert.doesNotMatch(okSnap.hint, /当前活动子 Agent/)
+  } finally {
+    mod.resetActiveSubagents()
+    mod.resetDelegationScheduling()
+    await setPolicy(4)
+    await new Promise((resolve) => server.close(resolve))
   }
 })

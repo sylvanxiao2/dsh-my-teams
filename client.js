@@ -858,9 +858,10 @@ window.__ModuleLoader__.load({
       const playbooks = (data && data.playbooks) || []
       const constitution = (data && data.constitution) || []
       const runs = (data && data.runs) || []
-      const active = runs.find((r) => r.status === 'running') || runs[0] || null
       const roster = (data && data.roster) || null
-      const currentRunId = (data && data.currentRunId) || (active && active.status === 'running' ? active.id : null)
+      // 服务端已按当前会话/所选 run 统一给出 currentRunId 与 roster；面板不再自行挑选全局首条 running。
+      const currentRunId = (data && data.currentRunId) || (roster && roster.currentRunId) || null
+      const active = (currentRunId && runs.find((r) => r && r.id === currentRunId)) || runs.find((r) => r.status === 'running') || runs[0] || null
       const liveActive = !!(active && active.status === 'running')
       const currentMembers = liveActive && Array.isArray(active.agents) ? active.agents : []
       const historyMembers = Array.isArray(roster && roster.historyMembers)

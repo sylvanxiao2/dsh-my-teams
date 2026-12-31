@@ -468,6 +468,7 @@ function normalizeRun (raw) {
   if (!id) return null
   return {
     id,
+    sessionId: raw.sessionId ? clip(raw.sessionId, 120) : null,
     goal: clip(raw.goal, LIMITS.goal),
     playbookId: raw.playbookId ? clip(raw.playbookId, 80) : null,
     playbookName: raw.playbookName ? clip(raw.playbookName, 80) : null,
@@ -1615,6 +1616,9 @@ function schedulingSnapshot (now = Date.now(), policy = state?.policy) {
   if (quotaNotices.length) {
     hints.push(`额度提示：${quotaNotices.map((q) => q.agent || q.code).join('、')}（额度类错误不冷却成员；建议降低并发或调整档位）。`)
   }
+  if (activeSubagents.length > effectiveConcurrency) {
+    hints.push(`当前活动子 Agent ${activeSubagents.length} 个，超过建议并发 ${effectiveConcurrency}（${activeSubagents.length}/${effectiveConcurrency}）：请等待运行中的成员完成、复用空闲成员，或降低并发/减少同时创建的子 Agent。`)
+  }
   const hint = hints.join(' ')
   return {
     baseConcurrency,
@@ -1935,8 +1939,16 @@ function evaluateToolGate (ctx, exec, opts = {}) {
  * star_report 的同步实现：参数与 POST /plugins/my-teams/team 的 payload 对齐，
  * 直接复用 applyTeamAction 的校验、冲突检测与持久化，不绕过任何现有逻辑。
  */
-function starReport (args) {
+function starReport (args, sessionCtx) {
   const body = args && typeof args === 'object' ? { ...args } : {}
+  const supplied = sessionCtx && typeof sessionCtx === 'object' ? sessionCtx : {}
+  const execSessionId = String(supplied.sessionId ?? '').trim()
+  const selection = {
+    runId: String(body.runId ?? '').trim(),
+    sessionId: execSessionId || String(body.sessionId ?? '').trim(),
+    readinessRunId: String(supplied.readinessRunId ?? '').trim()
+  }
+  if (selection.sessionId) body.sessionId = selection.sessionId
   const action = String(body.action ?? '').trim()
   if (!STAR_REPORT_ACTIONS.has(action)) {
     return {
@@ -1946,7 +1958,7 @@ function starReport (args) {
   }
   body.action = action
   if (action === 'finish_run') {
-    const target = body.runId ? state.runs.find((r) => r.id === body.runId) : currentRun()
+    const target = resolveTeamRun(state, selection)
     if (target && target.status === 'running' && (!Array.isArray(target.agents) || target.agents.length === 0)) {
       return {
         ok: false,
@@ -1956,7 +1968,7 @@ function starReport (args) {
   }
   // 主 Agent 只能记录系统/Agent 决策，禁止伪造用户日志（外部传入的 kind:'user' 一律忽略）。
   if (action === 'log_decision') body.kind = 'system'
-  return applyTeamAction(body)
+  return applyTeamAction(body, selection)
 }
 
 /** 把 applyTeamAction 的结果整理成适合模型阅读的紧凑文本（不返回完整 state / promptText）。 */
@@ -2054,12 +2066,23 @@ const starReportTool = {
     if (!isRootAgentCall(pluginCtx, exec?.agent)) {
       return '星阵上报失败：仅主 Agent 可调用 star_report；请将结果直接回报给父 Agent，不要自行修改星阵运行状态。'
     }
+    const scope = execDelegationScope(pluginCtx, exec)
+    let readyRunId = null
+    try {
+      const ready = readinessForExec(pluginCtx, exec)
+      readyRunId = ready && ready.rec ? ready.rec.runId : null
+    } catch { readyRunId = null }
+    const sessionCtx = { sessionId: scope.sessionId, readinessRunId: readyRunId }
     let finishRunId = null
     if (action === 'finish_run') {
-      const target = args && args.runId ? state.runs.find((r) => r.id === args.runId) : currentRun()
+      const target = resolveTeamRun(state, {
+        runId: args && args.runId,
+        sessionId: sessionCtx.sessionId,
+        readinessRunId: sessionCtx.readinessRunId
+      })
       if (target) finishRunId = target.id
     }
-    const res = starReport(args)
+    const res = starReport(args, sessionCtx)
     if (res && res.ok) {
       if (action === 'start_run') {
         const run = res.state && Array.isArray(res.state.runs) ? res.state.runs[0] : null
@@ -2193,9 +2216,9 @@ function sectionText (current = state) {
   return lines.join('\n')
 }
 
-function runRoster (current = state) {
+function runRoster (current = state, selection = {}) {
   const runs = Array.isArray(current?.runs) ? current.runs : []
-  const live = runs.find((r) => r && r.status === 'running') || null
+  const target = selectViewRun(current, selection)
   const currentMembers = []
   const historyMembers = []
   for (const r of runs) {
@@ -2203,7 +2226,7 @@ function runRoster (current = state) {
     const agents = Array.isArray(r.agents) ? r.agents : []
     // 只有 currentRunId 指向的当前运行算「本次」；其他运行（包括历史上未归档、
     // 仍标记 running 的旧运行）一律归入历史成员，避免旧运行成员掩盖 0 子 Agent 告警。
-    const isLive = !!live && r.id === live.id
+    const isLive = !!target && r.id === target.id
     const bucket = isLive ? currentMembers : historyMembers
     for (const a of agents) {
       bucket.push({
@@ -2212,15 +2235,15 @@ function runRoster (current = state) {
         status: a?.status || '',
         runId: r.id,
         goal: r.goal || '',
-        ...(isLive ? {} : { runStatus: r.status })
+        ...(isLive && r.status === 'running' ? {} : { runStatus: r.status })
       })
     }
   }
-  return { currentRunId: live ? live.id : null, currentMembers, historyMembers }
+  return { currentRunId: target ? target.id : null, currentMembers, historyMembers }
 }
 
-function stateView (current = state) {
-  const roster = runRoster(current)
+function stateView (current = state, selection = {}) {
+  const roster = runRoster(current, selection)
   const baseRuns = Array.isArray(current.runs) ? current.runs : []
   const runs = baseRuns.map((r) => ({
     ...r,
@@ -2376,6 +2399,53 @@ function currentRun (current = state) {
   return current.runs.find((r) => r.status === 'running') || null
 }
 
+/**
+ * v3.11 多会话归属：按显式 runId → 当前 exec 的 sessionId → readiness run → 全局默认 running
+ * 解析动作目标运行；显式 sessionId 对应的运行都已结束时不再回退到其他会话的运行。
+ */
+function normalizedRunSelection (sel) {
+  const s = sel && typeof sel === 'object' ? sel : {}
+  return {
+    runId: String(s.runId ?? '').trim(),
+    sessionId: String(s.sessionId ?? '').trim(),
+    readinessRunId: String(s.readinessRunId ?? '').trim()
+  }
+}
+
+function resolveTeamRun (current = state, sel = {}) {
+  const { runId, sessionId, readinessRunId } = normalizedRunSelection(sel)
+  const runs = Array.isArray(current?.runs) ? current.runs : []
+  if (runId) return runs.find((r) => r && r.id === runId) || null
+  if (sessionId) {
+    const ownLive = runs.find((r) => r && r.status === 'running' && r.sessionId === sessionId)
+    if (ownLive) return ownLive
+    if (readinessRunId) {
+      const ready = runs.find((r) => r && r.id === readinessRunId && r.status === 'running')
+      if (ready) return ready
+    }
+    if (runs.some((r) => r && r.sessionId === sessionId)) return null
+  }
+  return runs.find((r) => r && r.status === 'running') || null
+}
+
+/** 视图选择：显式 runId 或匹配的 sessionId 优先；无匹配（含旧数据无 sessionId）回退全局默认 running。 */
+function selectViewRun (current = state, sel = {}) {
+  const { runId, sessionId, readinessRunId } = normalizedRunSelection(sel)
+  const runs = Array.isArray(current?.runs) ? current.runs : []
+  if (runId) return runs.find((r) => r && r.id === runId) || null
+  if (sessionId) {
+    const ownLive = runs.find((r) => r && r.status === 'running' && r.sessionId === sessionId)
+    if (ownLive) return ownLive
+    if (readinessRunId) {
+      const ready = runs.find((r) => r && r.id === readinessRunId && r.status === 'running')
+      if (ready) return ready
+    }
+    const own = runs.find((r) => r && r.sessionId === sessionId)
+    if (own) return own
+  }
+  return runs.find((r) => r && r.status === 'running') || null
+}
+
 function stampTime () {
   return new Date().toTimeString().slice(0, 8)
 }
@@ -2413,14 +2483,21 @@ function validateRoster (raw) {
   return null
 }
 
-function applyTeamAction (body) {
+function applyTeamAction (body, ctxSelection) {
   body = body || {}
   const action = String(body.action ?? '').trim()
-  const ok = (message, extra) => ({ ok: true, message, state: extra ?? stateView() })
-  const fail = (message) => ({ ok: false, message, state: stateView() })
+  const supplied = ctxSelection && typeof ctxSelection === 'object' ? ctxSelection : {}
+  const viewSelection = {
+    runId: String(body.runId ?? '').trim(),
+    sessionId: String(supplied.sessionId || body.sessionId || '').trim(),
+    readinessRunId: String(supplied.readinessRunId ?? '').trim()
+  }
+  const view = (current = state) => stateView(current, viewSelection)
+  const ok = (message, extra) => ({ ok: true, message, state: extra ?? view() })
+  const fail = (message) => ({ ok: false, message, state: view() })
   const READ_ACTIONS = new Set(['list', 'preview', 'v3', 'match_playbook', 'match_standard', 'role_card', 'pending_interventions'])
   if (body.baseUpdatedAt != null && !READ_ACTIONS.has(action) && body.baseUpdatedAt !== state.updatedAt) {
-    return { ok: false, conflict: true, message: '配置已在别处更新，请刷新后再操作。', state: stateView() }
+    return { ok: false, conflict: true, message: '配置已在别处更新，请刷新后再操作。', state: view() }
   }
 
   switch (action) {
@@ -2428,14 +2505,14 @@ function applyTeamAction (body) {
       return ok(`共 ${state.teams.length} 支团队，${state.runs.length} 次团队运行。`)
 
     case 'preview':
-      return { ok: true, message: '当前注入提示预览', promptText: sectionText(), state: stateView() }
+      return { ok: true, message: '当前注入提示预览', promptText: sectionText(), state: view() }
 
     case 'v3':
       return ok('v3 状态已读取。')
 
     case 'match_playbook': {
       const m = matchPlaybook(body.goal, body.workspaceHint)
-      return { ok: true, message: m.playbook ? `匹配方法论：${m.playbook.name}（置信度 ${m.confidence}）` : '未匹配到明确领域，采用自由编队（仍遵守通用工作宪法）。', match: m, state: stateView() }
+      return { ok: true, message: m.playbook ? `匹配方法论：${m.playbook.name}（置信度 ${m.confidence}）` : '未匹配到明确领域，采用自由编队（仍遵守通用工作宪法）。', match: m, state: view() }
     }
 
     case 'match_standard': {
@@ -2445,7 +2522,7 @@ function applyTeamAction (body) {
         message: m.status === 'hit'
           ? `识别行业「${m.industry?.name || '通用'}」，标准库命中 ${m.standards.length} 项。`
           : `识别行业「${m.industry?.name || '未确定'}」，标准库暂无匹配：请联网检索后提交草案请用户确认。`,
-        match: m, state: stateView()
+        match: m, state: view()
       }
     }
 
@@ -2463,7 +2540,7 @@ function applyTeamAction (body) {
       const list = state.pendingStandards.filter((x) => x.id !== s.id)
       list.unshift(s)
       const next = commit({ ...state, pendingStandards: list.slice(0, 20) })
-      return ok(`已提交标准草案「${s.name}」，等待用户确认后入库。`, stateView(next))
+      return ok(`已提交标准草案「${s.name}」，等待用户确认后入库。`, view(next))
     }
 
     case 'confirm_standard': {
@@ -2483,7 +2560,7 @@ function applyTeamAction (body) {
         customStandards: list.slice(0, 40),
         pendingStandards: state.pendingStandards.filter((x) => x.id !== s.id)
       })
-      return ok(`用户已确认，标准「${s.name}」已入库。`, stateView(next))
+      return ok(`用户已确认，标准「${s.name}」已入库。`, view(next))
     }
 
     case 'add_standard': {
@@ -2499,20 +2576,20 @@ function applyTeamAction (body) {
         customStandards: list.slice(0, 40),
         pendingStandards: state.pendingStandards.filter((x) => x.id !== s.id)
       })
-      return ok(`标准「${s.name}」已手动确认并入库。`, stateView(next))
+      return ok(`标准「${s.name}」已手动确认并入库。`, view(next))
     }
 
     case 'reject_standard': {
       const id = normalizeStandardId(body.id)
       const next = commit({ ...state, pendingStandards: state.pendingStandards.filter((x) => x.id !== id) })
-      return ok('已驳回标准草案。', stateView(next))
+      return ok('已驳回标准草案。', view(next))
     }
 
     case 'delete_standard': {
       const id = normalizeStandardId(body.id)
       if (BUILTIN_STANDARDS.some((x) => x.id === id)) return fail('内置标准不可删除。')
       const next = commit({ ...state, customStandards: state.customStandards.filter((x) => x.id !== id) })
-      return ok('已删除自定义标准。', stateView(next))
+      return ok('已删除自定义标准。', view(next))
     }
 
     case 'role_card': {
@@ -2522,7 +2599,7 @@ function applyTeamAction (body) {
       const selected = ids ? allStandards().filter((s) => ids.has(s.id)) : []
       const standards = [...selected, ...goalStandards].filter((s, i, arr) => arr.findIndex((x) => x.id === s.id) === i)
       const card = roleCard(pb, String(body.roleName || '').trim() || '自由角色', state, standards)
-      return { ok: true, message: '角色卡已生成', roleCard: card, state: stateView() }
+      return { ok: true, message: '角色卡已生成', roleCard: card, state: view() }
     }
 
     case 'start_run': {
@@ -2548,6 +2625,7 @@ function applyTeamAction (body) {
         : (draftRelated ? 'pending_confirmation' : 'none')
       const run = {
         id: `run-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+        sessionId: viewSelection.sessionId ? clip(viewSelection.sessionId, 120) : null,
         goal,
         playbookId: pb?.id || null,
         playbookName: pb?.name || null,
@@ -2572,11 +2650,11 @@ function applyTeamAction (body) {
         ? `识别行业 <b>${std.industry?.name || '通用'}</b>，标准库命中：${std.standards.map((s) => s.code || s.name).join('、')}（具体条款以官方发布版本为准）。`
         : `识别行业 <b>${std.industry?.name || '未确定'}</b>，标准库暂无匹配；主 Agent 须联网检索权威标准并经用户确认后入库。`, 'system')
       const next = commit({ ...state, runs: [run, ...state.runs].slice(0, MAX_RUNS) })
-      return ok(`已启动团队运行（${pb ? pb.name : '自由编队'}）。`, stateView(next))
+      return ok(`已启动团队运行（${pb ? pb.name : '自由编队'}）。`, view(next))
     }
 
     case 'report_agent': {
-      const run = body.runId ? state.runs.find((r) => r.id === body.runId) : currentRun()
+      const run = resolveTeamRun(state, viewSelection)
       const name = clip(body.name, LIMITS.memberName)
       if (!name) return fail('缺少子 Agent 名称 name。')
       if (!run) return fail('没有进行中的团队运行，请先调用 start_run。')
@@ -2609,11 +2687,11 @@ function applyTeamAction (body) {
       if (body.decision) run.decision = clip(body.decision, 500)
       run.updatedAt = stamp()
       const next = commit({ ...state, runs: state.runs.map((r) => r.id === run.id ? run : r) })
-      return ok(created ? `已记录新子 Agent ${name}。` : `已更新子 Agent ${name}。`, stateView(next))
+      return ok(created ? `已记录新子 Agent ${name}。` : `已更新子 Agent ${name}。`, view(next))
     }
 
     case 'report_task': {
-      const run = body.runId ? state.runs.find((r) => r.id === body.runId) : currentRun()
+      const run = resolveTeamRun(state, viewSelection)
       const id = clip(body.id, 60)
       if (!id || !run) return fail('需要任务 id 与进行中的团队运行。')
       const status = ['pending', 'waiting', 'running', 'done'].includes(body.status) ? body.status : 'pending'
@@ -2634,11 +2712,11 @@ function applyTeamAction (body) {
       else run.tasks[idx] = { ...run.tasks[idx], ...task }
       run.updatedAt = stamp()
       const next = commit({ ...state, runs: state.runs.map((r) => r.id === run.id ? run : r) })
-      return ok(`已更新任务 ${id}。`, stateView(next))
+      return ok(`已更新任务 ${id}。`, view(next))
     }
 
     case 'sync_tasks': {
-      const run = body.runId ? state.runs.find((r) => r.id === body.runId) : currentRun()
+      const run = resolveTeamRun(state, viewSelection)
       if (!run) return fail('需要 sync_tasks 的目标运行（无进行中的运行）。')
       const list = Array.isArray(body.tasks) ? body.tasks : null
       if (!list) return fail('sync_tasks 需要 tasks 数组（来自 team_task_list 的快照）。')
@@ -2663,21 +2741,21 @@ function applyTeamAction (body) {
       run.tasks = tasks
       run.updatedAt = stamp()
       const next = commit({ ...state, runs: state.runs.map((r) => r.id === run.id ? run : r) })
-      return ok(`已同步 ${tasks.length} 条任务快照。`, stateView(next))
+      return ok(`已同步 ${tasks.length} 条任务快照。`, view(next))
     }
 
     case 'log_decision': {
-      const run = body.runId ? state.runs.find((r) => r.id === body.runId) : currentRun()
+      const run = resolveTeamRun(state, viewSelection)
       const text = clip(body.text, LIMITS.log)
       if (!text || !run) return fail('需要决策文本与进行中的团队运行。')
       appendLog(run, text, body.kind === 'user' ? 'user' : 'system')
       if (body.decision) run.decision = clip(body.decision, 500)
       const next = commit({ ...state, runs: state.runs.map((r) => r.id === run.id ? run : r) })
-      return ok('已记录编队决策。', stateView(next))
+      return ok('已记录编队决策。', view(next))
     }
 
     case 'intervene': {
-      const run = body.runId ? state.runs.find((r) => r.id === body.runId) : currentRun()
+      const run = resolveTeamRun(state, viewSelection)
       const text = clip(body.text, LIMITS.log)
       if (!text) return fail('缺少干预内容 text。')
       if (!run) return fail('没有进行中的团队运行，无法记录干预。')
@@ -2690,24 +2768,24 @@ function applyTeamAction (body) {
       appendLog(run, `用户插话：${text}`, 'user')
       if (body.decision) run.decision = clip(body.decision, 500)
       const next = commit({ ...state, runs: state.runs.map((r) => r.id === run.id ? run : r) })
-      return ok(`干预已加入待处理队列（${item.id}），将在主 Agent 下一次模型请求的提示词中注入；主 Agent 落实后调用 ack_intervention 标记完成。`, stateView(next))
+      return ok(`干预已加入待处理队列（${item.id}），将在主 Agent 下一次模型请求的提示词中注入；主 Agent 落实后调用 ack_intervention 标记完成。`, view(next))
     }
 
     case 'pending_interventions': {
-      const run = body.runId ? state.runs.find((r) => r.id === body.runId) : currentRun()
-      if (!run) return { ok: true, message: '当前没有进行中的团队运行。', runId: null, interventions: [], state: stateView() }
+      const run = resolveTeamRun(state, viewSelection)
+      if (!run) return { ok: true, message: '当前没有进行中的团队运行。', runId: null, interventions: [], state: view() }
       const interventions = Array.isArray(run.pendingInterventions) ? run.pendingInterventions : []
       return {
         ok: true,
         message: interventions.length ? `当前有 ${interventions.length} 条待处理的用户干预。` : '当前没有待处理的用户干预。',
         runId: run.id,
         interventions,
-        state: stateView()
+        state: view()
       }
     }
 
     case 'ack_intervention': {
-      const run = body.runId ? state.runs.find((r) => r.id === body.runId) : currentRun()
+      const run = resolveTeamRun(state, viewSelection)
       if (!run) return fail('没有进行中的团队运行，无法确认干预。')
       const list = Array.isArray(run.pendingInterventions) ? run.pendingInterventions : []
       if (!list.length) return ok('当前没有待处理的用户干预。')
@@ -2717,11 +2795,11 @@ function applyTeamAction (body) {
       run.pendingInterventions = id ? list.filter((x) => x.id !== id) : []
       for (const iv of removed) appendLog(run, `主 Agent 已确认处理用户干预：${iv.text}`, 'system')
       const next = commit({ ...state, runs: state.runs.map((r) => r.id === run.id ? run : r) })
-      return ok(`已确认处理 ${removed.length} 条用户干预。`, stateView(next))
+      return ok(`已确认处理 ${removed.length} 条用户干预。`, view(next))
     }
 
     case 'finish_run': {
-      const run = body.runId ? state.runs.find((r) => r.id === body.runId) : currentRun()
+      const run = resolveTeamRun(state, viewSelection)
       if (!run) return fail('没有进行中的团队运行。')
       run.status = body.status === 'stopped' ? 'stopped' : 'done'
       run.pendingInterventions = []
@@ -2730,7 +2808,7 @@ function applyTeamAction (body) {
       const next = commit({ ...state, runs: state.runs.map((r) => r.id === run.id ? run : r) })
       clearDelegationReadinessForRun(run.id)
       clearContextExhaustedForRun(run.id)
-      return ok(run.decision, stateView(next))
+      return ok(run.decision, view(next))
     }
 
     case 'update_policy': {
@@ -2765,7 +2843,7 @@ function applyTeamAction (body) {
         }
       }
       const next = commit({ ...state, policy: p })
-      return ok('策略已更新。', stateView(next))
+      return ok('策略已更新。', view(next))
     }
 
     case 'save_playbook': {
@@ -2775,13 +2853,13 @@ function applyTeamAction (body) {
       const list = state.customPlaybooks.filter((x) => x.id !== pb.id)
       list.push(pb)
       const next = commit({ ...state, customPlaybooks: list.slice(0, 20) })
-      return ok(`已保存自定义方法论「${pb.name}」。`, stateView(next))
+      return ok(`已保存自定义方法论「${pb.name}」。`, view(next))
     }
 
     case 'delete_playbook': {
       const id = clip(body.id, 80)
       const next = commit({ ...state, customPlaybooks: state.customPlaybooks.filter((x) => x.id !== id) })
-      return ok('已删除自定义方法论。', stateView(next))
+      return ok('已删除自定义方法论。', view(next))
     }
 
     case 'create_team': {
@@ -2805,7 +2883,7 @@ function applyTeamAction (body) {
         members: parseMembers(body.members)
       }
       const next = commit({ ...state, teams: [...state.teams, team] })
-      return ok(`已新建团队 "${team.name}" (id: ${id})。`, stateView(next))
+      return ok(`已新建团队 "${team.name}" (id: ${id})。`, view(next))
     }
 
     case 'update_team': {
@@ -2821,7 +2899,7 @@ function applyTeamAction (body) {
       const invalid = validateRoster({ teams: state.teams.map((t) => t.id === team.id ? patch : t) })
       if (invalid) return fail(invalid)
       const next = commit({ ...state, teams: state.teams.map((t) => t.id === team.id ? patch : t) })
-      return ok(`已更新团队 "${patch.name}" (id: ${team.id})。`, stateView(next))
+      return ok(`已更新团队 "${patch.name}" (id: ${team.id})。`, view(next))
     }
 
     case 'delete_team': {
@@ -2832,7 +2910,7 @@ function applyTeamAction (body) {
         teams: state.teams.filter((t) => t.id !== team.id),
         activeTeamIds: state.activeTeamIds.filter((x) => x !== team.id)
       })
-      return ok(`已删除团队 "${team.name}" (id: ${team.id})。`, stateView(next))
+      return ok(`已删除团队 "${team.name}" (id: ${team.id})。`, view(next))
     }
 
     case 'activate': {
@@ -2842,21 +2920,21 @@ function applyTeamAction (body) {
         ? [team.id]
         : (state.activeTeamIds.includes(team.id) ? state.activeTeamIds : [...state.activeTeamIds, team.id])
       const next = commit({ ...state, activeTeamIds })
-      return ok(`已激活团队 "${team.name}"。`, stateView(next))
+      return ok(`已激活团队 "${team.name}"。`, view(next))
     }
 
     case 'deactivate': {
       const team = findTeam(body.id ?? body.name)
       if (!team) return fail(`找不到 id 或名称为 "${body.id ?? body.name}" 的团队。`)
       const next = commit({ ...state, activeTeamIds: state.activeTeamIds.filter((x) => x !== team.id) })
-      return ok(`已取消激活团队 "${team.id}"。`, stateView(next))
+      return ok(`已取消激活团队 "${team.id}"。`, view(next))
     }
 
     case 'set_mode': {
       if (body.mode !== 'multi' && body.mode !== 'single') return fail('mode 必须是 "single" 或 "multi"。')
       const activeTeamIds = body.mode === 'single' ? state.activeTeamIds.slice(0, 1) : state.activeTeamIds
       const next = commit({ ...state, mode: body.mode, activeTeamIds })
-      return ok(`已切换为${body.mode === 'single' ? '单队模式' : '多队协同'}。`, stateView(next))
+      return ok(`已切换为${body.mode === 'single' ? '单队模式' : '多队协同'}。`, view(next))
     }
 
     case 'import': {
@@ -2878,13 +2956,13 @@ function applyTeamAction (body) {
       })
       if (!imported) return fail('导入数据格式不正确。')
       const next = commit(imported)
-      return ok(`已导入 ${next.teams.length} 支团队。`, stateView(next))
+      return ok(`已导入 ${next.teams.length} 支团队。`, view(next))
     }
 
     case 'reset': {
       if (body.confirm !== true) return fail('恢复默认会清空标准库、方法论与运行记录，请携带 confirm: true 二次确认。')
       const next = commit(seed())
-      return ok('已恢复默认配置。', stateView(next))
+      return ok('已恢复默认配置。', view(next))
     }
 
     default:
@@ -2904,7 +2982,17 @@ async function teamHandler (req, res) {
 
 async function handler (req, res) {
   if (!trusted(req)) return json(res, 403, { error: 'forbidden' })
-  if (req.method === 'GET') return json(res, 200, stateView())
+  if (req.method === 'GET') {
+    let selection = {}
+    try {
+      const parsed = new URL(req.url || '/', 'http://127.0.0.1')
+      selection = {
+        sessionId: parsed.searchParams.get('sessionId') || '',
+        runId: parsed.searchParams.get('runId') || ''
+      }
+    } catch { selection = {} }
+    return json(res, 200, stateView(state, selection))
+  }
   if (req.method !== 'POST') return json(res, 405, { error: 'method not allowed' })
   const body = await readableBody(req, res)
   if (body === undefined) return
@@ -3142,6 +3230,7 @@ export function apply (ctx) {
 export {
   ALLOWED_TOOLS,
   DENIED_TOOLS,
+  PROTOCOL_VERSION,
   STAR_REPORT_ACTIONS,
   classifyTool,
   evaluateToolGate,

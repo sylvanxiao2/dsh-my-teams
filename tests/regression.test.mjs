@@ -10,6 +10,13 @@ process.env.USERPROFILE = tmp
 process.env.HOME = tmp
 
 const mod = await import('../index.js')
+
+// 版本/标题断言从导出常量派生，避免升级版本时批量改写测试字面量。
+const PROTOCOL_VERSION = mod.PROTOCOL_VERSION
+const escapeRegex = (text) => String(text).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+const PROMPT_TITLE = '## 星阵 · 动态编队协议（v' + PROTOCOL_VERSION + ' · 自动启用）'
+const PROMPT_TITLE_RE = new RegExp('^' + escapeRegex(PROMPT_TITLE) + '$', 'm')
+const LEGACY_PROTOCOL_VERSIONS = ['3.10', '3.9', '3.8', '3.7'].filter((v) => v !== PROTOCOL_VERSION)
 const routes = new Map()
 let promptSection = null
 const fakeHost = { enabled: false, allowed: [] }
@@ -188,7 +195,7 @@ test('MODEL-03: Host 启用时只标记白名单路由可用，提示词要求�
 
 test('ORCH-01: 协议要求并行委派、隔离历史空闲成员并如实上报状态', () => {
   const prompt = promptText()
-  assert.match(prompt, /## 星阵 · 动态编队协议（v3\.11 · 自动启用）/)
+  assert.match(prompt, PROMPT_TITLE_RE)
   assert.match(prompt, /委派前置指令（最优先，极简照做）/)
   assert.match(prompt, /未先 `start_run` 的 `subagent` 调用会被运行时拒绝/)
   assert.match(prompt, /复杂任务不得跳过编队由主 Agent 单独完成/)
@@ -207,7 +214,7 @@ test('ORCH-01: 协议要求并行委派、隔离历史空闲成员并如实上�
 test('POLICY-01: 默认 smart 策略下 start_run 自动匹配并绑定方法论，run 记录策略快照', async () => {
   const listed = await team({ action: 'list' })
   assert.equal(listed.ok, true)
-  assert.equal(listed.state.protocolVersion, '3.11')
+  assert.equal(listed.state.protocolVersion, PROTOCOL_VERSION)
   assert.equal(listed.state.policy.methodologyPolicy, 'smart')
   assert.equal(listed.state.policy.bindPlaybookByDefault, false)
 
@@ -319,10 +326,10 @@ test('POLICY-04: update_policy 三策略同步旧布尔字段，methodologyPolic
   assert.equal(res.ok, true)
 })
 
-test('POLICY-05: 提示段含 v3.11、三策略文案与智能模式指导并保留既有锚点；client 渲染三选项', async () => {
+test(`POLICY-05: 提示段含 v${PROTOCOL_VERSION}、三策略文案与智能模式指导并保留既有锚点；client 渲染三选项`, async () => {
   let prompt = promptText()
-  assert.match(prompt, /## 星阵 · 动态编队协议（v3\.11 · 自动启用）/)
-  assert.doesNotMatch(prompt, /v3\.9/)
+  assert.match(prompt, PROMPT_TITLE_RE)
+  for (const legacy of LEGACY_PROTOCOL_VERSIONS) assert.doesNotMatch(prompt, new RegExp('v' + escapeRegex(legacy)))
   assert.match(prompt, /方法论策略：智能模式（根据任务情况智能选择）/)
   assert.match(prompt, /主 Agent 依据任务目标、复杂度、跨角色协作需要/)
   assert.match(prompt, /智能选择匹配方法论或自由编队，不得牵强套用，也不得要求用户选择/)
