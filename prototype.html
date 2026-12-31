@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>星阵 · 重设计交互原型 v3.11 规划版（当前实现 v3.10.1）</title>
+<title>星阵 · 重设计交互原型（对齐实现 v3.11.0）</title>
 <style>
   :root{
     --bg:#f5f6f8; --panel:#ffffff; --soft:#f9fafb; --line:#e6e8ec; --line-strong:#d5d9e0;
@@ -324,7 +324,7 @@
   .guardrail-hint{display:flex;gap:6px;flex-wrap:wrap;font-size:11px;color:var(--text-3);margin-top:6px}
   .guardrail-hint span{background:var(--gray-soft);border-radius:5px;padding:2px 7px}
 
-  /* v3.11 规划版：调度状态行 / 原型演示控件 / 本次成员与历史成员 */
+  /* v3.11 实现版：调度状态行 / 原型演示控件 / 本次成员与历史成员 */
   .schedule-bar{display:flex;gap:12px;align-items:flex-start;flex-wrap:wrap;background:var(--panel);border:1px solid var(--line);border-left:4px solid var(--blue);border-radius:12px;padding:12px 14px;margin-bottom:16px;box-shadow:var(--shadow)}
   .schedule-bar.has-warn{border-left-color:var(--amber)}
   .schedule-bar.has-danger{border-left-color:var(--red)}
@@ -432,7 +432,7 @@
   <!-- 主内容 -->
   <div class="main">
     <header class="topbar">
-      <div class="title-wrap"><h1>星阵</h1><span class="sub">动态编队 · 实时可观测</span><span class="pill purple" id="versionBadge" title="v3.11 尚未实现，当前代码实现为 v3.10.1">v3.11 规划版（当前实现 v3.10.1）</span></div>
+      <div class="title-wrap"><h1>星阵</h1><span class="sub">动态编队 · 实时可观测</span><span class="pill purple" id="versionBadge" title="当前实现基线 v3.11.0（提交 1ef14e7，package 3.11.0）；本页为原型演示">对齐实现 v3.11.0</span></div>
       <span class="spacer"></span>
       <div class="tabs" role="tablist">
         <button class="tab active" data-view="live" role="tab">实时编队</button>
@@ -444,7 +444,7 @@
       </div>
       <div class="top-actions">
         <button class="btn sm" id="btnPolicy" title="模型与预算策略">⚙ 模型与预算</button>
-        <button class="btn sm" id="btnProtocol" title="查看 v3.11 高效调度协议要点">📜 协作协议</button>
+        <button class="btn sm" id="btnProtocol" title="查看 v3.11 高效调度协议要点（已实现）">📜 协作协议</button>
         <button class="btn primary sm" id="btnNew">＋ 新建团队</button>
       </div>
     </header>
@@ -465,14 +465,14 @@
             </div>
           </div>
 
-          <!-- v3.11 规划版：调度状态行 + 原型演示控件 -->
-          <div class="schedule-bar" id="scheduleBar" role="status" aria-live="polite" aria-label="v3.11 调度状态（规划版）">
+          <!-- v3.11 实现版：调度状态行 + 原型演示控件 -->
+          <div class="schedule-bar" id="scheduleBar" role="status" aria-live="polite" aria-label="v3.11 调度状态（实现对齐；原型演示）">
             <div class="schedule-icon" aria-hidden="true">⟳</div>
             <div class="schedule-main">
               <div class="schedule-head">
                 <strong>调度状态</strong>
                 <span class="pill blue" id="scheduleMode">待命</span>
-                <span class="tag-plan" style="font-size:10px;color:var(--purple);background:var(--purple-soft);border-radius:5px;padding:1px 6px;font-weight:600">v3.11 规划</span>
+                <span class="tag-plan" style="font-size:10px;color:var(--purple);background:var(--purple-soft);border-radius:5px;padding:1px 6px;font-weight:600">v3.11 已实现</span>
                 <span class="note">上限 = policy.maxConcurrent（1–8，默认 4）· WorkBuddy 路由有效并发不超过 2 · 预算 5–1000 整数 k token</span>
               </div>
               <div class="schedule-line" id="scheduleLine">建议并发 —/4 · 429 冷却 0 项 · 上下文超限 0 项</div>
@@ -485,7 +485,7 @@
                 <button class="btn xs" id="btnSimCtx" type="button" title="仅原型演示：模拟上下文超限（不可复用，TTL 30 分钟或至 finish_run）">模拟上下文超限</button>
                 <button class="btn xs" id="btnSimReset" type="button" title="仅原型演示：清除全部模拟标记并恢复演示快照">重置演示</button>
               </div>
-              <span class="demo-note" id="demoCaliberNote">演示口径：建议并发 = min(有效并发上限, 本次成员中未处于 429 冷却 / 上下文超限者)，含 done / waiting，非 PRD <code>delegation.scheduling</code> 实现定义；同成员 429 + 上下文超限双记录由 GATE-15 自动化验证，本原型不演示。</span>
+              <span class="demo-note" id="demoCaliberNote">演示口径：建议并发 = min(有效并发上限, 本次成员中未处于 429 冷却 / 上下文超限者)，含 done / waiting，非真实插件 <code>delegation.scheduling</code> 的实现口径；原型不消费外部 state 的 <code>scheduling</code> 字段（缺省由内部演示数据兜底），旧 state 兼容性由 PANEL-02 自动化覆盖；同成员 429 + 上下文超限双记录由 GATE-15 自动化验证，本原型不演示。</span>
             </div>
           </div>
 
@@ -597,9 +597,9 @@
 
         <!-- ============ 视图 5：方法论库 ============ -->
         <section id="view-methods" class="view hidden">
-          <div class="section-head"><h2>v3.11 高效调度协议（规划版）</h2><span class="note">当前实现 v3.10.1；以下要点为规划约束，不新增运行护栏字段</span></div>
+          <div class="section-head"><h2>v3.11 高效调度协议（已实现）</h2><span class="note">当前实现基线 v3.11.0（提交 1ef14e7，package 3.11.0）；以下要点已落地，本页为原型演示</span></div>
           <div class="constitution" id="protocolSummary" style="margin-bottom:14px">
-            <h3>高效调度要点 <span class="pill purple" style="margin-left:6px">v3.11 规划版</span></h3>
+            <h3>高效调度要点 <span class="pill purple" style="margin-left:6px">v3.11 已实现</span></h3>
             <div class="sub">先拆 DAG 再并行发起独立批次；按护栏与健康状态调度。完整协议可在顶栏「协作协议」查看。</div>
             <ul class="protocol-grid" id="protocolPoints"></ul>
             <div class="six-elements" id="sixElements" aria-label="委派简报六要素"></div>
@@ -718,12 +718,12 @@
   </div>
 </div>
 
-<!-- 协作协议 v3.11 规划版弹窗 -->
+<!-- 协作协议 v3.11 已实现弹窗（原型演示） -->
 <div class="mask" id="protocolMask">
   <div class="modal wide" role="dialog" aria-modal="true" aria-labelledby="protocolTitle">
     <button class="close-x" data-close="protocolMask" aria-label="关闭">×</button>
-    <h3 id="protocolTitle">星阵协作协议 · v3.11 高效调度（规划版）</h3>
-    <div class="desc">v3.11 尚未实现，当前代码实现为 v3.10.1；以下为规划中的高效调度规则，仅用于原型演示，不进入实现。不新增运行护栏字段，预算上限仍为 5–1000 整数（k token），默认方法论策略仍为 smart / free / bind 三选项（默认 smart）；既有锚点保留：智能模式三选项、并发与预算字段、委派简报五要素。</div>
+    <h3 id="protocolTitle">星阵协作协议 · v3.11 高效调度（已实现）</h3>
+    <div class="desc">v3.11.0 已实现（提交 1ef14e7，package 3.11.0），当前实现基线 v3.11.0；以下为已落地的高效调度规则，本页仅作原型可视化演示（不调用真实插件接口）。不新增运行护栏字段，预算上限仍为 5–1000 整数（k token），默认方法论策略仍为 smart / free / bind 三选项（默认 smart）；既有锚点保留：智能模式三选项、并发与预算字段、委派简报五要素。</div>
     <div class="section-label">一、调度规则（高效调度）</div>
     <ul class="role-list" id="protocolDetailList"></ul>
     <div class="section-label">二、委派简报六要素（保留旧五要素，新增回报格式）</div>
@@ -733,9 +733,9 @@
     <ul class="role-list">
       <li><b>状态如实上报：</b>成员状态为 <code>idle</code> 空闲（可续接）、<code>running</code> 执行中、<code>429 冷却</code>、<code>上下文超限</code>（不可复用）；空闲成员不得被静默标为执行中。</li>
       <li><b>护栏：</b>最大并发 = <code>policy.maxConcurrent</code>（1–8，默认 4）；WorkBuddy 路由（<code>workbuddy</code> / <code>workbuddy-global</code>）有效并发不超过 2；预算上限 5–1000 的整数（单位 k token）；不新增运行护栏字段。</li>
-      <li><b>P0 / P1 规划范围：</b>P0 修复 idle 状态与精简 <code>starReportText</code>（不返回完整 readiness / cooldowns JSON）；P1 事件驱动 turn 级委派门禁、name↔childId 配对、失败 fail-open。</li>
-      <li><b>原型演示口径：</b>建议并发为演示启发式（min(有效并发上限, 本次成员中非异常者)，含 done / waiting），不等同于规划的 <code>delegation.scheduling</code> 实现定义；429 冷却（60s）与上下文超限（TTL 30 分钟）在原型中各自到期清理并恢复成员状态；同一成员双记录并存由 GATE-15 自动化验证，本原型不演示。</li>
-      <li><b>规划边界：</b>v3.11 尚未实现，本页仅展示规划要点与原型演示，不构成已交付能力；实现以最终规划评审为准。</li>
+      <li><b>P0 / P1 已实现范围：</b><code>report_agent</code> 接受并持久化 <code>idle</code>；<code>starReportText</code> 成功摘要精简（不返回完整 readiness / cooldowns JSON）；事件驱动接入 <code>session/event</code>、<code>subagent/start</code>、<code>subagent/end</code>、<code>agent/request-finish</code> 与 <code>tools/result</code> 兼容兜底，覆盖 turn 级委派门禁、运行时并发上限（WorkBuddy 有效并发 <code>min(maxConcurrent, 2)</code>）、模型层 429 冷却 60s、<code>CONTEXT_WINDOW_EXCEEDED</code> 30 分钟 TTL、name↔childId 配对，失败/事件缺失 fail-open；提交 <code>1ef14e7</code> 隔离实跑 48/48。</li>
+      <li><b>原型演示口径：</b>建议并发为演示启发式（min(有效并发上限, 本次成员中非异常者)，含 done / waiting），不等同于真实插件 <code>delegation.scheduling</code> 的实现口径；原型不消费外部 state 的 <code>scheduling</code> 字段（缺省由内部演示数据兜底），旧 state 兼容性由 PANEL-02 自动化覆盖；429 冷却（60s）与上下文超限（TTL 30 分钟）在原型中各自到期清理并恢复成员状态；同一成员双记录并存由 GATE-15 自动化验证，本原型不演示。</li>
+      <li><b>实现边界：</b>v3.11.0 已实现并提交（<code>1ef14e7</code>，自动化 48/48 通过；PROMPT-02 固定 fixture 提示段 7729 字符，较基线 9876 降 21.74%）；本页控件仅作原型演示，不替代真实插件与自动化验收，真实浏览器/会话走查仍为探索项。</li>
       <li><b>验收：</b>小任务只派 1 名；0 名子 Agent 不能 <code>finish_run</code>；不得把库外未核实的标准当作既定约束。</li>
     </ul>
     <div class="modal-foot"><button class="btn primary" data-close="protocolMask">知道了</button></div>
@@ -883,7 +883,7 @@ const CONSTITUTION = [
   ['预算与护栏', '最大并发 1–8（默认 4，WorkBuddy 路由有效并发不超过 2）；不得超过最大子 Agent、并发与预算上限，接近上限时先收敛范围。']
 ];
 
-/* v3.11 规划版：高效调度协议要点（仅原型展示，不进入实现） */
+/* v3.11 实现版：高效调度协议要点（仅原型展示，演示控件不进入实现） */
 const SIX_ELEMENTS = [
   '具体任务', '验收标准', '写入范围', '交付物', '背景与输入（文件路径）', '回报格式（产出、依据、未完成或风险、待确认）'
 ];
@@ -1199,7 +1199,7 @@ let budgetGuardState = 'ok';
 let budgetGuardAction = 'pause';
 let confirmCb = null;
 
-/* v3.11 规划版：调度状态演示（仅原型演示，不进入实现） */
+/* v3.11 实现版：调度状态演示（仅原型演示，演示控件不进入实现） */
 const SCHEDULE_DEMO = { cooldownMs: 60000, contextTtlMs: 30 * 60 * 1000 };
 let scheduleDemo = { cooldowns:{}, contextExceeded:{}, prevStatus:{} };
 let scheduleTimer = null;
@@ -1634,7 +1634,7 @@ function agentNoteHtml(key, a){
   return '';
 }
 
-/* v3.11 规划版：live 调度状态行（仅原型演示，读取演示标记与当前策略） */
+/* v3.11 实现版：live 调度状态行（仅原型演示，读取演示标记与当前策略） */
 function renderSchedule(){
   const bar = $('scheduleBar'), line = $('scheduleLine'), detail = $('scheduleDetail'), mode = $('scheduleMode');
   if(!bar || !line || !detail || !mode) return;
@@ -2650,7 +2650,7 @@ $('btnIntervene').onclick = () => intervene($('interveneInput').value);
 $('interveneInput').addEventListener('keydown', e => { if(e.key === 'Enter') intervene(e.target.value); });
 document.querySelectorAll('[data-quick]').forEach(c => c.onclick = () => intervene(c.dataset.quick));
 
-/* v3.11 规划版：演示控件事件（仅原型演示，不进入实现） */
+/* v3.11 实现版：演示控件事件（仅原型演示，演示控件不进入实现） */
 $('btnSim429').onclick = simulate429;
 $('btnSimCtx').onclick = simulateContextOverflow;
 $('btnSimReset').onclick = () => {
