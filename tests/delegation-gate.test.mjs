@@ -1131,7 +1131,7 @@ test('GATE-14: 上下文超限 CONTEXT_WINDOW_EXCEEDED 标记、30 分钟 TTL、
     emitSubagentEnd({ id: 'ctx-child-B' }) // 目录映射保留，避免影响并发上限断言
 
     // A 触发 CONTEXT_WINDOW_EXCEEDED
-    emitFinish({ agentId: 'ctx-child-A', failure: { code: 'CONTEXT_WINDOW_EXCEEDED', message: 'context window exceeded' } })
+    emitFinish({ agentId: 'ctx-child-A', parentSessionId: 'session-root', failure: { code: 'CONTEXT_WINDOW_EXCEEDED', message: 'context window exceeded' } })
     let snap = mod.starReport({ action: 'v3' }).state.delegation.scheduling
     assert.equal(snap.contextExhaustedCount, 1)
     assert.equal(snap.contextExhausted.length, 1)
@@ -1182,8 +1182,8 @@ test('GATE-14: 上下文超限 CONTEXT_WINDOW_EXCEEDED 标记、30 分钟 TTL、
     assert.equal(snap.contextExhausted.length, 0)
 
     // 再次触发标记（A 与 B 的 429 冷却对照），finish_run 清理上下文记录
-    emitFinish({ agentId: 'ctx-child-A', failure: { code: 'CONTEXT_WINDOW_EXCEEDED' } })
-    emitFinish({ agentId: 'ctx-child-B', failure: { code: 'RATE_LIMIT' } })
+    emitFinish({ agentId: 'ctx-child-A', parentSessionId: 'session-root', failure: { code: 'CONTEXT_WINDOW_EXCEEDED' } })
+    emitFinish({ agentId: 'ctx-child-B', parentSessionId: 'session-root', failure: { code: 'RATE_LIMIT' } })
     snap = mod.schedulingSnapshot()
     assert.equal(snap.contextExhaustedCount, 1)
     assert.equal(snap.cooldowns.some((c) => c.agent === 'ctx-B'), true, 'B 的 429 冷却作对照')
@@ -1291,8 +1291,8 @@ test('GATE-15: 429 冷却与上下文超限互不覆盖、TTL 独立、清理与
     assert.equal(snap.contextExhausted.some((x) => x.agent === 'ttl-E'), false)
 
     // finish_run 清理上下文记录；新运行中两种记录均无残留
-    emitFinish({ agentId: 'child-both-A', failure: { code: 'CONTEXT_WINDOW_EXCEEDED' } })
-    emitFinish({ agentId: 'child-both-C', failure: { code: 'CONTEXT_WINDOW_EXCEEDED' } })
+    emitFinish({ agentId: 'child-both-A', parentSessionId: 'session-root', failure: { code: 'CONTEXT_WINDOW_EXCEEDED' } })
+    emitFinish({ agentId: 'child-both-C', parentSessionId: 'session-root', failure: { code: 'CONTEXT_WINDOW_EXCEEDED' } })
     snap = mod.schedulingSnapshot()
     assert.equal(snap.contextExhausted.length, 2)
     await rootExecute({ action: 'report_agent', name: 'both-A', role: 'coder', task: 'GATE-15', status: 'done' })
@@ -2073,5 +2073,264 @@ test('GATE-19: finish_run 只清本 session run 的 subagent 状态，空 sessio
     mod.resetDelegationScheduling()
     mod.resetTurnTracking()
     mod.resetActiveSubagents()
+  }
+})
+
+test('SCHED-02: trimMap 容量淘汰优先清理过期记录，保护未过期 pending/active 预约', async () => {
+  const realNow = Date.now
+  let now = realNow()
+  Date.now = () => now
+  mod.resetDelegationScheduling()
+  mod.resetTurnTracking()
+  mod.resetActiveSubagents()
+  mod.pruneDelegationReadiness(0)
+  const agentA = { id: 'trim-session-A' }
+  const runTool = (agent, args, callId) => registeredTools.get('star_report').execute(args, { agent, callId })
+  let server = null
+  try {
+    server = http.createServer(async (req, res) => {
+      const pathname = new URL(req.url, 'http://127.0.0.1').pathname
+      const handler = routes.get(pathname)
+      if (!handler) { res.writeHead(404); res.end(); return }
+      await handler(req, res)
+    })
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const base = `http://127.0.0.1:${server.address().port}`
+    assert.match(await runTool(agentA, { action: 'start_run', goal: 'SCHED-02 容量淘汰' }), /星阵上报成功/)
+    assert.match(await runTool(agentA, { action: 'report_agent', name: 'trim-member', role: 'coder', status: 'running' }), /星阵上报成功/)
+    const policyRes = await fetch(base + '/plugins/my-teams/team', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'update_policy', maxConcurrent: 8 })
+    })
+    assert.equal((await policyRes.json()).ok, true)
+    // maxConcurrent 上限为 8；并发门禁最多放行 8 个 pending 记录，先占满。
+    for (let i = 0; i < 4; i++) {
+      const res = await decide('subagent', agentA, { name: 'trim-pending-' + i }, { callId: 'trim-call-' + i })
+      assert.equal(res.decision.kind, 'allow', JSON.stringify(res.decision))
+    }
+    let snap = mod.schedulingSnapshot(now)
+    assert.equal(snap.pendingCount, 4)
+    // 推进 3 分钟让第一批预约过期，再新增 4 个未过期预约；容量淘汰必须优先删过期记录。
+    now += 3 * 60 * 1000
+    for (let i = 0; i < 4; i++) {
+      const res = await decide('subagent', agentA, { name: 'trim-live-' + i }, { callId: 'trim-live-call-' + i })
+      assert.equal(res.decision.kind, 'allow')
+    }
+    snap = mod.schedulingSnapshot(now)
+    assert.ok(snap.pendingSlots.some((r) => r.callId === 'trim-live-call-0'), '未过期预约必须保留')
+    assert.ok(!snap.pendingSlots.some((r) => r.callId === 'trim-call-0'), '过期预约应被优先淘汰')
+  } finally {
+    if (server) await new Promise((resolve) => server.close(resolve))
+    Date.now = realNow
+    mod.resetDelegationScheduling()
+    mod.resetTurnTracking()
+    mod.resetActiveSubagents()
+  }
+})
+
+test('SESS-CONC-01: 双会话共享进程级并发额度（maxConcurrent=2）：A/B 各 1 人，跨会话满载与超限拒绝、hint/摘要一致且环境隔离', async () => {
+  const realNow = Date.now
+  const now = realNow()
+  Date.now = () => now
+  mod.resetDelegationScheduling()
+  mod.resetTurnTracking()
+  mod.resetActiveSubagents()
+  mod.pruneDelegationReadiness(0)
+  const server = http.createServer(async (req, res) => {
+    const pathname = new URL(req.url, 'http://127.0.0.1').pathname
+    const handler = routes.get(pathname)
+    if (!handler) { res.writeHead(404); res.end(); return }
+    await handler(req, res)
+  })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const base = `http://127.0.0.1:${server.address().port}`
+  const postTeam = async (body) => fetch(base + '/plugins/my-teams/team', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body)
+  }).then((r) => r.json())
+  const getState = async (qs) => fetch(base + '/plugins/my-teams/state' + qs, { cache: 'no-store' }).then((r) => r.json())
+  const agentA = { id: 'session-SC-A', session: { id: 'session-SC-A' } }
+  const agentB = { id: 'session-SC-B', session: { id: 'session-SC-B' } }
+  const runTool = (agent, args, callId) => registeredTools.get('star_report').execute(args, { agent, callId })
+  const gate = (agent, callId, name, provider, model) => decide('subagent', agent, { name, provider, model }, { callId })
+  try {
+    const policy = await postTeam({ action: 'update_policy', maxConcurrent: 2 })
+    assert.equal(policy.ok, true)
+    assert.equal(policy.state.policy.maxConcurrent, 2)
+
+    // 进程内两个不同会话各自启动独立运行，但共享同一个 policy.maxConcurrent 额度。
+    emitSession('session-SC-A', { type: 'turn/start', turn: 'SC-A1' })
+    emitSession('session-SC-B', { type: 'turn/start', turn: 'SC-B1' })
+    assert.match(await runTool(agentA, { action: 'start_run', goal: 'SESS-CONC-01 A 会话' }, 'sc-start-A'), /星阵上报成功（start_run）/)
+    assert.match(await runTool(agentB, { action: 'start_run', goal: 'SESS-CONC-01 B 会话' }, 'sc-start-B'), /星阵上报成功（start_run）/)
+    let runs = mod.starReport({ action: 'list' }).state.runs
+    const runA = runs.find((r) => r.goal === 'SESS-CONC-01 A 会话')
+    const runB = runs.find((r) => r.goal === 'SESS-CONC-01 B 会话')
+    assert.ok(runA && runB && runA.id !== runB.id)
+    assert.equal(runA.sessionId, 'session-SC-A')
+    assert.equal(runB.sessionId, 'session-SC-B')
+    const initial = mod.schedulingSnapshot()
+    assert.equal(initial.baseConcurrency, 2)
+    assert.equal(initial.effectiveConcurrency, 2)
+    assert.equal(initial.concurrencyLimit, 2)
+    assert.equal(initial.activeCount, 0)
+
+    // A 占第 1 个活动槽、B 占第 2 个活动槽（均非 WorkBuddy 路由）。
+    const aCall = await gate(agentA, 'sc-call-A', 'SC-worker-A', 'plain-A', 'mA')
+    assert.equal(aCall.decision.kind, 'allow', JSON.stringify(aCall.decision))
+    emitSession('session-SC-A', { type: 'tool/call', callId: 'sc-call-A', name: 'subagent', arguments: { name: 'SC-worker-A', provider: 'plain-A', model: 'mA' } })
+    emitSubagentStart({ id: 'sc-child-A', parentSessionId: 'session-SC-A', name: 'SC-worker-A', provider: 'plain-A', model: 'mA' })
+
+    const bCall = await gate(agentB, 'sc-call-B', 'SC-worker-B', 'plain-B', 'mB')
+    assert.equal(bCall.decision.kind, 'allow', JSON.stringify(bCall.decision))
+    emitSession('session-SC-B', { type: 'tool/call', callId: 'sc-call-B', name: 'subagent', arguments: { name: 'SC-worker-B', provider: 'plain-B', model: 'mB' } })
+    emitSubagentStart({ id: 'sc-child-B', parentSessionId: 'session-SC-B', name: 'SC-worker-B', provider: 'plain-B', model: 'mB' })
+
+    // 第三个调用从第三会话 C 发起（C 需先有自身 run，验证跨会话共享而非串台拒绝）。
+    const agentC = { id: 'session-SC-C', session: { id: 'session-SC-C' } }
+    emitSession('session-SC-C', { type: 'turn/start', turn: 'SC-C1' })
+    assert.match(await runTool(agentC, { action: 'start_run', goal: 'SESS-CONC-01 C 会话' }, 'sc-start-C'), /星阵上报成功（start_run）/)
+    runs = mod.starReport({ action: 'list' }).state.runs
+    const runC = runs.find((r) => r.goal === 'SESS-CONC-01 C 会话')
+    assert.ok(runC && runC.sessionId === 'session-SC-C')
+    const cCall = await gate(agentC, 'sc-call-C', 'SC-worker-C', 'plain-C', 'mC')
+    assert.equal(cCall.decision.kind, 'deny', '进程级额度 2 已被 A/B 占满，C 的新 subagent 应被拒绝')
+    assert.equal(cCall.decision.info.code, 'MY_TEAMS_CONCURRENCY_LIMIT')
+    assert.equal(cCall.decision.info.activeCount, 2)
+    assert.equal(cCall.decision.info.limit, 2)
+    assert.equal(cCall.decision.info.baseConcurrency, 2)
+
+    // 服务端派生 hint 与面板摘要同源一致；不存在按会话放大的并发额度。
+    const snap = mod.schedulingSnapshot()
+    assert.equal(snap.baseConcurrency, 2)
+    assert.equal(snap.concurrencyLimit, 2)
+    assert.equal(snap.effectiveConcurrency, 2)
+    assert.equal(snap.activeCount, 2)
+    assert.equal(snap.activeTracking, true)
+    assert.deepEqual(snap.activeSubagents.map((a) => a.parentSessionId).sort(), ['session-SC-A', 'session-SC-B'])
+    assert.equal(snap.hint, '', '恰好满载不应误报超限；超限提示由 activeCount > effectiveConcurrency 触发')
+
+    const stateA = await getState('?sessionId=session-SC-A')
+    const stateB = await getState('?sessionId=session-SC-B')
+    assert.equal(stateA.currentRunId, runA.id)
+    assert.equal(stateB.currentRunId, runB.id)
+    assert.deepEqual(stateA.delegation.scheduling.activeSubagents.map((a) => a.childId).sort(), ['sc-child-A', 'sc-child-B'])
+    assert.deepEqual(stateB.delegation.scheduling.activeSubagents.map((a) => a.childId).sort(), ['sc-child-A', 'sc-child-B'])
+    assert.equal(stateA.delegation.scheduling.baseConcurrency, 2)
+    assert.equal(stateB.delegation.scheduling.baseConcurrency, 2)
+    assert.equal(stateA.delegation.scheduling.hint, stateB.delegation.scheduling.hint)
+    assert.equal(stateA.delegation.scheduling.activeCount, stateB.delegation.scheduling.activeCount)
+    assert.equal(stateA.delegation.scheduling.activeCount, 2)
+    assert.equal(stateA.delegation.scheduling.hint, '')
+    assert.equal(stateB.delegation.scheduling.hint, '')
+    // 与真实面板 client.js 的调度摘要拼装契约一致：共享 base/effective/activeCount 同时驱动两端展示。
+    const clientSource = readFileSync(new URL('../client.js', import.meta.url), 'utf8')
+    assert.match(clientSource, /建议并发 ' \+ schedEff \+ '\/' \+ schedBase/)
+    assert.match(clientSource, /\(schedActive > 0 \? ' · 活动子 Agent ' \+ schedActive \+ ' 个' : ''\)/)
+    assert.ok(clientSource.includes("' · 429 冷却 ' + schedCool + ' 项 · 上下文超限 ' + schedCtx + ' 项'"), 'panel summary 同源拼装')
+    const expectedSummary = '建议并发 ' + snap.effectiveConcurrency + '/' + snap.baseConcurrency +
+      (snap.activeCount > 0 ? ' · 活动子 Agent ' + snap.activeCount + ' 个' : '') +
+      ' · 429 冷却 ' + snap.cooldowns.length + ' 项 · 上下文超限 ' + snap.contextExhaustedCount + ' 项' +
+      (snap.activeCount > snap.effectiveConcurrency ? ' · 当前活动超过建议并发，请等待活动成员或复用空闲成员' : '')
+    assert.equal(expectedSummary, '建议并发 2/2 · 活动子 Agent 2 个 · 429 冷却 0 项 · 上下文超限 0 项')
+
+    // 释放 A 的活动槽后，C 的新调用立刻获得共享额度（证明拒绝来自共享计数释放而非会话归属冲突）。
+    emitSubagentEnd({ id: 'sc-child-A' })
+    const afterFree = await gate(agentC, 'sc-call-C-after-free', 'SC-worker-C2', 'plain-C', 'mC')
+    assert.equal(afterFree.decision.kind, 'allow', JSON.stringify(afterFree.decision))
+    assert.equal(mod.schedulingSnapshot().activeCount, 2)
+  } finally {
+    Date.now = realNow
+    await new Promise((resolve) => server.close(resolve))
+    mod.resetDelegationScheduling()
+    mod.resetTurnTracking()
+    mod.resetActiveSubagents()
+    mod.pruneDelegationReadiness(0)
+  }
+})
+
+test('SESS-CONC-02: 跨会话共享 429 冷却：A 会话成员 429 后 B 会话 send/reuse 同一成员被拒，新成员与 A/B 其他成员不受牵连', async () => {
+  const realNow = Date.now
+  let t = realNow()
+  Date.now = () => t
+  mod.resetDelegationScheduling()
+  mod.resetTurnTracking()
+  mod.resetActiveSubagents()
+  mod.pruneDelegationReadiness(0)
+  const server = http.createServer(async (req, res) => {
+    const pathname = new URL(req.url, 'http://127.0.0.1').pathname
+    const handler = routes.get(pathname)
+    if (!handler) { res.writeHead(404); res.end(); return }
+    await handler(req, res)
+  })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const base = `http://127.0.0.1:${server.address().port}`
+  const postTeam = async (body) => fetch(base + '/plugins/my-teams/team', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body)
+  }).then((r) => r.json())
+  const agentA = { id: 'session-SC2-A', session: { id: 'session-SC2-A' } }
+  const agentB = { id: 'session-SC2-B', session: { id: 'session-SC2-B' } }
+  const runTool = (agent, args, callId) => registeredTools.get('star_report').execute(args, { agent, callId })
+  try {
+    const policy = await postTeam({ action: 'update_policy', maxConcurrent: 4 })
+    assert.equal(policy.ok, true)
+    emitSession('session-SC2-A', { type: 'turn/start', turn: 'SC2-A1' })
+    emitSession('session-SC2-B', { type: 'turn/start', turn: 'SC2-B1' })
+    assert.match(await runTool(agentA, { action: 'start_run', goal: 'SESS-CONC-02 A 429' }, 'sc2-start-A'), /星阵上报成功/)
+    assert.match(await runTool(agentB, { action: 'start_run', goal: 'SESS-CONC-02 B 429' }, 'sc2-start-B'), /星阵上报成功/)
+    // A 会话的成员触发模型层 429：事件携带 parentSessionId 归属 A，调度冷却记录在进程级 map。
+    emitSession('session-SC2-A', { type: 'tool/call', callId: 'sc2-call-A', name: 'subagent', arguments: { name: 'SC2-A-worker', provider: 'p-shared', model: 'm-shared' } })
+    emitSubagentStart({ id: 'sc2-child-A', parentSessionId: 'session-SC2-A', name: 'SC2-A-worker', provider: 'p-shared', model: 'm-shared' })
+    emitSubagentEnd({ id: 'sc2-child-A' })
+    emitFinish({ agentId: 'sc2-child-A', parentSessionId: 'session-SC2-A', failure: { code: 'RATE_LIMIT', message: 'rate limit exceeded' } })
+    let snap = mod.schedulingSnapshot()
+    assert.equal(snap.cooldowns.length, 1)
+    assert.equal(snap.cooldowns[0].agent, 'SC2-A-worker')
+    assert.equal(snap.routeCooldownCount, 1)
+    const cd = snap.cooldowns[0]
+    assert.equal(cd.expiresAt, t + 60000)
+
+    // 另一会话 B 复用被冷却的同一成员名：进程级冷却使 B 也收到 MY_TEAMS_RATE_LIMIT_COOLDOWN。
+    const fromB = await decide('send_message', agentB, { agent: 'SC2-A-worker', message: '从 B 会话复用' })
+    assert.equal(fromB.decision.kind, 'deny', '跨会话复用被冷却成员应被拒绝')
+    assert.equal(fromB.decision.info.code, 'MY_TEAMS_RATE_LIMIT_COOLDOWN')
+    assert.equal(fromB.decision.info.agent, 'SC2-A-worker')
+    assert.equal(fromB.decision.info.retryAt, cd.retryAt)
+    assert.match(fromB.decision.reason, /进程级、跨会话共享冷却/, '429 拒绝原因应告知跨会话共享冷却')
+    // 模型层 429 的既定语义：新 subagent 放行但提示共享冷却；只拦截同一成员 send_message/复用。
+    const subFromB = await decide('subagent', agentB, { name: 'SC2-A-worker', provider: 'p-shared', model: 'm-shared' }, { callId: 'sc2-call-reuse-B' })
+    assert.equal(subFromB.decision.kind, 'allow', '新 subagent 放行，但携带共享冷却提示')
+    assert.equal(subFromB.decision.hint, undefined, 'pre-execute 返回值仅放行；冷却提示由 evaluateToolGate/hint 路径给出')
+    const subFromBEval = mod.evaluateToolGate(fakeCtx, { name: 'subagent', arguments: { name: 'SC2-A-worker', provider: 'p-shared', model: 'm-shared' }, agent: agentB, callId: 'sc2-eval-reuse-B' })
+    assert.equal(subFromBEval.kind, 'allow')
+    assert.match(subFromBEval.hint, /新 subagent 已放行/)
+    assert.match(subFromBEval.hint, /降低并发|调整档位|改派其他路由/)
+
+    // 新成员名放行，但提示共享冷却/降并发；A/B 的其它成员不受该成员冷却牵连。
+    const fresh = await decide('subagent', agentB, { name: 'SC2-B-new', provider: 'p-shared', model: 'm-shared' }, { callId: 'sc2-call-B-new' })
+    assert.equal(fresh.decision.kind, 'allow')
+    const freshEval = mod.evaluateToolGate(fakeCtx, { name: 'subagent', arguments: { name: 'SC2-B-other', provider: 'p-shared', model: 'm-shared' }, agent: agentB, callId: 'sc2-eval-B-other' })
+    assert.equal(freshEval.kind, 'allow')
+    assert.match(freshEval.hint, /新 subagent 已放行/)
+    assert.match(freshEval.hint, /降低并发|调整档位|改派其他路由/)
+    const otherA = await decide('send_message', agentA, { agent: 'SC2-A-other', message: '其他成员' })
+    assert.equal(otherA.decision.kind, 'allow', 'A 会话其他成员不受同路由其他成员冷却影响')
+
+    // 60 秒后共享冷却解除，B 可再次复用该成员名。
+    t += 60000
+    const after60 = await decide('send_message', agentB, { agent: 'SC2-A-worker', message: '冷却结束' })
+    assert.equal(after60.decision.kind, 'allow', '跨会话共享冷却 60 秒后解除')
+    assert.equal(mod.schedulingSnapshot().cooldowns.length, 0)
+  } finally {
+    Date.now = realNow
+    await new Promise((resolve) => server.close(resolve))
+    mod.resetDelegationScheduling()
+    mod.resetTurnTracking()
+    mod.resetActiveSubagents()
+    mod.pruneDelegationReadiness(0)
   }
 })

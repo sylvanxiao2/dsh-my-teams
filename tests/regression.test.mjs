@@ -141,6 +141,68 @@ test('D-06: 选用此方法论打开新建弹窗并预选方法论', () => {
   assert.doesNotMatch(source, /onClick: \(\) => \{ setGoal\(''\); setChosenPb\(currentPb\.id\); setTab\('live'\) \}/)
 })
 
+test('SESS-CONC-PANEL: 双会话并发下真实 live 面板渲染共享建议并发 2/2 与活动 2（两会话 UI 摘要一致，不把 maxConcurrent 当每会话配额）', async () => {
+  // 真实回归数据来自 SESS-CONC-01 的部署契约：A/B 各 1 个 active（全局 base=2, activeCount=2），
+  // 第三个调用已被并发门禁拒绝，前端应从同一 delegation.scheduling 派生摘要而非自行按会话放大。
+  const policy = { maxAgents: 8, maxConcurrent: 2, budgetK: 100, modelTiers: {}, methodologyPolicy: 'smart' }
+  const runA = {
+    id: 'run-shared-A', sessionId: 'sess-shared-A', status: 'running', goal: '双会话共享上限 A', decision: '',
+    agents: [{ name: 'SC-worker-A', role: 'coder', status: 'running', task: 'A 任务' }], tasks: []
+  }
+  const runB = {
+    id: 'run-shared-B', sessionId: 'sess-shared-B', status: 'running', goal: '双会话共享上限 B', decision: '',
+    agents: [{ name: 'SC-worker-B', role: 'coder', status: 'running', task: 'B 任务' }], tasks: []
+  }
+  const sharedScheduling = {
+    baseConcurrency: 2,
+    effectiveConcurrency: 2,
+    concurrencyLimit: 2,
+    activeCount: 2,
+    activeSubagents: [
+      { key: 'sc-child-A', childId: 'sc-child-A', parentSessionId: 'sess-shared-A', name: 'SC-worker-A', provider: 'plain-A', model: 'mA' },
+      { key: 'sc-child-B', childId: 'sc-child-B', parentSessionId: 'sess-shared-B', name: 'SC-worker-B', provider: 'plain-B', model: 'mB' }
+    ],
+    pendingCount: 0,
+    activeTracking: true,
+    workbuddy: false,
+    lastRoute: null,
+    cooldowns: [], routeCooldowns: [], routeCooldownCount: 0,
+    contextExhausted: [], contextExhaustedCount: 0,
+    quotaNotices: [], quotaNoticeCount: 0,
+    events: [], totalRateLimits: 0, lastRateLimitAt: 0,
+    hint: ''
+  }
+  const stateFor = (self, other) => ({
+    currentRunId: self.id,
+    runs: [self, other],
+    roster: { currentRunId: self.id, currentMembers: self.agents, historyMembers: [] },
+    delegation: { readiness: [], scheduling: sharedScheduling },
+    playbooks: [], constitution: [], policy
+  })
+  const harnessA = createPanelHarness({ sessionId: 'sess-shared-A', getState: () => stateFor(runA, runB) })
+  const harnessB = createPanelHarness({ sessionId: 'sess-shared-B', getState: () => stateFor(runB, runA) })
+  await harnessA.flush(4)
+  await harnessB.flush(4)
+  const summaryA = harnessA.findByClass('mtp-sched-summary')
+  const summaryB = harnessB.findByClass('mtp-sched-summary')
+  assert.equal(summaryA.length, 1, 'A 会话 live 面板应渲染一条调度摘要')
+  assert.equal(summaryB.length, 1, 'B 会话 live 面板应渲染一条调度摘要')
+  const textA = harnessA.textOf(summaryA[0]).replace(/\s+/g, ' ').trim()
+  const textB = harnessB.textOf(summaryB[0]).replace(/\s+/g, ' ').trim()
+  assert.equal(textA, textB, 'A/B 面板共享同一 scheduling，摘要应一致')
+  assert.equal(textA, '建议并发 2/2 · 活动子 Agent 2 个 · 429 冷却 0 项 · 上下文超限 0 项')
+  assert.ok(!/NaN|undefined/.test(textA))
+  assert.ok(!textA.includes('超过建议并发'), '恰好满载不应误报超限')
+
+  // 只显示本会话的 1 名成员卡，但摘要仍来自跨会话共享的 activeCount/baseConcurrency。
+  assert.equal(harnessA.findByClass('mtp-agent').length, 1)
+  assert.equal(harnessB.findByClass('mtp-agent').length, 1)
+  assert.ok(harnessA.textOf(harnessA.findByClass('mtp-agent')[0]).includes('SC-worker-A'))
+  assert.ok(harnessB.textOf(harnessB.findByClass('mtp-agent')[0]).includes('SC-worker-B'))
+  assert.ok(!harnessA.textOf(harnessA.findByClass('mtp-agent')[0]).includes('SC-worker-B'))
+  assert.ok(!harnessB.textOf(harnessB.findByClass('mtp-agent')[0]).includes('SC-worker-A'))
+})
+
 test('MODEL-01: Host 未启用模型选择时仍返回完整目录，提示词不要求传模型参数', async () => {
   fakeHost.enabled = false
   fakeHost.allowed = []

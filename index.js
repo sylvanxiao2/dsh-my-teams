@@ -991,7 +991,7 @@ const DENIED_TOOL_PATTERNS = [
 const DELEGATION_DENY_GUIDANCE = '星阵要求主 Agent 只做调度、拆解、委派和验收，不得亲自执行具体工作。请先调用 star_report 的 start_run 启动本次运行，再在同一条助手消息中调用 subagent / subagent_fork 把具体工作交给本次子 Agent，并把「具体任务 / 验收标准」写进委派；状态上报请使用 star_report 工具（它是主 Agent 唯一允许的星阵状态上报通道）。'
 const DELEGATION_READY_GUIDANCE = '请先调用 star_report 的 {"action":"start_run","goal":"..."} 启动本次运行（确认成功后），再在同一条助手消息中并行调用 subagent / subagent_fork 创建本次子 Agent；历史可续接成员不算本次团队。'
 const RATE_LIMIT_TOOL_PATTERN = /^(?:subagent(?:_|$)|spawn(?:_|$)|send(?:_|$)|send_message$)/i
-const RATE_LIMIT_COOLDOWN_GUIDANCE = '请降低并发，等待冷却结束后再顺序重试，或改派其他 Agent / 路由；不要重复唤醒同一个已触发 429 的 Agent。'
+const RATE_LIMIT_COOLDOWN_GUIDANCE = '请降低并发，等待冷却结束后再顺序重试，或改派其他 Agent / 路由（进程级、跨会话共享冷却）；不要重复唤醒同一个已触发 429 的 Agent。'
 // v3.11 高效调度常量（不新增 policy 字段，费用由现有 maxConcurrent 推导）
 const WORKBUDDY_CONCURRENCY_CAP = 2
 const WORKBUDDY_PROVIDERS = ['workbuddy', 'workbuddy-global']
@@ -1386,6 +1386,8 @@ function pullLiveBoardTasks (ctx = pluginCtx) {
 /**
  * 429 感知调度状态（v3.9）：观察 subagent / spawn / send 类工具的最终结果，
  * 失败且命中 429/限流时记录冷却（按 Agent 名），并在冷却期内拦截对同一失败 Agent 的重复唤醒。
+ * 本对象是插件进程级唯一实例：并发计数、pendingSlots 预约、429/路由冷却、上下文超限均跨会话共享，
+ * 不按 sessionId 拆分额度；不同会话的 run/roster/readiness 仍按 sessionId 严格归属。
  */
 const delegationScheduling = {
   cooldowns: new Map(), // agentKey -> { agent, tool, at, retryAt, hits }
@@ -1483,8 +1485,18 @@ function findTurnRecord (sessionId, turn) {
 
 function trimMap (map, max) {
   if (!map || map.size <= max) return
+  const now = Date.now()
+  const isProtected = (rec) => {
+    if (!rec || typeof rec !== 'object') return false
+    // 活跃 child / 未过期预约或冷却优先保留；只有明确过期（或无时间字段）的记录才按 FIFO 淘汰。
+    if (Number.isFinite(rec.expiresAt)) return rec.expiresAt > now
+    if (Number.isFinite(rec.retryAt)) return rec.retryAt > now
+    if (rec.expiresAt === undefined && rec.retryAt === undefined) return true
+    return false
+  }
   const keys = [...map.keys()]
-  for (let i = 0; i < keys.length - max; i++) map.delete(keys[i])
+  const victims = keys.filter((k) => !isProtected(map.get(k))).concat(keys.filter((k) => isProtected(map.get(k))))
+  for (let i = 0; i < keys.length - max; i++) map.delete(victims[i])
 }
 
 function pushSchedulingEvent (ev) {
@@ -1836,7 +1848,8 @@ function handleAgentRequestFinish (ctx, payload) {
         if (agentName && Array.isArray(r.agents) && r.agents.some((a) => a && a.name === agentName)) { runId = r.id; break }
       }
     }
-    if (!runId) runId = currentRun()?.id || ''
+    // 无 child/parent/readiness/成员归属时保持 runId=''（进程级记录，fail-open），
+    // 不猜测第一条全局 currentRun；否则 A 的无归属失败会污染 B，或 A finish 误清 B。
     pruneScheduleState(now)
     delegationScheduling.lastFailure = { agent: agentName, childId, code, status, at: now }
     if (MODEL_FAILURE_CODE_QUOTA.test(code)) {
@@ -1915,7 +1928,8 @@ function clearContextExhaustedForRun (runId) {
   if (!runId) return 0
   let removed = 0
   for (const [k, ce] of [...delegationScheduling.contextExhausted]) {
-    if (!ce || !ce.runId || ce.runId === runId) {
+    // 仅清理明确归属该 run 的记录；无归属/进程级记录不因任一会话 finish 被误清。
+    if (ce && ce.runId === runId) {
       delegationScheduling.contextExhausted.delete(k)
       removed += 1
     }
@@ -2027,7 +2041,7 @@ function schedulingSnapshot (now = Date.now(), policy = state?.policy) {
   const effectiveConcurrency = Math.max(1, concurrencyLimit - Math.max(memberCooldownCount, routeCooldowns.length))
   const hints = []
   if (active.length) {
-    hints.push(`检测到 429 限流：${active.map((cd) => `${cd.agent}（约 ${Math.max(1, Math.ceil((cd.retryAt - now) / 1000))} 秒后可重试）`).join('、')}。建议并发降至 ${effectiveConcurrency}；${RATE_LIMIT_COOLDOWN_GUIDANCE}`)
+    hints.push(`检测到 429 限流：${active.map((cd) => `${cd.agent}（约 ${Math.max(1, Math.ceil((cd.retryAt - now) / 1000))} 秒后可重试）`).join('、')}。429 冷却按插件进程全局记录，会影响其他会话的新 subagent 建议并发与同成员复用；建议并发降至 ${effectiveConcurrency}；${RATE_LIMIT_COOLDOWN_GUIDANCE}`)
   }
   if (workbuddy) hints.push(`当前路由 ${lastRoute.provider || lastRoute.model} 为 WorkBuddy：有效并发上限 min(maxConcurrent, ${WORKBUDDY_CONCURRENCY_CAP}) = ${concurrencyLimit}（base=${baseConcurrency}）。`)
   if (contextExhausted.length) {
@@ -2039,9 +2053,6 @@ function schedulingSnapshot (now = Date.now(), policy = state?.policy) {
   if (activeCount > effectiveConcurrency) {
     const pendingText = pendingSlots.length ? `（含待启动预约 ${pendingSlots.length} 个）` : ''
     hints.push(`当前活动子 Agent ${activeCount} 个${pendingText}，超过建议并发 ${effectiveConcurrency}（${activeCount}/${effectiveConcurrency}）：请等待运行中的成员完成、复用空闲成员，或降低并发/减少同时创建的子 Agent。`)
-  }
-  if (activeCount > effectiveConcurrency && !hints.length) {
-    hints.push(`当前活动子 Agent ${activeCount} 个，超过并发上限 ${effectiveConcurrency}（${activeCount}/${effectiveConcurrency}）。`)
   }
   const hint = hints.join(' ')
   return {
