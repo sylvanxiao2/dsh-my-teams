@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>星阵 · 重设计交互原型（对齐实现 v3.11.0 工作树验收修复，61/61）</title>
+<title>星阵 · 重设计交互原型（对齐实现 v3.11.0 验收修复，已提交 36d8b15，61/61）</title>
 <style>
   :root{
     --bg:#f5f6f8; --panel:#ffffff; --soft:#f9fafb; --line:#e6e8ec; --line-strong:#d5d9e0;
@@ -500,7 +500,7 @@
   <!-- 主内容 -->
   <div class="main">
     <header class="topbar">
-      <div class="title-wrap"><h1>星阵</h1><span class="sub">动态编队 · 实时可观测</span><span class="pill purple" id="versionBadge" title="当前工作树验收修复态 v3.11.0（package 3.11.0，尚未提交；主干 61/61；历史提交 4aff96b）；本页为原型演示">对齐实现 v3.11.0</span></div>
+      <div class="title-wrap"><h1>星阵</h1><span class="sub">动态编队 · 实时可观测</span><span class="pill purple" id="versionBadge" title="当前实现 v3.11.0 验收修复（已提交 36d8b15，已推送 origin/release/v3.7.0；package 3.11.0；主干 61/61；历史提交 4aff96b）；本页为原型演示">对齐实现 v3.11.0</span></div>
       <span class="spacer"></span>
       <div class="tabs" role="tablist">
         <button class="tab active" data-view="live" role="tab">实时编队</button>
@@ -541,7 +541,7 @@
                 <strong>调度状态</strong>
                 <span class="pill blue" id="scheduleMode">待命</span>
                 <span class="tag-plan" style="font-size:10px;color:var(--purple);background:var(--purple-soft);border-radius:5px;padding:1px 6px;font-weight:600">v3.11 已实现</span>
-                <span class="note">上限 = policy.maxConcurrent（1–8，默认 4）· WorkBuddy 路由有效并发不超过 2 · 预算 5–1000 整数 k token · 多会话严格归属与并发预约修复已验收（当前工作树 61/61，尚未提交；历史 4aff96b 54/54）</span>
+                <span class="note">上限 = policy.maxConcurrent（1–8，默认 4）· WorkBuddy 路由有效并发不超过 2 · 预算 5–1000 整数 k token · 多会话严格归属与并发预约修复已验收（提交 36d8b15，61/61；历史 4aff96b 54/54）</span>
               </div>
               <div class="schedule-line" id="scheduleLine">建议并发 —/4 · 429 冷却 0 项 · 上下文超限 0 项</div>
               <div class="schedule-detail" id="scheduleDetail">待命：主 Agent 尚未创建本次成员；历史成员不计入本次团队。</div>
@@ -665,7 +665,7 @@
 
         <!-- ============ 视图 5：方法论库 ============ -->
         <section id="view-methods" class="view hidden">
-          <div class="section-head"><h2>v3.11 高效调度协议（已实现）</h2><span class="note">当前实现为工作树验收修复态 v3.11.0（package 3.11.0，尚未提交；主干 61/61）；以下要点已落地，本页为原型演示</span></div>
+          <div class="section-head"><h2>v3.11 高效调度协议（已实现）</h2><span class="note">当前实现为验收修复 v3.11.0（已提交 36d8b15，已推送 origin/release/v3.7.0；package 3.11.0；主干 61/61）；以下要点已落地，本页为原型演示</span></div>
           <div class="constitution" id="protocolSummary" style="margin-bottom:14px">
             <h3>高效调度要点 <span class="pill purple" style="margin-left:6px">v3.11 已实现</span></h3>
             <div class="sub">先拆 DAG 再并行发起独立批次；按护栏与健康状态调度。完整协议可在顶栏「协作协议」查看。</div>
@@ -796,7 +796,7 @@
   <div class="modal wide" role="dialog" aria-modal="true" aria-labelledby="protocolTitle">
     <button class="close-x" data-close="protocolMask" aria-label="关闭">×</button>
     <h3 id="protocolTitle">星阵协作协议 · v3.11 高效调度与多会话隔离（已实现）</h3>
-    <div class="desc">v3.11.0 已实现（基线提交链 <code>1ef14e7</code> → <code>a50efa0</code> → <code>cee5368</code> → <code>4aff96b</code>，package 3.11.0）；当前工作树验收修复态尚未提交（主干 61/61），以下为已落地的高效调度与多会话运行隔离规则，本页仅作原型可视化演示（不调用真实插件接口）。不新增运行护栏字段，预算上限仍为 5–1000 整数（k token），默认方法论策略仍为 smart / free / bind 三选项（默认 smart）；既有锚点保留：智能模式三选项、并发与预算字段、委派简报五要素。</div>
+    <div class="desc">v3.11.0 已实现（提交链 <code>1ef14e7</code> → <code>a50efa0</code> → <code>cee5368</code> → <code>4aff96b</code> → <code>36d8b15</code>，package 3.11.0）；验收修复已提交 <code>36d8b15</code> 并推送 <code>origin/release/v3.7.0</code>（主干 61/61），以下为已落地的高效调度与多会话运行隔离规则，本页仅作原型可视化演示（不调用真实插件接口）。不新增运行护栏字段，预算上限仍为 5–1000 整数（k token），默认方法论策略仍为 smart / free / bind 三选项（默认 smart）；既有锚点保留：智能模式三选项、并发与预算字段、委派简报五要素。</div>
     <div class="section-label">一、调度规则（高效调度）</div>
     <ul class="role-list" id="protocolDetailList"></ul>
     <div class="section-label">二、委派简报六要素（保留旧五要素，新增回报格式）</div>
@@ -806,9 +806,9 @@
     <ul class="role-list">
       <li><b>状态如实上报：</b>成员状态为 <code>idle</code> 空闲（可续接）、<code>running</code> 执行中、<code>429 冷却</code>、<code>上下文超限</code>（不可复用）；空闲成员不得被静默标为执行中。</li>
       <li><b>护栏：</b>最大并发 = <code>policy.maxConcurrent</code>（1–8，默认 4）；WorkBuddy 路由（<code>workbuddy</code> / <code>workbuddy-global</code>）有效并发不超过 2；预算上限 5–1000 的整数（单位 k token）；不新增运行护栏字段。</li>
-      <li><b>P0 / P1 已实现范围：</b><code>report_agent</code> 接受并持久化 <code>idle</code>；<code>starReportText</code> 成功摘要精简（不返回完整 readiness / cooldowns JSON）；事件驱动接入 <code>session/event</code>、<code>subagent/start</code>、<code>subagent/end</code>、<code>agent/request-finish</code> 与 <code>tools/result</code> 兼容兜底，覆盖 turn 级委派门禁与严格会话归属、运行时并发上限（WorkBuddy 有效并发 <code>min(maxConcurrent, 2)</code>）、模型层 429 冷却 60s、<code>CONTEXT_WINDOW_EXCEEDED</code> 30 分钟 TTL、name↔childId 配对，失败/事件缺失 fail-open；当前工作树验收修复（尚未提交）：<code>readinessRunForSession</code>/<code>recordDelegationStart</code> 严格 sessionId、<code>turnGate</code>、<code>pullLiveBoardTasks</code>、<code>sectionInterventionRun</code>/失败 runId 归属、<code>consumeSubagentSlot</code> 按 childSession 防抢预约、<code>pendingSlots</code> 2 分钟预约、active 30 分钟 TTL+宿主存活保护、<code>finish_run</code> 只清本 run/session、<code>GATE-16~19</code>、<code>RUN-02/03</code>、<code>HIGH-1/LOW-1</code>；<code>SCHED-01</code> 超并发时向 <code>hint</code> 解释并含待启动预约数；<code>PROMPT-02</code> 固定 fixture 9813→7729（21.24%，≤7850）与 <code>PROTOCOL-CONTRACT</code> 旧版本断言参数化。当前工作树主干隔离实跑 <strong>61/61</strong>（regression 27 + delegation-gate 34）；历史提交 <code>4aff96b</code> 54/54（25+29；<code>cee5368</code> 50/50）。</li>
+      <li><b>P0 / P1 已实现范围：</b><code>report_agent</code> 接受并持久化 <code>idle</code>；<code>starReportText</code> 成功摘要精简（不返回完整 readiness / cooldowns JSON）；事件驱动接入 <code>session/event</code>、<code>subagent/start</code>、<code>subagent/end</code>、<code>agent/request-finish</code> 与 <code>tools/result</code> 兼容兜底，覆盖 turn 级委派门禁与严格会话归属、运行时并发上限（WorkBuddy 有效并发 <code>min(maxConcurrent, 2)</code>）、模型层 429 冷却 60s、<code>CONTEXT_WINDOW_EXCEEDED</code> 30 分钟 TTL、name↔childId 配对，失败/事件缺失 fail-open；验收修复（已提交 <code>36d8b15</code>、已推送 <code>origin/release/v3.7.0</code>）：<code>readinessRunForSession</code>/<code>recordDelegationStart</code> 严格 sessionId、<code>turnGate</code>、<code>pullLiveBoardTasks</code>、<code>sectionInterventionRun</code>/失败 runId 归属、<code>consumeSubagentSlot</code> 按 childSession 防抢预约、<code>pendingSlots</code> 2 分钟预约、active 30 分钟 TTL+宿主存活保护、<code>finish_run</code> 只清本 run/session、<code>GATE-16~19</code>、<code>RUN-02/03</code>、<code>HIGH-1/LOW-1</code>；<code>SCHED-01</code> 超并发时向 <code>hint</code> 解释并含待启动预约数；<code>PROMPT-02</code> 固定 fixture 9813→7729（21.24%，≤7850）与 <code>PROTOCOL-CONTRACT</code> 旧版本断言参数化。<code>36d8b15</code> 主干隔离实跑 <strong>61/61</strong>（regression 27 + delegation-gate 34）；历史提交 <code>4aff96b</code> 54/54（25+29；<code>cee5368</code> 50/50）。</li>
       <li><b>原型演示口径：</b>建议并发为演示启发式（min(有效并发上限, 本次成员中非异常者)，含 done / waiting），不等同于真实插件 <code>delegation.scheduling</code> 的实现口径；原型不消费外部 state 的 <code>scheduling</code> 字段（缺省由内部演示数据兜底），旧 state 兼容性由 PANEL-02 自动化覆盖；429 冷却（60s）与上下文超限（TTL 30 分钟）在原型中各自到期清理并恢复成员状态；同一成员双记录并存由 GATE-15 自动化验证，本原型不演示。</li>
-      <li><b>实现边界：</b>v3.11.0 当前工作树验收修复态（尚未提交；主干自动化 61/61 通过，历史提交 <code>4aff96b</code> 54/54；PROMPT-02 固定 fixture 提示段 7729 字符 / 87 行，较干净 fixture 基线 9813 字符 / 84 行降 2084 字符 / 21.24%，≤7850、≤9000、降幅 ≥20% 均通过；历史 live 观测 9876 非基线）；本页控件仅作原型演示，不替代真实插件与自动化验收，真实浏览器/会话走查仍为探索项。</li>
+      <li><b>实现边界：</b>v3.11.0 验收修复（已提交 <code>36d8b15</code>、已推送 <code>origin/release/v3.7.0</code>；主干自动化 61/61 通过，历史提交 <code>4aff96b</code> 54/54；PROMPT-02 固定 fixture 提示段 7729 字符 / 87 行，较干净 fixture 基线 9813 字符 / 84 行降 2084 字符 / 21.24%，≤7850、≤9000、降幅 ≥20% 均通过；历史 live 观测 9876 非基线）；本页控件仅作原型演示，不替代真实插件与自动化验收，真实浏览器/会话走查仍为探索项。</li>
       <li><b>验收：</b>小任务只派 1 名；0 名子 Agent 不能 <code>finish_run</code>；不得把库外未核实的标准当作既定约束。</li>
     </ul>
     <div class="modal-foot"><button class="btn primary" data-close="protocolMask">知道了</button></div>
