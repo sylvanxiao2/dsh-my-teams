@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>星阵 · 重设计交互原型（对齐实现 v3.11.0）</title>
+<title>星阵 · 重设计交互原型（对齐实现 v3.11.0，提交 4aff96b）</title>
 <style>
   :root{
     --bg:#f5f6f8; --panel:#ffffff; --soft:#f9fafb; --line:#e6e8ec; --line-strong:#d5d9e0;
@@ -240,6 +240,10 @@
   .constitution{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:15px 17px;box-shadow:var(--shadow)}
   .constitution h3{margin:0 0 4px;font-size:13px}
   .constitution .sub{font-size:11px;color:var(--text-3);margin-bottom:10px}
+  .constitution .con-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:4px}
+  .constitution .con-head h3{margin:0;font-size:13px}
+  .constitution .con-head .spacer{flex:1}
+  .constitution .con-head .btn:disabled{opacity:.45;cursor:not-allowed;background:var(--soft)}
   .principles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:repeat(3,auto);grid-auto-flow:column;gap:7px 18px;margin:0;padding:0;list-style:none;counter-reset:pr}
   .principles li{counter-increment:pr;position:relative;padding-left:24px;font-size:12px;color:var(--text-2);line-height:1.6}
   .principles li::before{content:counter(pr);position:absolute;left:0;top:1px;width:17px;height:17px;border-radius:50%;background:var(--accent-soft);color:#0b8062;font-size:10px;font-weight:700;display:grid;place-items:center}
@@ -370,6 +374,66 @@
   .six-elements{display:flex;gap:6px;flex-wrap:wrap;margin-top:9px}
   .six-elements .tag{font-size:11px;background:var(--blue-soft);color:#1e40af;padding:3px 8px;border-radius:5px;line-height:1.5}
 
+  /* 方法论库：pill 切换 + 两栏详情 */
+  .pb-tabs{display:flex;gap:7px;flex-wrap:wrap;margin-bottom:12px}
+  .pb-tab{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);background:var(--panel);color:var(--text-2);border-radius:20px;padding:5px 11px;font-size:12px;line-height:1.5;transition:.15s}
+  .pb-tab:hover{border-color:#b8e6d8;color:var(--text);background:#f4fbf8}
+  .pb-tab.on{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:650;box-shadow:0 2px 8px rgba(16,163,127,.26)}
+  .pb-tab.on:hover{background:var(--accent);border-color:var(--accent);color:#fff}
+  .pb-tab-n{font-size:10px;font-weight:600;line-height:16px;min-width:18px;padding:0 5px;border-radius:10px;text-align:center;background:var(--gray-soft);color:var(--text-2);font-variant-numeric:tabular-nums}
+  .pb-tab.on .pb-tab-n{background:rgba(255,255,255,.24);color:#fff}
+  .pb-tab-flag{font-size:9px;font-weight:600;line-height:15px;padding:0 5px;border-radius:8px;background:var(--purple-soft);color:var(--purple)}
+  .pb-tab.on .pb-tab-flag{background:rgba(255,255,255,.24);color:#fff}
+  .pb-detail{background:var(--panel);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow);padding:16px 18px 18px;animation:fadeUp .2s ease}
+  .pb-head{display:flex;align-items:flex-start;gap:11px;flex-wrap:wrap}
+  .pb-icon{width:40px;height:40px;flex:none;border-radius:11px;background:linear-gradient(135deg,var(--accent-soft) 0%,var(--blue-soft) 100%);display:grid;place-items:center;font-size:19px;line-height:1}
+  .pb-head-main{flex:1;min-width:180px}
+  .pb-name{margin:0;font-size:16px;font-weight:650;line-height:1.4;display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+  .pb-route{font-size:12px;color:var(--text-2);margin-top:3px;line-height:1.5}
+  .pb-arrow{color:var(--accent);font-weight:600;margin:0 2px}
+  .pb-actions{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin-left:auto;padding-top:2px}
+  .pb-actions .btn.sm{padding:5px 11px;font-size:12px}
+  .pb-del{color:var(--red);border-color:#f3c6c6;background:#fff}
+  .pb-del:hover:not(:disabled){background:var(--red-soft);border-color:#eaa9a9}
+  .pb-desc{margin:10px 0 9px;font-size:12px;color:var(--text-2);line-height:1.65}
+  .pb-kw{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:14px}
+  .pb-kw .tag{font-size:11px;border-radius:20px;padding:2px 9px;background:var(--soft);border:1px solid var(--line);color:var(--text-2)}
+  .pb-kw .tag::before{content:"#";color:var(--accent);font-weight:600;margin-right:1px}
+  .pb-grid{display:grid;grid-template-columns:minmax(250px,38%) minmax(0,1fr);gap:14px;align-items:start}
+  .pb-side{display:flex;flex-direction:column;gap:10px;min-width:0}
+  .pb-box{background:var(--soft);border:1px solid var(--line);border-radius:10px;padding:11px 12px}
+  .pb-box-h{display:flex;align-items:center;gap:6px;font-size:12px;font-weight:650;color:var(--text);margin-bottom:8px;line-height:1.4}
+  .pb-box-ic{width:18px;height:18px;flex:none;border-radius:5px;display:grid;place-items:center;font-size:10px;font-weight:700;background:var(--accent-soft);color:#0b8062}
+  .pb-box-ic.blue{background:var(--blue-soft);color:var(--blue)}
+  .pb-box-ic.amber{background:var(--amber-soft);color:var(--amber)}
+  .pb-count{margin-left:auto;font-size:10px;font-weight:600;color:var(--text-3);background:#fff;border:1px solid var(--line);border-radius:10px;padding:0 7px;line-height:16px;white-space:nowrap;font-variant-numeric:tabular-nums}
+  .pb-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:7px}
+  .pb-list li{position:relative;font-size:12px;color:var(--text-2);line-height:1.6;padding-left:20px}
+  .pb-list li b{color:var(--text);font-weight:600}
+  .pb-num{counter-reset:pbp}
+  .pb-num li{counter-increment:pbp}
+  .pb-num li::before{content:counter(pbp);position:absolute;left:0;top:2px;width:15px;height:15px;border-radius:50%;background:var(--accent-soft);color:#0b8062;font-size:9px;font-weight:700;display:grid;place-items:center}
+  .pb-check li::before{content:"✓";position:absolute;left:0;top:1px;width:15px;height:15px;border-radius:4px;background:var(--blue-soft);color:var(--blue);font-size:9px;font-weight:700;display:grid;place-items:center}
+  .pb-std{display:flex;gap:5px;flex-wrap:wrap}
+  .pb-std .tag{font-size:10.5px;background:#fff;border:1px solid var(--line);color:var(--text-2);padding:2px 7px;line-height:1.5}
+  .pb-roles{display:flex;flex-direction:column;gap:8px;min-width:0}
+  .pb-col-h{display:flex;align-items:center;gap:8px;font-size:12px;font-weight:650;color:var(--text);line-height:1.4;padding:1px 2px}
+  .pb-role{background:var(--soft);border:1px solid var(--line);border-radius:10px;padding:9px 11px 10px;transition:border-color .15s,background .15s,box-shadow .15s}
+  .pb-role:hover{border-color:#b8e6d8;background:#f5fbf9;box-shadow:0 2px 10px rgba(16,163,127,.08)}
+  .pb-role-top{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+  .pb-role-name{font-size:12.5px;font-weight:650;color:var(--text);line-height:1.4}
+  .pb-role-id{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:10px;color:var(--text-3);background:#fff;border:1px solid var(--line);border-radius:5px;padding:0 5px;line-height:16px}
+  .pb-role-top .pill{font-size:10px;padding:1px 7px}
+  .pb-role-btn{margin-left:auto;background:#fff;border:1px solid var(--line-strong);color:var(--text-2);border-radius:6px;padding:2px 8px;font-size:10px;line-height:1.5;transition:.15s}
+  .pb-role-btn:hover{background:var(--blue-soft);border-color:#c7dbff;color:var(--blue)}
+  .pb-role-rows{display:flex;flex-direction:column;gap:4px;margin-top:7px}
+  .pb-row{display:flex;align-items:flex-start;gap:7px}
+  .pb-row-k{flex:none;font-size:10px;font-weight:600;line-height:16px;padding:0 5px;border-radius:4px;min-width:32px;text-align:center}
+  .pb-row-k.k-duty{background:var(--accent-soft);color:#0b8062}
+  .pb-row-k.k-deliv{background:var(--blue-soft);color:var(--blue)}
+  .pb-row-k.k-dod{background:var(--amber-soft);color:#b45309}
+  .pb-row-v{flex:1;min-width:0;font-size:11.5px;color:var(--text-2);line-height:1.6;word-break:break-word}
+
   /* Toast */
   .toast-wrap{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;gap:8px;z-index:80;pointer-events:none}
   .toast{background:#1c2028;color:#fff;border-radius:9px;padding:9px 13px;font-size:12px;line-height:1.5;box-shadow:0 8px 28px rgba(16,24,40,.25);display:flex;align-items:center;gap:8px;max-width:340px;animation:toastIn .22s ease}
@@ -390,6 +454,9 @@
     .metrics{grid-template-columns:repeat(3,minmax(0,1fr))}
     .blueprints{grid-template-columns:repeat(2,minmax(0,1fr))}
   }
+  @media (max-width:1060px){
+    .pb-grid{grid-template-columns:1fr}
+  }
   @media (max-width:980px){
     .rail{display:none}
     .inspector{width:250px;flex-basis:250px}
@@ -408,6 +475,7 @@
     .demo-panel .demo-btns{justify-content:flex-start}
     .demo-panel .demo-note{text-align:left}
     .protocol-grid{grid-template-columns:1fr}
+    .pb-actions{margin-left:0}
   }
 </style>
 </head>
@@ -432,7 +500,7 @@
   <!-- 主内容 -->
   <div class="main">
     <header class="topbar">
-      <div class="title-wrap"><h1>星阵</h1><span class="sub">动态编队 · 实时可观测</span><span class="pill purple" id="versionBadge" title="当前实现基线 v3.11.0（提交 1ef14e7，package 3.11.0）；本页为原型演示">对齐实现 v3.11.0</span></div>
+      <div class="title-wrap"><h1>星阵</h1><span class="sub">动态编队 · 实时可观测</span><span class="pill purple" id="versionBadge" title="当前实现基线 v3.11.0（提交 4aff96b，package 3.11.0；多会话运行隔离修复）；本页为原型演示">对齐实现 v3.11.0</span></div>
       <span class="spacer"></span>
       <div class="tabs" role="tablist">
         <button class="tab active" data-view="live" role="tab">实时编队</button>
@@ -444,7 +512,7 @@
       </div>
       <div class="top-actions">
         <button class="btn sm" id="btnPolicy" title="模型与预算策略">⚙ 模型与预算</button>
-        <button class="btn sm" id="btnProtocol" title="查看 v3.11 高效调度协议要点（已实现）">📜 协作协议</button>
+        <button class="btn sm" id="btnProtocol" title="查看 v3.11 高效调度与多会话隔离协议要点（已实现）">📜 协作协议</button>
         <button class="btn primary sm" id="btnNew">＋ 新建团队</button>
       </div>
     </header>
@@ -466,14 +534,14 @@
           </div>
 
           <!-- v3.11 实现版：调度状态行 + 原型演示控件 -->
-          <div class="schedule-bar" id="scheduleBar" role="status" aria-live="polite" aria-label="v3.11 调度状态（实现对齐；原型演示）">
+          <div class="schedule-bar" id="scheduleBar" role="status" aria-live="polite" aria-label="v3.11 调度状态（实现对齐；原型演示；多会话隔离修复已落地）">
             <div class="schedule-icon" aria-hidden="true">⟳</div>
             <div class="schedule-main">
               <div class="schedule-head">
                 <strong>调度状态</strong>
                 <span class="pill blue" id="scheduleMode">待命</span>
                 <span class="tag-plan" style="font-size:10px;color:var(--purple);background:var(--purple-soft);border-radius:5px;padding:1px 6px;font-weight:600">v3.11 已实现</span>
-                <span class="note">上限 = policy.maxConcurrent（1–8，默认 4）· WorkBuddy 路由有效并发不超过 2 · 预算 5–1000 整数 k token</span>
+                <span class="note">上限 = policy.maxConcurrent（1–8，默认 4）· WorkBuddy 路由有效并发不超过 2 · 预算 5–1000 整数 k token · 多会话隔离已落地（提交 4aff96b，54/54）</span>
               </div>
               <div class="schedule-line" id="scheduleLine">建议并发 —/4 · 429 冷却 0 项 · 上下文超限 0 项</div>
               <div class="schedule-detail" id="scheduleDetail">待命：主 Agent 尚未创建本次成员；历史成员不计入本次团队。</div>
@@ -597,7 +665,7 @@
 
         <!-- ============ 视图 5：方法论库 ============ -->
         <section id="view-methods" class="view hidden">
-          <div class="section-head"><h2>v3.11 高效调度协议（已实现）</h2><span class="note">当前实现基线 v3.11.0（提交 1ef14e7，package 3.11.0）；以下要点已落地，本页为原型演示</span></div>
+          <div class="section-head"><h2>v3.11 高效调度协议（已实现）</h2><span class="note">当前实现基线 v3.11.0（提交 4aff96b，package 3.11.0）；以下要点已落地，本页为原型演示</span></div>
           <div class="constitution" id="protocolSummary" style="margin-bottom:14px">
             <h3>高效调度要点 <span class="pill purple" style="margin-left:6px">v3.11 已实现</span></h3>
             <div class="sub">先拆 DAG 再并行发起独立批次；按护栏与健康状态调度。完整协议可在顶栏「协作协议」查看。</div>
@@ -610,15 +678,20 @@
             </div>
           </div>
           <div class="section-head"><h2>通用工作宪法</h2><span class="note">无论匹配到哪套方法论，以下原则始终生效</span></div>
-          <div class="constitution">
-            <h3>通用工作宪法</h3>
-            <div class="sub">主 Agent 与所有子 Agent 共同遵守；方法论只在其上叠加领域做法。</div>
+          <div class="constitution" id="constitutionCard">
+            <div class="con-head">
+              <h3>通用工作宪法</h3>
+              <span class="pill green" id="constitutionState">默认</span>
+              <span class="spacer"></span>
+              <button class="btn sm" id="btnEditConstitution" type="button" title="编辑通用工作宪法">✎ 编辑宪法</button>
+              <button class="btn sm" id="btnResetConstitution" type="button" title="当前已是默认内容" disabled>↺ 恢复默认</button>
+            </div>
+            <div class="sub">主 Agent 与所有子 Agent 共同遵守；方法论只在其上叠加领域做法。修改仅作用于本原型演示（内存态，刷新页面后恢复默认）。</div>
             <ul class="principles" id="principlesList"></ul>
           </div>
-          <div class="section-head"><h2>内置方法论</h2><span class="note">智能模式按目标匹配；未命中或置信度不足时回退到自由编队</span></div>
-          <div class="card-grid" id="pbGrid"></div>
-          <div class="section-head"><h2>自定义方法论</h2><span class="note">沉淀团队自己的打法，匹配逻辑与内置方法论一致</span><span class="spacer"></span><button class="btn sm" id="btnNewMethod">＋ 新建方法论</button></div>
-          <div class="card-grid" id="customPbList"></div>
+          <div class="section-head"><h2>方法论库</h2><span class="note">智能模式按目标匹配；未命中或置信度不足时回退到自由编队 · 点击标签切换，角色可点开角色卡预览</span><span class="spacer"></span><button class="btn sm" id="btnNewMethod">＋ 新建方法论</button></div>
+          <div class="pb-tabs" id="pbTabs" role="tablist" aria-label="方法论切换"></div>
+          <div id="pbDetail"></div>
         </section>
 
         <!-- ============ 视图 6：静态名册 ============ -->
@@ -722,8 +795,8 @@
 <div class="mask" id="protocolMask">
   <div class="modal wide" role="dialog" aria-modal="true" aria-labelledby="protocolTitle">
     <button class="close-x" data-close="protocolMask" aria-label="关闭">×</button>
-    <h3 id="protocolTitle">星阵协作协议 · v3.11 高效调度（已实现）</h3>
-    <div class="desc">v3.11.0 已实现（提交 1ef14e7，package 3.11.0），当前实现基线 v3.11.0；以下为已落地的高效调度规则，本页仅作原型可视化演示（不调用真实插件接口）。不新增运行护栏字段，预算上限仍为 5–1000 整数（k token），默认方法论策略仍为 smart / free / bind 三选项（默认 smart）；既有锚点保留：智能模式三选项、并发与预算字段、委派简报五要素。</div>
+    <h3 id="protocolTitle">星阵协作协议 · v3.11 高效调度与多会话隔离（已实现）</h3>
+    <div class="desc">v3.11.0 已实现（提交链 <code>1ef14e7</code> → <code>a50efa0</code> → <code>cee5368</code> → <code>4aff96b</code>，package 3.11.0），当前实现基线 v3.11.0；以下为已落地的高效调度与多会话运行隔离规则，本页仅作原型可视化演示（不调用真实插件接口）。不新增运行护栏字段，预算上限仍为 5–1000 整数（k token），默认方法论策略仍为 smart / free / bind 三选项（默认 smart）；既有锚点保留：智能模式三选项、并发与预算字段、委派简报五要素。</div>
     <div class="section-label">一、调度规则（高效调度）</div>
     <ul class="role-list" id="protocolDetailList"></ul>
     <div class="section-label">二、委派简报六要素（保留旧五要素，新增回报格式）</div>
@@ -733,9 +806,9 @@
     <ul class="role-list">
       <li><b>状态如实上报：</b>成员状态为 <code>idle</code> 空闲（可续接）、<code>running</code> 执行中、<code>429 冷却</code>、<code>上下文超限</code>（不可复用）；空闲成员不得被静默标为执行中。</li>
       <li><b>护栏：</b>最大并发 = <code>policy.maxConcurrent</code>（1–8，默认 4）；WorkBuddy 路由（<code>workbuddy</code> / <code>workbuddy-global</code>）有效并发不超过 2；预算上限 5–1000 的整数（单位 k token）；不新增运行护栏字段。</li>
-      <li><b>P0 / P1 已实现范围：</b><code>report_agent</code> 接受并持久化 <code>idle</code>；<code>starReportText</code> 成功摘要精简（不返回完整 readiness / cooldowns JSON）；事件驱动接入 <code>session/event</code>、<code>subagent/start</code>、<code>subagent/end</code>、<code>agent/request-finish</code> 与 <code>tools/result</code> 兼容兜底，覆盖 turn 级委派门禁、运行时并发上限（WorkBuddy 有效并发 <code>min(maxConcurrent, 2)</code>）、模型层 429 冷却 60s、<code>CONTEXT_WINDOW_EXCEEDED</code> 30 分钟 TTL、name↔childId 配对，失败/事件缺失 fail-open；提交 <code>1ef14e7</code> 隔离实跑 48/48。</li>
+      <li><b>P0 / P1 已实现范围：</b><code>report_agent</code> 接受并持久化 <code>idle</code>；<code>starReportText</code> 成功摘要精简（不返回完整 readiness / cooldowns JSON）；事件驱动接入 <code>session/event</code>、<code>subagent/start</code>、<code>subagent/end</code>、<code>agent/request-finish</code> 与 <code>tools/result</code> 兼容兜底，覆盖 turn 级委派门禁、运行时并发上限（WorkBuddy 有效并发 <code>min(maxConcurrent, 2)</code>）、模型层 429 冷却 60s、<code>CONTEXT_WINDOW_EXCEEDED</code> 30 分钟 TTL、name↔childId 配对，失败/事件缺失 fail-open；多会话运行隔离修复（<code>4aff96b</code>）：<code>normalizeSessionId</code>（trim+clip 120）、<code>runBelongsToSession</code>、<code>resolveTeamRun</code>/<code>selectViewRun</code> 仅回落遗留 run、面板 <code>useSessions</code>/<code>getCurrentSessionId</code> 与 <code>?sessionId=</code>/body <code>sessionId</code>/<code>runId</code>、<code>roster.currentMembers</code>、<code>LEGACY_PROTOCOL_VERSIONS</code> 加入 <code>'3.11'</code>；<code>SCHED-01</code> 超并发时向 <code>hint</code> 追加中文提示；提交 <code>4aff96b</code> 隔离实跑 54/54（regression 25 + delegation-gate 29；<code>cee5368</code> 50/50）。</li>
       <li><b>原型演示口径：</b>建议并发为演示启发式（min(有效并发上限, 本次成员中非异常者)，含 done / waiting），不等同于真实插件 <code>delegation.scheduling</code> 的实现口径；原型不消费外部 state 的 <code>scheduling</code> 字段（缺省由内部演示数据兜底），旧 state 兼容性由 PANEL-02 自动化覆盖；429 冷却（60s）与上下文超限（TTL 30 分钟）在原型中各自到期清理并恢复成员状态；同一成员双记录并存由 GATE-15 自动化验证，本原型不演示。</li>
-      <li><b>实现边界：</b>v3.11.0 已实现并提交（<code>1ef14e7</code>，自动化 48/48 通过；PROMPT-02 固定 fixture 提示段 7729 字符，较基线 9876 降 21.74%）；本页控件仅作原型演示，不替代真实插件与自动化验收，真实浏览器/会话走查仍为探索项。</li>
+      <li><b>实现边界：</b>v3.11.0 已实现并提交（<code>4aff96b</code>，自动化 54/54 通过；PROMPT-02 固定 fixture 提示段 7729 字符，较干净 fixture 基线 9813 降 2084 字符 / 21.24%，≤7850、≤9000、降幅 ≥20% 均通过；历史 live 观测 9876 非基线）；本页控件仅作原型演示，不替代真实插件与自动化验收，真实浏览器/会话走查仍为探索项。</li>
       <li><b>验收：</b>小任务只派 1 名；0 名子 Agent 不能 <code>finish_run</code>；不得把库外未核实的标准当作既定约束。</li>
     </ul>
     <div class="modal-foot"><button class="btn primary" data-close="protocolMask">知道了</button></div>
@@ -802,6 +875,21 @@
       <textarea class="textarea" id="mPrinciples" rows="3" placeholder="先事实后判断&#10;每个结论至少两个来源"></textarea>
     </div>
     <div class="modal-foot"><button class="btn" data-close="methodMask">取消</button><button class="btn primary" id="btnSaveMethod">保存方法论</button></div>
+  </div>
+</div>
+
+<!-- 编辑通用工作宪法弹窗 -->
+<div class="mask" id="constitutionMask">
+  <div class="modal wide" role="dialog" aria-modal="true" aria-labelledby="constitutionTitle">
+    <button class="close-x" data-close="constitutionMask" aria-label="关闭">×</button>
+    <h3 id="constitutionTitle">编辑通用工作宪法</h3>
+    <div class="desc">每行一条，格式为「标题：描述」。保存后立即作用于通用宪法列表与所有角色卡预览；默认基线始终保留，可随时「恢复默认」。</div>
+    <div class="form-field" style="margin-top:10px">
+      <label for="constitutionInput">宪法条目（每行一条，当前 <span id="constitutionCount">8</span> 条，最多 24 条，每条不超过 300 字）</label>
+      <textarea class="textarea" id="constitutionInput" rows="12" style="line-height:1.7" placeholder="先读后改：改前先读现状与约定，不凭猜测覆盖。&#10;最小变更：只做范围内必要改动，不擅自扩大或引入无关依赖。"></textarea>
+      <div class="hint">用中文冒号「：」或英文冒号「:」分隔标题与描述（以首个冒号切分）；只写标题时描述留空即可；留空行会被忽略。至少保留 1 条，标题不能为空。</div>
+    </div>
+    <div class="modal-foot"><button class="btn" data-close="constitutionMask">取消</button><button class="btn primary" id="btnSaveConstitution">保存宪法</button></div>
   </div>
 </div>
 
@@ -874,14 +962,22 @@ let routeCheckedAt = '';
 /* ============================================================
    领域数据
    ============================================================ */
+/* 原始默认基线：逐字对应生产默认的 8 条「通用工作宪法」提示词（见 index.js DEFAULT CONSTITUTION，按首个中文冒号拆为 [标题, 描述]）。
+   此常量只读，不随编辑修改；编辑后的当前态存于 constitution，「恢复默认」从 CONSTITUTION_DEFAULT 深拷贝还原。 */
 const CONSTITUTION = [
-  ['目标先行', '先复述目标与验收标准，再拆解任务；目标不清时先澄清。'],
-  ['单一总控', '只有主 Agent 可以创建、调度与验收子 Agent（星形编队，递归深度 1）。'],
-  ['最小充分编队', '先拆解 DAG；小任务只派 1 名，按任务并行度与能力缺口扩编；0 名子 Agent 不能 finish_run。'],
-  ['写范围隔离与单写者', '同一文件同一时间只允许一个写入者；并行成员不得写入同一文件范围，越界写入需主 Agent 重新分配。'],
-  ['证据验收', '任务完成以可验证产出为准，不以口头声明为准。'],
-  ['预算与护栏', '最大并发 1–8（默认 4，WorkBuddy 路由有效并发不超过 2）；不得超过最大子 Agent、并发与预算上限，接近上限时先收敛范围。']
+  ['先读后改', '改前先读现状与约定，不凭猜测覆盖。'],
+  ['最小变更', '只做范围内必要改动，不擅自扩大或引入无关依赖。'],
+  ['严格边界', '只在指定 write_scopes 内写；跨范围先回报。'],
+  ['事实与推断分离', '结论可溯源，不确定标「待验证」，不臆造。'],
+  ['结构化汇报', '交付给「产出 / 依据 / 未完成或风险 / 待确认项」。'],
+  ['阻塞即上报', '权限/依赖/信息缺失立即回报，不静默硬编。'],
+  ['可追溯可回滚', '决策与改动留痕；高风险先确认、可回退。'],
+  ['遵循平台原生能力', '复用 subagent、共享任务板与投影，不重复造调度器。']
 ];
+const CONSTITUTION_DEFAULT = JSON.parse(JSON.stringify(CONSTITUTION));
+function cloneConstitution(list){ return list.map(([t, d]) => [String(t), String(d)]); }
+let constitution = cloneConstitution(CONSTITUTION_DEFAULT);
+function isConstitutionModified(){ return JSON.stringify(constitution) !== JSON.stringify(CONSTITUTION_DEFAULT); }
 
 /* v3.11 实现版：高效调度协议要点（仅原型展示，演示控件不进入实现） */
 const SIX_ELEMENTS = [
@@ -895,7 +991,9 @@ const PROTOCOL_POINTS = [
   ['上下文超限不重试', 'CONTEXT_WINDOW_EXCEEDED 标记该成员上下文超限（TTL 30 分钟或至 finish_run）；禁止再 send_message 同一失败 Agent，改派新 subagent 并携带精简简报。'],
   ['单写者', '同一文件同一时间只允许一个写入者；并行成员写范围隔离，避免覆盖与冲突。'],
   ['上下文卫生', '用文件路径引用代替粘贴大段日志 / 文件内容；委派与回报保持精简，避免上下文膨胀。'],
-  ['最小充分编队', '小任务只派 1 名，避免过度编队；0 名子 Agent 不能 finish_run。状态如实上报（idle / running / 429 冷却 / 上下文超限）。']
+  ['最小充分编队', '小任务只派 1 名，避免过度编队；0 名子 Agent 不能 finish_run。状态如实上报（idle / running / 429 冷却 / 上下文超限）。'],
+  ['多会话运行隔离', 'normalizeSessionId（trim+clip 120）写/读/比较同源；runBelongsToSession 兼容遗留 null/\'\'；resolveTeamRun/selectViewRun 仅回落无 sessionId 的遗留 run，绝不回落到其他会话 run（C 无自有 run 不能改/结束 A 的 run）；面板用 useSessions/getCurrentSessionId 取当前会话，GET 带 ?sessionId=、body 带 sessionId、start_run 带 sessionId/runId；roster.currentMembers 优先消费（旧格式回退 active.agents）；LEGACY_PROTOCOL_VERSIONS 加入 3.11（RUN-01/RUN-02/RUN-03/HIGH-1/LOW-1）。'],
+  ['并发提示（SCHED-01）', '活动子 Agent 数超过建议并发时，schedulingSnapshot.hint 追加中文提示（当前活动 N 个、超过建议并发 M，请等待/复用/降并发）；不改上限字段、不弱化门禁，既有 429/WorkBuddy/上下文/额度提示保留（5>4 非空、等值不提示）。']
 ];
 
 /* 历史成员：仅展示，绝不计入本次成员、并发或调度 */
@@ -2102,28 +2200,157 @@ $('btnAddStd').onclick = () => {
    ============================================================ */
 function allPlaybooks(){ return PLAYBOOKS.concat(CUSTOM_PLAYBOOKS); }
 function tierClass(tier){ return tier === '经济' ? 'eco' : (tier === '标准' ? 'std' : ''); }
-function renderMethods(){
-  $('principlesList').innerHTML = CONSTITUTION.map(([t, d]) => `<li><b>${esc(t)}：</b>${esc(d)}</li>`).join('');
-  const pbCard = (pb, custom) => `<div class="card">
-    <div class="card-head">
-      <div style="min-width:0"><h3>${pb.icon} ${esc(pb.name)}</h3><div class="muted" style="margin-top:3px">${esc(pb.title || '')}</div></div>
-      <span class="spacer"></span>${custom ? '<span class="pill purple">自定义</span>' : '<span class="pill gray">内置</span>'}
+let currentPbId = 'software';
+function pbTierPill(tier){
+  const cls = tier === '强推理' ? 'purple' : (tier === '经济' ? 'green' : 'blue');
+  return `<span class="pill ${cls}">${esc(tier || '标准')}档</span>`;
+}
+function pbDetailHtml(pb){
+  const roles = pb.roles || [];
+  const principles = pb.principles || [];
+  const checklist = roles.map(r => ({ role: r.role || r.name, text: r.dod || '交付物经主 Agent 验收通过' }));
+  const standards = pb.standards && pb.standards.length ? pb.standards : ['通用工作宪法'];
+  const route = esc(pb.title || '').replace(/\s*→\s*/g, ' <span class="pb-arrow" aria-hidden="true">→</span> ');
+  const firstRole = roles[0] ? roles[0].name : '';
+  return `<div class="pb-detail" role="tabpanel" aria-label="${esc(pb.name)} 详情">
+    <div class="pb-head">
+      <div class="pb-icon" aria-hidden="true">${esc(pb.icon || '🧩')}</div>
+      <div class="pb-head-main">
+        <h3 class="pb-name">${esc(pb.name)} ${pb.custom ? '<span class="pill purple">自定义</span>' : '<span class="pill gray">内置</span>'}</h3>
+        <div class="pb-route">${route}</div>
+      </div>
+      <div class="pb-actions">
+        ${pb.custom ? `<button type="button" class="btn sm pb-del" data-pb-del="${esc(pb.id)}">删除</button>` : ''}
+        ${firstRole ? `<button type="button" class="btn sm" data-role-card="${esc(pb.id)}:${esc(firstRole)}">预览角色卡</button>` : ''}
+        <button type="button" class="btn primary sm" data-use-bp="${esc(pb.id)}">选用此方法论</button>
+      </div>
     </div>
-    <p>${esc(pb.scenario)}</p>
-    <div class="tag-row">${(pb.keywords || []).map(k => `<span class="tag">#${esc(k)}</span>`).join('')}</div>
-    <div class="roles" style="display:flex;gap:5px;flex-wrap:wrap;margin-top:10px">${pb.roles.map(r => `<span class="tag" title="点击预览角色卡"><button class="member-chip" data-role-card="${pb.id}:${esc(r.name)}">${esc(r.name)} · ${esc(r.tier)}</button></span>`).join('')}</div>
-    <div class="card-foot">
-      <span class="muted">${pb.roles.length} 个推荐角色${pb.standards && pb.standards.length ? ' · 关联标准 ' + pb.standards.length + ' 条' : ''}</span>
-      <span class="spacer"></span>
-      ${custom ? `<button class="btn sm" data-pb-del="${pb.id}">删除</button>` : ''}
-      <button class="btn sm" data-use-bp="${pb.id}">使用此方法论</button>
+    <p class="pb-desc">${esc(pb.scenario || '')}</p>
+    <div class="pb-kw">${(pb.keywords || []).map(k => `<span class="tag">${esc(k)}</span>`).join('')}</div>
+    <div class="pb-grid">
+      <div class="pb-side">
+        <section class="pb-box">
+          <div class="pb-box-h"><span class="pb-box-ic" aria-hidden="true">◆</span>领域原则<span class="pb-count">${principles.length} 条</span></div>
+          <ol class="pb-list pb-num">${principles.map(p => `<li>${esc(p)}</li>`).join('') || '<li>遵循通用工作宪法。</li>'}</ol>
+        </section>
+        <section class="pb-box">
+          <div class="pb-box-h"><span class="pb-box-ic blue" aria-hidden="true">✓</span>验收清单<span class="pb-count">${checklist.length} 项</span></div>
+          <ul class="pb-list pb-check">${checklist.map(c => `<li><b>${esc(c.role)}：</b>${esc(c.text)}</li>`).join('') || '<li>交付物经主 Agent 验收通过。</li>'}</ul>
+        </section>
+        <section class="pb-box">
+          <div class="pb-box-h"><span class="pb-box-ic amber" aria-hidden="true">§</span>适用标准<span class="pb-count">${standards.length} 条</span></div>
+          <div class="pb-std">${standards.map(s => `<span class="tag">${esc(s)}</span>`).join('')}</div>
+        </section>
+      </div>
+      <div class="pb-roles">
+        <div class="pb-col-h"><span>角色分工与模型档位</span><span class="pb-count">${roles.length} 个角色</span></div>
+        ${roles.map(r => `<article class="pb-role">
+          <div class="pb-role-top">
+            <b class="pb-role-name">${esc(r.role || r.name)}</b>
+            <span class="pb-role-id">${esc(r.name)}</span>
+            ${pbTierPill(r.tier)}
+            <button type="button" class="btn xs pb-role-btn" data-role-card="${esc(pb.id)}:${esc(r.name)}" title="查看 ${esc(r.name)} 的角色卡">角色卡 →</button>
+          </div>
+          <div class="pb-role-rows">
+            <div class="pb-row"><span class="pb-row-k k-duty">职责</span><span class="pb-row-v">${esc(r.duty || r.role || '')}</span></div>
+            <div class="pb-row"><span class="pb-row-k k-deliv">交付</span><span class="pb-row-v">${esc(r.deliverable || '按职责提交可验收产出')}</span></div>
+            <div class="pb-row"><span class="pb-row-k k-dod">DoD</span><span class="pb-row-v">${esc(r.dod || '交付物经主 Agent 验收通过')}</span></div>
+          </div>
+        </article>`).join('')}
+      </div>
     </div>
   </div>`;
-  $('pbGrid').innerHTML = PLAYBOOKS.map(pb => pbCard(pb, false)).join('');
-  $('customPbList').innerHTML = CUSTOM_PLAYBOOKS.length ? CUSTOM_PLAYBOOKS.map(pb => pbCard(pb, true)).join('')
-    : `<div class="empty sm" style="grid-column:1/-1"><b>还没有自定义方法论</b>把团队自己的打法沉淀下来，匹配逻辑与内置方法论一致。<br><br><button class="btn primary sm" id="emptyNewMethod">＋ 新建方法论</button></div>`;
-  const em = $('emptyNewMethod');
-  if(em) em.onclick = openMethodModal;
+}
+/* ============================================================
+   通用工作宪法：渲染 / 编辑 / 恢复默认
+   ============================================================ */
+function constitutionLineHtml([t, d]){
+  return `<li><b>${esc(t)}${d ? '：' : ''}</b>${d ? esc(d) : ''}</li>`;
+}
+function renderConstitution(){
+  const listEl = $('principlesList');
+  if(listEl) listEl.innerHTML = constitution.map(constitutionLineHtml).join('');
+  const modified = isConstitutionModified();
+  const state = $('constitutionState');
+  if(state){
+    state.className = 'pill ' + (modified ? 'amber' : 'green');
+    state.textContent = modified ? '已自定义' : '默认';
+    state.title = modified ? '当前内容与默认的 8 条不同' : '当前为最初的 8 条默认宪法';
+  }
+  const resetBtn = $('btnResetConstitution');
+  if(resetBtn){
+    resetBtn.disabled = !modified;
+    resetBtn.title = modified ? '还原为最初的 8 条默认宪法' : '当前已是默认内容';
+  }
+}
+function parseConstitutionLines(raw){
+  const lines = String(raw == null ? '' : raw).split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+  if(!lines.length) return { error: '至少保留 1 条宪法条目' };
+  if(lines.length > 24) return { error: '通用工作宪法最多 24 条' };
+  const entries = [];
+  for(let i = 0; i < lines.length; i++){
+    const line = lines[i];
+    const cn = line.indexOf('：');
+    const en = line.indexOf(':');
+    let idx = -1;
+    if(cn >= 0 && en >= 0) idx = Math.min(cn, en);
+    else idx = cn >= 0 ? cn : en;
+    const title = (idx >= 0 ? line.slice(0, idx) : line).trim();
+    const desc = (idx >= 0 ? line.slice(idx + 1) : '').trim();
+    if(!title) return { error: `第 ${i + 1} 条缺少标题（格式：标题：描述）` };
+    if(title.length + desc.length > 300) return { error: `第 ${i + 1} 条超过 300 字上限` };
+    entries.push([title, desc]);
+  }
+  return { entries };
+}
+function openConstitutionEditor(){
+  $('constitutionInput').value = constitution.map(([t, d]) => d ? `${t}：${d}` : t).join('\n');
+  $('constitutionCount').textContent = constitution.length;
+  openModal('constitutionMask');
+  try { $('constitutionInput').focus(); } catch(e){}
+}
+function saveConstitutionFromEditor(){
+  const parsed = parseConstitutionLines($('constitutionInput').value);
+  if(parsed.error){ toast(parsed.error, 'warn'); return; }
+  constitution = parsed.entries;
+  closeModal('constitutionMask');
+  renderConstitution();
+  addLog(`用户修改通用工作宪法（当前 ${constitution.length} 条）。`, 'user');
+  toast('已保存通用工作宪法', 'success');
+}
+function resetConstitution(){
+  if(!isConstitutionModified()){ toast('当前已是默认通用工作宪法', 'info'); return; }
+  confirmAction({
+    title: '恢复默认通用工作宪法？',
+    body: '将丢弃当前自定义内容，逐字还原为最初的 8 条默认宪法；此操作不可撤销。',
+    confirmText: '恢复默认',
+    onConfirm(){
+      constitution = cloneConstitution(CONSTITUTION_DEFAULT);
+      renderConstitution();
+      addLog('用户将通用工作宪法恢复为默认（8 条原始内容）。', 'user');
+      toast('已恢复默认通用工作宪法', 'success');
+    }
+  });
+}
+$('btnEditConstitution').onclick = openConstitutionEditor;
+$('btnSaveConstitution').onclick = saveConstitutionFromEditor;
+$('btnResetConstitution').onclick = resetConstitution;
+
+function renderMethods(){
+  renderConstitution();
+  const all = allPlaybooks();
+  if(!all.some(p => p.id === currentPbId)) currentPbId = all.length ? all[0].id : '';
+  $('pbTabs').innerHTML = all.map(pb => {
+    const on = pb.id === currentPbId;
+    return `<button type="button" class="pb-tab${on ? ' on' : ''}" role="tab" aria-selected="${on}" data-pb-tab="${esc(pb.id)}" title="${esc(pb.title || pb.scenario || '')}">
+      <span>${esc(pb.icon || '🧩')} ${esc(pb.name)}</span>
+      <span class="pb-tab-n" title="推荐角色数">${(pb.roles || []).length}</span>
+      ${pb.custom ? '<span class="pb-tab-flag">自定义</span>' : ''}
+    </button>`;
+  }).join('');
+  const pb = all.find(p => p.id === currentPbId);
+  $('pbDetail').innerHTML = pb ? pbDetailHtml(pb)
+    : `<div class="empty sm"><b>还没有方法论</b>点击右上角「＋ 新建方法论」，把团队自己的打法沉淀下来。</div>`;
 }
 
 function openRoleCard(pbId, roleName){
@@ -2152,7 +2379,7 @@ function openRoleCard(pbId, roleName){
     <div class="section-label">方法论原则</div>
     <ul class="role-list">${(pb.principles || []).map(p => `<li>${esc(p)}</li>`).join('') || '<li>遵循通用工作宪法。</li>'}</ul>
     <div class="section-label">通用宪法约束</div>
-    <ul class="role-list"><li>${esc(CONSTITUTION[0][0])}：${esc(CONSTITUTION[0][1])}</li><li>${esc(CONSTITUTION[3][0])}：${esc(CONSTITUTION[3][1])}</li><li>${esc(CONSTITUTION[4][0])}：${esc(CONSTITUTION[4][1])}</li></ul>
+    <ul class="role-list" id="roleConstitutionList">${constitution.map(constitutionLineHtml).join('')}</ul>
     <div class="modal-foot"><button class="btn" data-close="roleMask">关闭</button><button class="btn primary" data-use-bp="${pb.id}">使用此方法论</button></div>`;
   openModal('roleMask');
 }
@@ -2180,6 +2407,7 @@ $('btnSaveMethod').onclick = () => {
     keywords:[name], standards:[], principles:principles.length ? principles : ['遵循通用工作宪法'], roles, custom:true
   };
   CUSTOM_PLAYBOOKS.push(pb);
+  currentPbId = pb.id;
   closeModal('methodMask');
   addLog(`用户新建自定义方法论 <b>${esc(name)}</b>（${roles.length} 个推荐角色）。`, 'user');
   renderMethods();
@@ -2192,6 +2420,7 @@ function deleteCustomPlaybook(id){
     title:'删除自定义方法论？', body:`「${pb.name}」将被删除，已归档的历史运行不受影响。`, confirmText:'删除',
     onConfirm(){
       CUSTOM_PLAYBOOKS = CUSTOM_PLAYBOOKS.filter(p => p.id !== id);
+      if(currentPbId === id) currentPbId = PLAYBOOKS.length ? PLAYBOOKS[0].id : '';
       addLog(`用户删除自定义方法论 <b>${esc(pb.name)}</b>。`, 'user');
       renderMethods();
       toast('已删除方法论', 'info');
@@ -2500,6 +2729,8 @@ document.querySelectorAll('.tab').forEach(t => t.onclick = () => switchView(t.da
 /* 全局点击委托 */
 document.addEventListener('click', e => {
   const t = e.target;
+  const pbTab = t.closest('[data-pb-tab]');
+  if(pbTab){ currentPbId = pbTab.dataset.pbTab; renderMethods(); return; }
   const closeBtn = t.closest('[data-close]');
   if(closeBtn){ closeModal(closeBtn.dataset.close); return; }
   const filterBtn = t.closest('[data-task-filter]');
