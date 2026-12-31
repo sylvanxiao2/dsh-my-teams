@@ -188,7 +188,7 @@ test('MODEL-03: Host 启用时只标记白名单路由可用，提示词要求�
 
 test('ORCH-01: 协议要求并行委派、隔离历史空闲成员并如实上报状态', () => {
   const prompt = promptText()
-  assert.match(prompt, /## 星阵 · 动态编队协议（v3\.10 · 自动启用）/)
+  assert.match(prompt, /## 星阵 · 动态编队协议（v3\.11 · 自动启用）/)
   assert.match(prompt, /委派前置指令（最优先，极简照做）/)
   assert.match(prompt, /未先 `start_run` 的 `subagent` 调用会被运行时拒绝/)
   assert.match(prompt, /复杂任务不得跳过编队由主 Agent 单独完成/)
@@ -207,7 +207,7 @@ test('ORCH-01: 协议要求并行委派、隔离历史空闲成员并如实上�
 test('POLICY-01: 默认 smart 策略下 start_run 自动匹配并绑定方法论，run 记录策略快照', async () => {
   const listed = await team({ action: 'list' })
   assert.equal(listed.ok, true)
-  assert.equal(listed.state.protocolVersion, '3.10')
+  assert.equal(listed.state.protocolVersion, '3.11')
   assert.equal(listed.state.policy.methodologyPolicy, 'smart')
   assert.equal(listed.state.policy.bindPlaybookByDefault, false)
 
@@ -319,9 +319,9 @@ test('POLICY-04: update_policy 三策略同步旧布尔字段，methodologyPolic
   assert.equal(res.ok, true)
 })
 
-test('POLICY-05: 提示段含 v3.10、三策略文案与智能模式指导并保留既有锚点；client 渲染三选项', async () => {
+test('POLICY-05: 提示段含 v3.11、三策略文案与智能模式指导并保留既有锚点；client 渲染三选项', async () => {
   let prompt = promptText()
-  assert.match(prompt, /## 星阵 · 动态编队协议（v3\.10 · 自动启用）/)
+  assert.match(prompt, /## 星阵 · 动态编队协议（v3\.11 · 自动启用）/)
   assert.doesNotMatch(prompt, /v3\.9/)
   assert.match(prompt, /方法论策略：智能模式（根据任务情况智能选择）/)
   assert.match(prompt, /主 Agent 依据任务目标、复杂度、跨角色协作需要/)
@@ -633,6 +633,10 @@ function createPanelHarness (options) {
       const parsed = JSON.parse(init.body)
       posts.push(parsed)
       if (opts.onPost) await opts.onPost(postCount, parsed)
+    }
+    if (url === '/plugins/my-teams/state' && (!init || !init.method) && typeof opts.getState === 'function') {
+      const custom = await opts.getState()
+      return { ok: true, status: 200, json: async () => custom }
     }
     return fetch(base + url, init)
   }
@@ -962,6 +966,135 @@ test('ICON-01: 左侧菜单星阵图标为 icon.svg 同源徽章，不再使用�
 
   // 左侧菜单 sidebar.panellist 注册仍把 Icon 作为渲染组件
   assert.match(source, /ctx\.slots\.inject\('sidebar\.panellist',[\s\S]*?\}, Icon\)\)/)
+})
+
+test('PANEL-02: 实时面板调度摘要、idle/429/上下文成员状态展示，历史成员隔离与旧 state 兼容', async () => {
+  const policy = { maxAgents: 8, maxConcurrent: 4, budgetK: 100, modelTiers: {} }
+  const liveState = {
+    currentRunId: 'run-live',
+    runs: [
+      { id: 'run-old', status: 'done', goal: '历史运行目标', decision: '', agents: [{ name: 'hist-member', role: 'coder', status: 'done', model: 'm-old' }], tasks: [] },
+      {
+        id: 'run-live',
+        status: 'running',
+        goal: 'PANEL-02 调度展示',
+        decision: '',
+        agents: [
+          { name: 'idle-worker', role: 'coder', status: 'idle', task: '等待上游依赖', model: 'deepseek-v4.1-flash', effort: 'high' },
+          { name: 'run-worker', role: 'tester', status: 'running', task: '执行回归', model: 'deepseek-v4.1-flash', effort: 'standard' },
+          { name: 'cool-A', role: 'coder', status: 'running', task: '冷却成员', model: 'm', effort: 'standard' },
+          { name: 'ctx-B', role: 'coder', status: 'running', task: '上下文超限成员', model: 'm', effort: 'standard' }
+        ],
+        tasks: []
+      }
+    ],
+    roster: { historyMembers: [{ name: 'hist-member', role: 'coder', runStatus: 'done', goal: '历史运行目标', runId: 'run-old' }] },
+    delegation: {
+      readiness: [],
+      scheduling: {
+        baseConcurrency: 4,
+        effectiveConcurrency: 2,
+        concurrencyLimit: 4,
+        activeCount: 0,
+        activeSubagents: [],
+        activeTracking: true,
+        workbuddy: false,
+        lastRoute: null,
+        cooldowns: [{ agent: 'cool-A', provider: 'p', model: 'm', retryAt: 1, expiresAt: 1, source: 'model' }],
+        routeCooldowns: [{ provider: 'p', model: 'm', agent: 'cool-A', expiresAt: 1 }],
+        routeCooldownCount: 1,
+        contextExhausted: [{ agent: 'ctx-B', childId: 'child-ctx-B', expiresAt: 1 }],
+        contextExhaustedCount: 1,
+        quotaNotices: [],
+        quotaNoticeCount: 0,
+        events: [],
+        totalRateLimits: 1,
+        lastRateLimitAt: 1,
+        hint: ''
+      }
+    },
+    playbooks: [], constitution: [], policy
+  }
+  const harness = createPanelHarness({ getState: () => liveState })
+  await harness.flush(4)
+
+  // 调度摘要来自 delegation.scheduling
+  const summaries = harness.findByClass('mtp-sched-summary')
+  assert.equal(summaries.length, 1, '实时面板应渲染一条调度摘要')
+  assert.equal(harness.textOf(summaries[0]).replace(/\s+/g, ' ').trim(), '建议并发 2/4 · 429 冷却 1 项 · 上下文超限 1 项')
+  assert.ok(!/NaN|undefined/.test(harness.textOf(summaries[0])), '摘要不得出现 NaN/undefined')
+
+  // 本次运行成员计数仅算当前运行 4 名，历史成员不计入
+  const memberMetric = harness.findByClass('mtp-metric').find((n) => harness.textOf(n).startsWith('本次运行成员'))
+  assert.ok(memberMetric, '应渲染本次运行成员指标')
+  assert.match(harness.textOf(memberMetric).replace(/\s+/g, ''), /^本次运行成员4\/8/)
+  assert.ok(!/NaN|undefined/.test(harness.textOf(memberMetric)))
+
+  // 成员卡状态标签
+  const cards = harness.findByClass('mtp-agent')
+  assert.equal(cards.length, 4, '仅渲染本次运行 4 名成员卡')
+  const cardByName = (name) => cards.find((c) => harness.textOf(c).includes(name))
+  const pillText = (name) => {
+    const card = cardByName(name)
+    assert.ok(card, `应渲染成员卡 ${name}`)
+    const pill = harness.findByClass('mtp-pill', card)[0]
+    assert.ok(pill, `成员卡 ${name} 应有状态标签`)
+    return harness.textOf(pill).replace(/\s+/g, '').trim()
+  }
+  assert.equal(pillText('idle-worker'), '空闲', 'idle 应显示空闲而非运行中')
+  assert.equal(pillText('run-worker'), '运行中')
+  assert.equal(pillText('cool-A'), '429冷却', '429 冷却成员应显示 429 冷却')
+  assert.equal(pillText('ctx-B'), '上下文超限（不可复用）', '上下文超限成员应显示不可复用')
+  for (const name of ['idle-worker', 'run-worker', 'cool-A', 'ctx-B']) {
+    const t = harness.textOf(cardByName(name))
+    assert.ok(!/NaN|undefined/.test(t), `成员卡 ${name} 不得出现 NaN/undefined`)
+  }
+  assert.equal(cardByName('hist-member'), undefined, '历史成员不进入本次运行成员卡')
+
+  // 历史成员区域仍展示且标注不计入本次运行
+  const history = harness.findByClass('mtp-history-member')
+  assert.equal(history.length, 1, '应展示 1 名历史成员')
+  assert.match(harness.textOf(history[0]), /hist-member/)
+  assert.ok(harness.findByClass('mtp-note').some((n) => harness.textOf(n).includes('历史成员（不计入本次运行）')))
+
+  // 无活动（0 成员）实时状态：显示 0 成员告警/待命，不崩溃、不出现 NaN/undefined（无 scheduling 时也不渲染摘要）
+  const idleHarness = createPanelHarness({
+    getState: () => ({
+      currentRunId: 'run-idle',
+      runs: [{ id: 'run-idle', status: 'running', goal: '无活动成员', decision: '', agents: [], tasks: [] }],
+      roster: { historyMembers: [] },
+      playbooks: [], constitution: [], policy
+    })
+  })
+  await idleHarness.flush(4)
+  assert.equal(idleHarness.findByClass('mtp-sched-summary').length, 0, '缺失 scheduling 的旧 state 不应渲染调度摘要')
+  const idleTexts = idleHarness.findByClass('mtp-pill').map((n) => idleHarness.textOf(n))
+  assert.ok(idleTexts.includes('待命') || idleTexts.includes('—'), '无活动状态应显示待命或 —')
+  assert.ok(idleHarness.findByClass('mtp-alert').some((n) => idleHarness.textOf(n).includes('尚未委派子 Agent') && idleHarness.textOf(n).includes('0 名')) || idleHarness.findByClass('mtp-empty').length === 1, '无活动应显示 0 成员告警或空态')
+  assert.ok(!/NaN|undefined/.test(idleTexts.join(' ')), '无活动状态标签不得出现 NaN/undefined')
+
+  // 旧 state（缺失 delegation/scheduling）：idle 标签仍回退展示、不崩溃、无摘要无 NaN/undefined
+  const legacyHarness = createPanelHarness({
+    getState: () => ({
+      currentRunId: 'run-legacy',
+      runs: [{ id: 'run-legacy', status: 'running', goal: '旧 state 兼容', decision: '', agents: [{ name: 'legacy-idle', role: 'coder', status: 'idle', task: '待命任务' }], tasks: [] }],
+      playbooks: [], constitution: [], policy
+    })
+  })
+  await legacyHarness.flush(4)
+  assert.equal(legacyHarness.findByClass('mtp-sched-summary').length, 0, '旧 state 不应渲染调度摘要')
+  const legacyCard = legacyHarness.findByClass('mtp-agent')[0]
+  assert.ok(legacyCard, '旧 state 应正常渲染成员卡')
+  const legacyText = legacyHarness.textOf(legacyCard)
+  assert.ok(!/NaN|undefined/.test(legacyText), '旧 state 成员卡不得出现 NaN/undefined')
+  assert.match(legacyHarness.textOf(legacyHarness.findByClass('mtp-pill', legacyCard)[0]).replace(/\s+/g, ''), /空闲/)
+
+  // 演示 view 不消费实时 scheduling、不出现实时调度摘要
+  const demoHarness = createPanelHarness({ getState: () => ({ runs: [], playbooks: [], constitution: [], policy }) })
+  await demoHarness.flush(4)
+  assert.equal(demoHarness.findByClass('mtp-sched-summary').length, 0, '演示模式不应显示实时调度摘要')
+  const demoSummary = demoHarness.findByClass('mtp-note').map((n) => demoHarness.textOf(n)).join(' ')
+  assert.ok(!/NaN|undefined/.test(demoSummary))
 })
 
 test.after(() => {

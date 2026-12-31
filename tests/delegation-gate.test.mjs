@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import http from 'node:http'
 
 const tmp = mkdtempSync(join(tmpdir(), 'my-teams-gate-test-'))
 process.env.USERPROFILE = tmp
@@ -24,6 +25,11 @@ const services = {
 
 const preExecuteHandlers = []
 const resultHandlers = []
+const sessionEventHandlers = []
+const subagentStartHandlers = []
+const subagentEndHandlers = []
+const requestFinishHandlers = []
+const routes = new Map()
 const guards = []
 const registeredTools = new Map()
 let promptSection = null
@@ -33,11 +39,15 @@ const fakeCtx = {
   on (event, handler) {
     if (event === 'tools/pre-execute') preExecuteHandlers.push(handler)
     if (event === 'tools/result') resultHandlers.push(handler)
+    if (event === 'session/event') sessionEventHandlers.push(handler)
+    if (event === 'subagent/start') subagentStartHandlers.push(handler)
+    if (event === 'subagent/end') subagentEndHandlers.push(handler)
+    if (event === 'agent/request-finish') requestFinishHandlers.push(handler)
   },
   inject (deps, cb) {
     cb({
       effect (fn) { return fn() },
-      webServer: { register () {} },
+      webServer: { register (route) { routes.set(route.path, route.handler) } },
       systemPrompt: { section (section) { promptSection = section } },
       tools: {
         register (definition) { registeredTools.set(definition.name, definition) },
@@ -179,7 +189,7 @@ test('PROMPT-01: 系统提示包含运行时硬门禁规则、star_report 上报
   assert.match(text, /唯一允许的星阵状态修改通道/)
   assert.match(text, /无需 GUI 端口，也无需 curl/)
   assert.doesNotMatch(text, /用 bash 调 curl POST/)
-  assert.match(text, /## 星阵 · 动态编队协议（v3\.10 · 自动启用）/)
+  assert.match(text, /## 星阵 · 动态编队协议（v3\.11 · 自动启用）/)
   assert.doesNotMatch(text, /v3\.9/)
   assert.doesNotMatch(text, /v3\.8/)
   assert.doesNotMatch(text, /v3\.7/)
@@ -467,7 +477,7 @@ test('GATE-08: 历史成员不计本次运行；state 暴露 currentRunId/roster
 
   assert.match(await rootExecute({ action: 'start_run', goal: '历史成员隔离测试 B' }), /星阵上报成功/)
   const state = mod.starReport({ action: 'list' }).state
-  assert.equal(state.protocolVersion, '3.10')
+  assert.equal(state.protocolVersion, '3.11')
   assert.equal(state.runs[0].isCurrent, true)
   assert.equal(state.runs[0].memberScope, 'current')
   assert.equal(state.runs[0].agentCount, 0)
@@ -630,4 +640,817 @@ test('PANEL-01: 面板区分本次运行成员与历史成员并显示 0 子 Age
 
 after(() => {
   try { rmSync(tmp, { recursive: true, force: true }) } catch { /* non-fatal */ }
+})
+
+/* ===================== v3.11 规划自动化用例 ===================== */
+
+const emitSession = (sessionId, event) => {
+  assert.ok(sessionEventHandlers.length >= 1, 'apply() 必须注册 session/event 监听')
+  for (const h of sessionEventHandlers) h({ id: sessionId }, event)
+}
+const emitSubagentStart = (info) => {
+  assert.ok(subagentStartHandlers.length >= 1, 'apply() 必须注册 subagent/start 监听')
+  for (const h of subagentStartHandlers) h(info)
+}
+const emitSubagentEnd = (info) => {
+  assert.ok(subagentEndHandlers.length >= 1, 'apply() 必须注册 subagent/end 监听')
+  for (const h of subagentEndHandlers) h(info)
+}
+const emitFinish = (payload) => {
+  assert.ok(requestFinishHandlers.length >= 1, 'apply() 必须注册 agent/request-finish 监听')
+  return requestFinishHandlers.map((h) => h(payload))
+}
+
+test('IDLE-01: report_agent 接受并持久化 status:"idle"，不再静默归 running', async () => {
+  mod.resetDelegationScheduling()
+  mod.resetTurnTracking()
+  mod.resetActiveSubagents()
+  mod.pruneDelegationReadiness(0)
+  assert.match(await rootExecute({ action: 'start_run', goal: '验证空闲成员状态持久化' }), /星阵上报成功（start_run）/)
+  const base = { role: 'coder', task: '等待上游依赖', model: 'deepseek-v4.1-flash', effort: 'high' }
+  const running = await rootExecute({ action: 'report_agent', name: 'idle-worker', ...base, status: 'running' })
+  assert.match(running, /星阵上报成功（report_agent）/)
+  const synced = await rootExecute({
+    action: 'sync_tasks',
+    tasks: [
+      { id: 't-pending', title: '待认领任务', status: 'pending', owner: 'idle-worker' },
+      { id: 't-waiting', title: '等待依赖任务', status: 'waiting', owner: 'idle-worker' },
+      { id: 't-running', title: '执行中任务', status: 'running', owner: 'idle-worker' },
+      { id: 't-done', title: '已完成任务', status: 'done', owner: 'idle-worker' }
+    ]
+  })
+  assert.match(synced, /星阵上报成功（sync_tasks）/)
+  let state = mod.starReport({ action: 'list' }).state
+  const runId = state.runs[0].id
+  const tasksBefore = state.runs[0].tasks.map((x) => `${x.id}:${x.status}`)
+  const logsBefore = state.runs[0].logs.length
+
+  // 上报 idle（带 role/task/model 等字段）→ 原样保存
+  const idle1 = await rootExecute({ action: 'report_agent', name: 'idle-worker', ...base, status: 'idle' })
+  assert.match(idle1, /星阵上报成功（report_agent）/)
+  state = mod.starReport({ action: 'list' }).state
+  let run = state.runs.find((r) => r.id === runId)
+  let ag = run.agents.find((a) => a.name === 'idle-worker')
+  assert.equal(ag.status, 'idle', 'idle 必须原样保存，不归为 running')
+  assert.equal(ag.role, 'coder')
+  assert.equal(ag.task, '等待上游依赖')
+  assert.equal(ag.model, 'deepseek-v4.1-flash')
+  assert.equal(ag.effort, 'high')
+  assert.equal('tier' in ag, false, '不新增 tier 字段')
+  assert.equal(run.logs.length, logsBefore, 'idle 不写伪造的 running/完成日志')
+  assert.deepEqual(run.tasks.map((x) => `${x.id}:${x.status}`), tasksBefore, '任务状态不受影响')
+  const promptIdle = mod.starReport({ action: 'preview' }).promptText || ''
+  assert.equal(typeof promptIdle, 'string')
+
+  // 磁盘持久化 + 重新归一化后仍为 idle
+  const disk = JSON.parse(readFileSync(join(tmp, '.dsh', 'my-teams.json'), 'utf8'))
+  const diskRun = disk.runs.find((r) => r.id === runId)
+  assert.equal(diskRun.agents.find((a) => a.name === 'idle-worker').status, 'idle', '磁盘中的 status 应为 idle')
+  const reloaded = mod.normalize(disk)
+  const reloadedRun = reloaded.runs.find((r) => r.id === runId)
+  const reloadedAg = reloadedRun.agents.find((a) => a.name === 'idle-worker')
+  assert.equal(reloadedAg.status, 'idle', '重新 load/归一化后仍为 idle')
+  assert.equal(reloadedAg.role, 'coder')
+  assert.equal(reloadedAg.task, '等待上游依赖')
+  assert.equal('tier' in reloadedAg, false)
+  assert.deepEqual(reloadedRun.tasks.map((x) => `${x.id}:${x.status}`), tasksBefore)
+
+  // 显式 running 才表示实际执行
+  await rootExecute({ action: 'report_agent', name: 'idle-worker', ...base, status: 'running' })
+  ag = mod.starReport({ action: 'list' }).state.runs.find((r) => r.id === runId).agents.find((a) => a.name === 'idle-worker')
+  assert.equal(ag.status, 'running')
+
+  // 再报 idle 仍保留
+  await rootExecute({ action: 'report_agent', name: 'idle-worker', ...base, status: 'idle' })
+  ag = mod.starReport({ action: 'list' }).state.runs.find((r) => r.id === runId).agents.find((a) => a.name === 'idle-worker')
+  assert.equal(ag.status, 'idle')
+
+  // 未知状态仍按旧规则归 running
+  await rootExecute({ action: 'report_agent', name: 'idle-worker', ...base, status: 'paused' })
+  state = mod.starReport({ action: 'list' }).state
+  run = state.runs.find((r) => r.id === runId)
+  ag = run.agents.find((a) => a.name === 'idle-worker')
+  assert.equal(ag.status, 'running', '未知状态仍按旧规则归 running')
+  assert.equal(ag.role, 'coder')
+  assert.equal(ag.task, '等待上游依赖')
+  assert.equal(run.logs.length, logsBefore, '状态切换不写伪造日志')
+  assert.deepEqual(run.tasks.map((x) => `${x.id}:${x.status}`), tasksBefore)
+  assert.equal('tier' in ag, false)
+
+  await rootExecute({ action: 'report_agent', name: 'idle-worker', ...base, status: 'done' })
+  assert.match(await rootExecute({ action: 'finish_run', summary: 'IDLE-01 完成' }), /星阵上报成功（finish_run）/)
+  mod.resetDelegationScheduling()
+  mod.resetTurnTracking()
+  mod.resetActiveSubagents()
+})
+
+test('GATE-11: turn 级委派门禁：上一 turn 的 start_run 不授权本 turn，事件缺失 fail-open', async () => {
+  mod.resetDelegationScheduling()
+  mod.resetTurnTracking()
+  mod.resetActiveSubagents()
+  mod.pruneDelegationReadiness(0)
+  const sid = rootAgent.id
+
+  // T1：turn/start → start_run → subagent 放行（经 tool/call 关联 callId→turn）
+  emitSession(sid, { type: 'turn/start', turn: 'T1' })
+  assert.match(await rootExecute({ action: 'start_run', goal: 'GATE-11 turn 级门禁 T1' }), /星阵上报成功（start_run）/)
+  emitSession(sid, { type: 'tool/call', callId: 'call-t1', name: 'subagent', arguments: { name: 'turn-worker-t1' } })
+  const t1 = await decide('subagent', rootAgent, { name: 'turn-worker-t1' }, { callId: 'call-t1' })
+  assert.equal(t1.decision.kind, 'allow', 'T1 内 start_run 后本 turn subagent 应放行')
+  assert.equal(t1.nextCalled, true)
+
+  await rootExecute({ action: 'report_agent', name: 'turn-worker-t1', role: 'coder', task: 'T1', status: 'done' })
+  assert.match(await rootExecute({ action: 'finish_run', summary: 'T1 结束' }), /星阵上报成功（finish_run）/)
+
+  // T2：未在本 turn start_run → 被拒 MY_TEAMS_START_RUN_REQUIRED
+  emitSession(sid, { type: 'turn/end', turn: 'T1' })
+  emitSession(sid, { type: 'turn/start', turn: 'T2' })
+  emitSession(sid, { type: 'tool/call', callId: 'call-t2', name: 'subagent', arguments: { name: 'turn-worker-t2' } })
+  const t2Blocked = await decide('subagent', rootAgent, { name: 'turn-worker-t2' }, { callId: 'call-t2' })
+  assert.equal(t2Blocked.decision.kind, 'deny', 'T2 内未 start_run 应被拦截')
+  assert.equal(t2Blocked.decision.info.code, 'MY_TEAMS_START_RUN_REQUIRED')
+  assert.equal(t2Blocked.decision.info.name, 'MyTeamsDelegationReadinessError')
+  assert.equal(t2Blocked.decision.info.tracking, 'event')
+  assert.equal(t2Blocked.decision.info.turn, 'T2')
+  assert.match(t2Blocked.decision.reason, /上一 turn 的 start_run 不授权本 turn/)
+  assert.match(t2Blocked.decision.reason, /star_report/)
+  assert.match(t2Blocked.decision.reason, /start_run/)
+  assert.equal(t2Blocked.nextCalled, false)
+
+  // T2 内 start_run 后放行
+  assert.match(await rootExecute({ action: 'start_run', goal: 'GATE-11 turn 级门禁 T2' }), /星阵上报成功（start_run）/)
+  const t2Allowed = await decide('subagent', rootAgent, { name: 'turn-worker-t2' }, { callId: 'call-t2' })
+  assert.equal(t2Allowed.decision.kind, 'allow', 'T2 本 turn start_run 后应放行')
+  assert.equal(t2Allowed.nextCalled, true)
+
+  // T2 turn/end 清理 → T3 再次被拒
+  emitSession(sid, { type: 'turn/end', turn: 'T2' })
+  emitSession(sid, { type: 'turn/start', turn: 'T3' })
+  emitSession(sid, { type: 'tool/call', callId: 'call-t3', name: 'subagent', arguments: { name: 'turn-worker-t3' } })
+  const t3Blocked = await decide('subagent', rootAgent, { name: 'turn-worker-t3' }, { callId: 'call-t3' })
+  assert.equal(t3Blocked.decision.kind, 'deny', 'T3 未 start_run 应再次被拦截')
+  assert.equal(t3Blocked.decision.info.code, 'MY_TEAMS_START_RUN_REQUIRED')
+  assert.equal(t3Blocked.decision.info.turn, 'T3')
+  assert.equal(t3Blocked.nextCalled, false)
+
+  // 事件流存在但当前无活跃 turn / callId 无法关联 → fail-open 放行
+  emitSession(sid, { type: 'turn/end', turn: 'T3' })
+  const unlinked = await decide('subagent', rootAgent, { name: 'turn-worker-x' }, { callId: 'call-unlinked' })
+  assert.equal(unlinked.decision.kind, 'allow', '无法关联 turn 时 fail-open')
+  assert.equal(unlinked.nextCalled, true)
+
+  // 事件完全缺失（事件流被清理）→ 回退旧 root+session 判定（运行进行中则放行）
+  mod.resetTurnTracking()
+  const legacy = await decide('subagent', rootAgent, { name: 'turn-worker-y' }, { callId: 'call-none' })
+  assert.equal(legacy.decision.kind, 'allow', '事件缺失时回退旧判定 fail-open')
+  assert.equal(legacy.nextCalled, true)
+
+  await rootExecute({ action: 'report_agent', name: 'turn-worker-t2', role: 'coder', task: 'T2', status: 'done' })
+  assert.match(await rootExecute({ action: 'finish_run', summary: 'T2 结束' }), /星阵上报成功（finish_run）/)
+  mod.resetDelegationScheduling()
+  mod.resetTurnTracking()
+  mod.resetActiveSubagents()
+})
+
+test('GATE-12: 运行时并发上限、活动计数与 WorkBuddy 有效并发 min(maxConcurrent, 2)', async () => {
+  mod.resetDelegationScheduling()
+  mod.resetTurnTracking()
+  mod.resetActiveSubagents()
+  mod.pruneDelegationReadiness(0)
+  const server = http.createServer(async (req, res) => {
+    const pathname = new URL(req.url, 'http://127.0.0.1').pathname
+    const handler = routes.get(pathname)
+    if (!handler) { res.writeHead(404); res.end(); return }
+    await handler(req, res)
+  })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const base = `http://127.0.0.1:${server.address().port}`
+  const setPolicy = async (maxConcurrent) => {
+    const res = await fetch(base + '/plugins/my-teams/team', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'update_policy', maxConcurrent })
+    })
+    const body = await res.json()
+    assert.equal(body.ok, true)
+    return body
+  }
+  try {
+    assert.match(await rootExecute({ action: 'start_run', goal: 'GATE-12 运行时并发上限测试' }), /星阵上报成功（start_run）/)
+    await setPolicy(4)
+
+    // 其他路由 + maxConcurrent=4：模拟 4 个活动子 Agent → 第 5 个被拒
+    for (let i = 1; i <= 4; i++) emitSubagentStart({ id: `child-${i}`, parentSessionId: 'session-root', name: `conc-worker-${i}`, provider: 'other-provider', model: 'other-model' })
+    let snap = mod.schedulingSnapshot()
+    assert.equal(snap.baseConcurrency, 4)
+    assert.equal(snap.concurrencyLimit, 4)
+    assert.equal(snap.activeCount, 4)
+    assert.equal(snap.activeTracking, true)
+    assert.equal(snap.workbuddy, false)
+    let state = mod.starReport({ action: 'list' }).state
+    assert.equal(state.policy.maxConcurrent, 4)
+    assert.equal(state.delegation.scheduling.activeCount, 4)
+    assert.equal(state.delegation.scheduling.concurrencyLimit, 4)
+
+    const full = await decide('subagent', rootAgent, { name: 'conc-worker-5', provider: 'other-provider', model: 'other-model' }, { callId: 'conc-call-5' })
+    assert.equal(full.decision.kind, 'deny')
+    assert.equal(full.decision.info.code, 'MY_TEAMS_CONCURRENCY_LIMIT')
+    assert.equal(full.decision.info.name, 'MyTeamsConcurrencyLimitError')
+    assert.equal(full.decision.info.activeCount, 4)
+    assert.equal(full.decision.info.limit, 4)
+    assert.equal(full.decision.info.baseConcurrency, 4)
+    assert.equal(full.decision.info.workbuddy, false)
+    assert.match(full.decision.reason, /运行时并发上限/)
+    assert.match(full.decision.reason, /4\/4/)
+    assert.equal(full.nextCalled, false)
+
+    // 结束 1 个 → 再次触发放行
+    emitSubagentEnd({ id: 'child-4' })
+    snap = mod.schedulingSnapshot()
+    assert.equal(snap.activeCount, 3)
+    const free = await decide('subagent', rootAgent, { name: 'conc-worker-6', provider: 'other-provider', model: 'other-model' }, { callId: 'conc-call-6' })
+    assert.equal(free.decision.kind, 'allow', '结束后未达上限应放行')
+    assert.equal(free.nextCalled, true)
+
+    // WorkBuddy 路由 + maxConcurrent=4 → 有效并发 2
+    mod.resetActiveSubagents()
+    for (let i = 1; i <= 2; i++) emitSubagentStart({ id: `wb-child-${i}`, parentSessionId: 'session-root', name: `wb-worker-${i}`, provider: 'workbuddy-global', model: 'wb-model' })
+    snap = mod.schedulingSnapshot()
+    assert.equal(snap.workbuddy, true)
+    assert.equal(snap.baseConcurrency, 4)
+    assert.equal(snap.concurrencyLimit, 2, 'WorkBuddy 有效并发应为 min(maxConcurrent, 2)')
+    assert.equal(snap.effectiveConcurrency, 2)
+    assert.equal(snap.activeCount, 2)
+    assert.match(snap.hint, /WorkBuddy/)
+    assert.match(snap.hint, /min\(maxConcurrent, 2\) = 2/)
+    const wbFull = await decide('subagent', rootAgent, { name: 'wb-worker-3', provider: 'workbuddy-global', model: 'wb-model' }, { callId: 'wb-call-3' })
+    assert.equal(wbFull.decision.kind, 'deny')
+    assert.equal(wbFull.decision.info.code, 'MY_TEAMS_CONCURRENCY_LIMIT')
+    assert.equal(wbFull.decision.info.limit, 2)
+    assert.equal(wbFull.decision.info.baseConcurrency, 4)
+    assert.equal(wbFull.decision.info.workbuddy, true)
+    assert.equal(wbFull.decision.info.activeCount, 2)
+    assert.match(wbFull.decision.reason, /WorkBuddy/)
+    assert.match(wbFull.decision.reason, /2\/4/)
+
+    // WorkBuddy 路由 + maxConcurrent=1 → 有效并发 1
+    await setPolicy(1)
+    emitSubagentEnd({ id: 'wb-child-2' })
+    snap = mod.schedulingSnapshot()
+    assert.equal(snap.baseConcurrency, 1)
+    assert.equal(snap.concurrencyLimit, 1)
+    assert.equal(snap.effectiveConcurrency, 1)
+    assert.equal(snap.activeCount, 1)
+    const wbOne = await decide('subagent', rootAgent, { name: 'wb-worker-4', provider: 'workbuddy-global', model: 'wb-model' }, { callId: 'wb-call-4' })
+    assert.equal(wbOne.decision.kind, 'deny')
+    assert.equal(wbOne.decision.info.code, 'MY_TEAMS_CONCURRENCY_LIMIT')
+    assert.equal(wbOne.decision.info.limit, 1)
+    assert.equal(wbOne.decision.info.baseConcurrency, 1)
+    assert.equal(wbOne.decision.info.workbuddy, true)
+    assert.equal(wbOne.decision.info.activeCount, 1)
+
+    // 其他路由 + maxConcurrent=4 恢复
+    await setPolicy(4)
+    mod.resetActiveSubagents()
+    for (let i = 1; i <= 4; i++) emitSubagentStart({ id: `other-child-${i}`, parentSessionId: 'session-root', name: `other-worker-${i}`, provider: 'plain-provider', model: 'plain-model' })
+    snap = mod.schedulingSnapshot()
+    assert.equal(snap.workbuddy, false)
+    assert.equal(snap.concurrencyLimit, 4)
+    assert.equal(snap.activeCount, 4)
+    const otherFull = await decide('subagent', rootAgent, { name: 'other-worker-5', provider: 'plain-provider', model: 'plain-model' }, { callId: 'other-call-5' })
+    assert.equal(otherFull.decision.kind, 'deny')
+    assert.equal(otherFull.decision.info.limit, 4)
+    assert.equal(otherFull.decision.info.workbuddy, false)
+
+    // 活动计数未知（事件缺失 / 未收到 subagent/start）→ fail-open
+    mod.resetActiveSubagents()
+    snap = mod.schedulingSnapshot()
+    assert.equal(snap.activeTracking, false)
+    assert.equal(snap.activeCount, 0)
+    const unknown = await decide('subagent', rootAgent, { name: 'unknown-active-worker', provider: 'plain-provider', model: 'plain-model' }, { callId: 'unknown-call' })
+    assert.equal(unknown.decision.kind, 'allow', '活动计数未知时应 fail-open')
+    assert.equal(unknown.nextCalled, true)
+
+    await rootExecute({ action: 'report_agent', name: 'conc-worker-1', role: 'coder', task: '并发测试', status: 'done' })
+    assert.match(await rootExecute({ action: 'finish_run', summary: 'GATE-12 完成' }), /星阵上报成功（finish_run）/)
+  } finally {
+    await new Promise((resolve) => server.close(resolve))
+    mod.resetDelegationScheduling()
+    mod.resetTurnTracking()
+    mod.resetActiveSubagents()
+  }
+})
+
+test('GATE-13: 模型层 429 感知：路由+成员冷却 60 秒、额度错误区分、新 subagent 放行', async () => {
+  const realNow = Date.now
+  let t = realNow()
+  Date.now = () => t
+  mod.resetDelegationScheduling()
+  mod.resetTurnTracking()
+  mod.resetActiveSubagents()
+  mod.pruneDelegationReadiness(0)
+  try {
+    assert.match(await rootExecute({ action: 'start_run', goal: 'GATE-13 模型层 429 感知测试' }), /星阵上报成功（start_run）/)
+    // 通过 tool/call 的 provider/model 与 subagent/start 配对目录（childId↔成员名/路由）
+    emitSession('session-root', { type: 'tool/call', callId: 'spawn-A', name: 'subagent', arguments: { name: 'rate-A', provider: 'p-alpha', model: 'm-alpha' } })
+    emitSubagentStart({ id: 'child-A', parentSessionId: 'session-root' })
+    emitSubagentEnd({ id: 'child-A' }) // 目录映射保留；结束活动计数避免触发并发上限
+    emitSession('session-root', { type: 'tool/call', callId: 'spawn-B', name: 'subagent', arguments: { name: 'rate-B', provider: 'p-beta', model: 'm-beta' } })
+    emitSubagentStart({ id: 'child-B', parentSessionId: 'session-root' })
+    emitSubagentEnd({ id: 'child-B' }) // 目录映射保留；结束活动计数避免触发并发上限
+    emitSession('session-root', { type: 'tool/call', callId: 'spawn-C', name: 'subagent', arguments: { name: 'rate-C', provider: 'p-gamma', model: 'm-gamma' } })
+    emitSubagentStart({ id: 'child-C', parentSessionId: 'session-root' })
+    emitSubagentEnd({ id: 'child-C' }) // 目录映射保留；结束活动计数避免触发并发上限
+    emitSession('session-root', { type: 'tool/call', callId: 'spawn-D', name: 'subagent', arguments: { name: 'quota-D', provider: 'p-delta', model: 'm-delta' } })
+    emitSubagentStart({ id: 'child-D', parentSessionId: 'session-root' })
+    emitSubagentEnd({ id: 'child-D' }) // 目录映射保留；结束活动计数避免触发并发上限
+    emitSession('session-root', { type: 'tool/call', callId: 'spawn-E', name: 'subagent', arguments: { name: 'quota-E', provider: 'p-eps', model: 'm-eps' } })
+    emitSubagentStart({ id: 'child-E', parentSessionId: 'session-root' })
+    emitSubagentEnd({ id: 'child-E' }) // 目录映射保留；结束活动计数避免触发并发上限
+    emitSession('session-root', { type: 'tool/call', callId: 'spawn-F', name: 'subagent', arguments: { name: 'http429-F', provider: 'p-phi', model: 'm-phi' } })
+    emitSubagentStart({ id: 'child-F', parentSessionId: 'session-root' })
+    emitSubagentEnd({ id: 'child-F' }) // 目录映射保留；结束活动计数避免触发并发上限
+
+    // 成员 A 触发 failure.code === "RATE_LIMIT" → A 的 provider/model 路由 + 成员冷却 60 秒
+    emitFinish({ agentId: 'child-A', failure: { code: 'RATE_LIMIT', message: 'rate limit exceeded' } })
+    const snap = mod.starReport({ action: 'v3' }).state.delegation.scheduling
+    assert.equal(snap.totalRateLimits, 1)
+    assert.equal(snap.cooldowns.length, 1)
+    const cdA = snap.cooldowns.find((c) => c.agent === 'rate-A')
+    assert.ok(cdA, '应记录成员 rate-A 冷却')
+    assert.equal(cdA.provider, 'p-alpha')
+    assert.equal(cdA.model, 'm-alpha')
+    assert.equal(cdA.retryAt, t + 60000)
+    assert.equal(cdA.expiresAt, t + 60000)
+    assert.equal(cdA.source, 'model')
+    assert.equal(cdA.childId, 'child-A')
+    assert.equal(snap.cooldowns.some((c) => c.agent === 'rate-B'), false)
+    assert.equal(snap.routeCooldownCount, 1)
+    const rcA = snap.routeCooldowns.find((r) => r.provider === 'p-alpha' && r.model === 'm-alpha')
+    assert.ok(rcA, '应记录路由 p-alpha/m-alpha 冷却')
+    assert.equal(rcA.expiresAt, t + 60000)
+    assert.equal(rcA.agent, 'rate-A')
+    assert.ok(snap.effectiveConcurrency < snap.baseConcurrency, '429 冷却应降低有效并发')
+    assert.equal(snap.events[snap.events.length - 1].kind, '429_cooldown')
+    assert.equal(snap.events[snap.events.length - 1].source, 'model')
+
+    // 冷却内 send_message A 被拒；send_message B 放行
+    const toA = await decide('send_message', rootAgent, { agent: 'rate-A', message: '继续' })
+    assert.equal(toA.decision.kind, 'deny')
+    assert.equal(toA.decision.info.code, 'MY_TEAMS_RATE_LIMIT_COOLDOWN')
+    assert.equal(toA.decision.info.name, 'MyTeamsRateLimitCooldownError')
+    assert.equal(toA.decision.info.agent, 'rate-A')
+    assert.equal(toA.decision.info.retryAt, t + 60000)
+    assert.equal(toA.decision.info.source, 'model')
+    assert.match(toA.decision.reason, /429/)
+    assert.match(toA.decision.reason, /不要重复唤醒/)
+    assert.match(toA.decision.reason, /顺序重试|改派/)
+    assert.match(toA.decision.reason, /秒后可重试/)
+    assert.equal(toA.nextCalled, false)
+    const toB = await decide('send_message', rootAgent, { agent: 'rate-B', message: '继续' })
+    assert.equal(toB.decision.kind, 'allow', '其他成员不受 A 的冷却影响')
+    assert.equal(toB.nextCalled, true)
+
+    // 冷却内新 subagent 放行，但带提示（降并发/调档位/换路由）
+    const fresh = await decide('subagent', rootAgent, { name: 'rate-fresh', provider: 'p-beta', model: 'm-beta' }, { callId: 'fresh-rate-call' })
+    assert.equal(fresh.decision.kind, 'allow', '新 subagent 应放行')
+    assert.equal(fresh.nextCalled, true)
+    const freshEval = mod.evaluateToolGate(fakeCtx, { name: 'subagent', arguments: { name: 'rate-fresh', provider: 'p-beta', model: 'm-beta' }, agent: rootAgent, callId: 'fresh-rate-eval' })
+    assert.equal(freshEval.kind, 'allow')
+    assert.match(freshEval.hint, /新 subagent 已放行/)
+    assert.match(freshEval.hint, /p-alpha\/m-alpha/)
+    assert.match(freshEval.hint, /降低并发/)
+    assert.match(freshEval.hint, /调整档位/)
+    assert.match(freshEval.hint, /改派其他路由/)
+    assert.match(freshEval.hint, /不要重复唤醒失败成员 rate-A/)
+    assert.match(snap.hint, /429|降低并发|建议并发/)
+    assert.match(snap.hint, /顺序重试|改派/)
+
+    // 推进时间 >60s（先 59s 仍冷却，60s 后解除）→ send_message A 放行
+    t += 59000
+    const still = await decide('send_message', rootAgent, { agent: 'rate-A', message: '再试' })
+    assert.equal(still.decision.kind, 'deny', '59 秒仍在 60 秒冷却内')
+    assert.equal(still.decision.info.code, 'MY_TEAMS_RATE_LIMIT_COOLDOWN')
+    assert.equal(still.decision.info.retryAt, cdA.retryAt)
+    t += 1000
+    const expired = await decide('send_message', rootAgent, { agent: 'rate-A', message: '再试' })
+    assert.equal(expired.decision.kind, 'allow', '超过 60 秒后应放行')
+    assert.equal(mod.schedulingSnapshot().cooldowns.length, 0)
+    assert.equal(mod.schedulingSnapshot().routeCooldowns.length, 0)
+
+    // 改派成员到另一路由再触发 429 → 该路由与成员单独记录
+    emitFinish({ agentId: 'child-C', name: 'rate-C', failure: { code: 'RATE_LIMIT' } })
+    const s2 = mod.schedulingSnapshot()
+    const cdC = s2.cooldowns.find((c) => c.agent === 'rate-C')
+    assert.ok(cdC)
+    assert.equal(cdC.provider, 'p-gamma')
+    assert.equal(cdC.model, 'm-gamma')
+    assert.equal(cdC.expiresAt, t + 60000)
+    assert.equal(s2.routeCooldowns.some((r) => r.provider === 'p-gamma' && r.model === 'm-gamma'), true)
+    assert.equal((await decide('send_message', rootAgent, { agent: 'rate-A', message: '路由切换后 A 不受 C 冷却影响' })).decision.kind, 'allow')
+    const freshOther = await decide('subagent', rootAgent, { name: 'rate-fresh-2', provider: 'p-delta', model: 'm-delta' }, { callId: 'fresh-rate-call-2' })
+    assert.equal(freshOther.decision.kind, 'allow')
+    const freshOtherEval = mod.evaluateToolGate(fakeCtx, { name: 'subagent', arguments: { name: 'rate-fresh-3', provider: 'p-delta', model: 'm-delta' }, agent: rootAgent, callId: 'fresh-rate-eval-2' })
+    assert.equal(freshOtherEval.kind, 'allow')
+    assert.match(freshOtherEval.hint, /p-gamma\/m-gamma/)
+
+    // 额度错误：ACCOUNT_QUOTA / QUOTA_EXCEEDED → 仅额度提示，不冷却成员
+    const beforeQuota = mod.schedulingSnapshot()
+    emitFinish({ agentId: 'child-D', failure: { code: 'ACCOUNT_QUOTA', message: 'account quota exceeded' } })
+    let q = mod.schedulingSnapshot()
+    assert.equal(q.quotaNoticeCount, beforeQuota.quotaNoticeCount + 1)
+    const qd = q.quotaNotices.find((x) => x.agent === 'quota-D')
+    assert.ok(qd)
+    assert.equal(qd.code, 'ACCOUNT_QUOTA')
+    assert.equal(qd.provider, 'p-delta')
+    assert.equal(qd.model, 'm-delta')
+    assert.equal(q.cooldowns.some((c) => c.agent === 'quota-D'), false, '额度错误不冷却成员')
+    assert.equal(q.cooldowns.length, beforeQuota.cooldowns.length)
+    assert.match(q.hint, /额度提示/)
+    assert.equal((await decide('send_message', rootAgent, { agent: 'quota-D', message: '继续' })).decision.kind, 'allow')
+    emitFinish({ agentId: 'child-E', failure: { code: 'QUOTA_EXCEEDED', message: 'quota exceeded' } })
+    q = mod.schedulingSnapshot()
+    assert.equal(q.quotaNoticeCount, beforeQuota.quotaNoticeCount + 2)
+    assert.equal(q.quotaNotices.some((x) => x.agent === 'quota-E' && x.code === 'QUOTA_EXCEEDED'), true)
+    assert.equal(q.cooldowns.some((c) => c.agent === 'quota-E'), false)
+    assert.equal(q.cooldowns.length, beforeQuota.cooldowns.length)
+
+    // HTTP status 429（即使 failure.code 不是 RATE_LIMIT）→ 也记冷却
+    emitFinish({ agentId: 'child-F', failure: { code: 'HTTP_ERROR', status: 429, message: 'Too Many Requests' } })
+    const s3 = mod.schedulingSnapshot()
+    const cdF = s3.cooldowns.find((c) => c.agent === 'http429-F')
+    assert.ok(cdF, 'HTTP 429 应触发冷却')
+    assert.equal(cdF.provider, 'p-phi')
+    assert.equal(cdF.expiresAt, t + 60000)
+
+    // name↔childId 映射错误/缺失：不误伤同名真实成员；未知事件不报错、不改变记录
+    const s4 = mod.schedulingSnapshot()
+    const hitsA = s4.cooldowns.find((c) => c.agent === 'rate-A')?.hits
+    emitFinish({ agentId: 'ghost-child', name: 'rate-A', failure: { code: 'RATE_LIMIT' } })
+    const s5 = mod.schedulingSnapshot()
+    assert.equal(s5.cooldowns.find((c) => c.agent === 'rate-A')?.hits, hitsA, '映射缺失不得误伤具名成员 rate-A')
+    const eventsBefore = s5.events.length
+    assert.doesNotThrow(() => emitFinish({}))
+    assert.doesNotThrow(() => emitFinish({ agentId: 'ghost-child', failure: { code: 'SOMETHING_UNKNOWN' } }))
+    assert.equal(mod.schedulingSnapshot().events.length, eventsBefore)
+
+    // 清理现场
+    for (const n of ['rate-A', 'rate-B', 'rate-C', 'quota-D', 'quota-E', 'http429-F']) {
+      await rootExecute({ action: 'report_agent', name: n, role: 'coder', task: 'GATE-13', status: 'done' })
+    }
+    assert.match(await rootExecute({ action: 'finish_run', summary: 'GATE-13 完成' }), /星阵上报成功（finish_run）/)
+  } finally {
+    Date.now = realNow
+    mod.resetDelegationScheduling()
+    mod.resetTurnTracking()
+    mod.resetActiveSubagents()
+  }
+})
+
+test('GATE-14: 上下文超限 CONTEXT_WINDOW_EXCEEDED 标记、30 分钟 TTL、拒绝复用与改派新 subagent', async () => {
+  const realNow = Date.now
+  let t = realNow()
+  Date.now = () => t
+  mod.resetDelegationScheduling()
+  mod.resetTurnTracking()
+  mod.resetActiveSubagents()
+  mod.pruneDelegationReadiness(0)
+  try {
+    assert.match(await rootExecute({ action: 'start_run', goal: 'GATE-14 上下文超限测试' }), /星阵上报成功（start_run）/)
+    emitSession('session-root', { type: 'tool/call', callId: 'ctx-spawn-A', name: 'subagent', arguments: { name: 'ctx-A', provider: 'p-one', model: 'm-one' } })
+    emitSubagentStart({ id: 'ctx-child-A', parentSessionId: 'session-root' })
+    emitSubagentEnd({ id: 'ctx-child-A' }) // 目录映射保留，避免影响并发上限断言
+    emitSession('session-root', { type: 'tool/call', callId: 'ctx-spawn-B', name: 'subagent', arguments: { name: 'ctx-B', provider: 'p-two', model: 'm-two' } })
+    emitSubagentStart({ id: 'ctx-child-B', parentSessionId: 'session-root' })
+    emitSubagentEnd({ id: 'ctx-child-B' }) // 目录映射保留，避免影响并发上限断言
+
+    // A 触发 CONTEXT_WINDOW_EXCEEDED
+    emitFinish({ agentId: 'ctx-child-A', failure: { code: 'CONTEXT_WINDOW_EXCEEDED', message: 'context window exceeded' } })
+    let snap = mod.starReport({ action: 'v3' }).state.delegation.scheduling
+    assert.equal(snap.contextExhaustedCount, 1)
+    assert.equal(snap.contextExhausted.length, 1)
+    const ceA = snap.contextExhausted.find((x) => x.agent === 'ctx-A')
+    assert.ok(ceA, 'A 应标记进入 contextExhausted')
+    assert.equal(ceA.childId, 'ctx-child-A')
+    assert.equal(ceA.provider, 'p-one')
+    assert.equal(ceA.model, 'm-one')
+    assert.equal(ceA.code, 'CONTEXT_WINDOW_EXCEEDED')
+    assert.equal(ceA.at, t)
+    assert.equal(ceA.expiresAt, t + 30 * 60 * 1000, 'TTL 应为 30 分钟')
+    assert.equal(ceA.ttlMs, 30 * 60 * 1000)
+    assert.ok(ceA.runId, '应记录当前 runId 以便 finish_run 清理')
+    assert.ok(snap.hint.includes('上下文超限'))
+    assert.ok(snap.hint.includes('ctx-A'))
+
+    // 后续 send_message 到 A 被拒 MY_TEAMS_CONTEXT_EXHAUSTED
+    const toA = await decide('send_message', rootAgent, { agent: 'ctx-A', message: '继续' })
+    assert.equal(toA.decision.kind, 'deny')
+    assert.equal(toA.decision.info.code, 'MY_TEAMS_CONTEXT_EXHAUSTED')
+    assert.equal(toA.decision.info.name, 'MyTeamsContextExhaustedError')
+    assert.equal(toA.decision.info.agent, 'ctx-A')
+    assert.equal(toA.decision.info.childId, 'ctx-child-A')
+    assert.equal(toA.decision.info.failureCode, 'CONTEXT_WINDOW_EXCEEDED')
+    assert.equal(toA.decision.info.expiresAt, ceA.expiresAt)
+    assert.match(toA.decision.reason, /不可复用/)
+    assert.match(toA.decision.reason, /不要重试同一 Agent/)
+    assert.match(toA.decision.reason, /改派新的 subagent/)
+    assert.match(toA.decision.reason, /精简简报/)
+    assert.equal(toA.nextCalled, false)
+
+    // 新 subagent 放行
+    const fresh = await decide('subagent', rootAgent, { name: 'ctx-fresh', provider: 'p-one', model: 'm-one' }, { callId: 'ctx-fresh-call' })
+    assert.equal(fresh.decision.kind, 'allow', '新 subagent 应放行')
+    assert.equal(fresh.nextCalled, true)
+
+    // 29 分钟仍拒绝；30 分钟后解除
+    t += 29 * 60 * 1000
+    const still = await decide('send_message', rootAgent, { agent: 'ctx-A', message: '29min' })
+    assert.equal(still.decision.kind, 'deny', '29 分钟仍在 TTL 内')
+    assert.equal(still.decision.info.code, 'MY_TEAMS_CONTEXT_EXHAUSTED')
+    t += 60 * 1000
+    const freed = await decide('send_message', rootAgent, { agent: 'ctx-A', message: '30min' })
+    assert.equal(freed.decision.kind, 'allow', '30 分钟 TTL 到期后应解除')
+    assert.equal(freed.nextCalled, true)
+    snap = mod.schedulingSnapshot()
+    assert.equal(snap.contextExhaustedCount, 0)
+    assert.equal(snap.contextExhausted.length, 0)
+
+    // 再次触发标记（A 与 B 的 429 冷却对照），finish_run 清理上下文记录
+    emitFinish({ agentId: 'ctx-child-A', failure: { code: 'CONTEXT_WINDOW_EXCEEDED' } })
+    emitFinish({ agentId: 'ctx-child-B', failure: { code: 'RATE_LIMIT' } })
+    snap = mod.schedulingSnapshot()
+    assert.equal(snap.contextExhaustedCount, 1)
+    assert.equal(snap.cooldowns.some((c) => c.agent === 'ctx-B'), true, 'B 的 429 冷却作对照')
+    assert.equal(snap.cooldowns.some((c) => c.agent === 'ctx-A'), false)
+    const ceNew = snap.contextExhausted.find((x) => x.agent === 'ctx-A')
+    assert.equal(ceNew.expiresAt, t + 30 * 60 * 1000)
+
+    await rootExecute({ action: 'report_agent', name: 'ctx-A', role: 'coder', task: 'GATE-14', status: 'done' })
+    await rootExecute({ action: 'report_agent', name: 'ctx-B', role: 'coder', task: 'GATE-14', status: 'done' })
+    assert.match(await rootExecute({ action: 'finish_run', summary: 'GATE-14 清理' }), /星阵上报成功（finish_run）/)
+    snap = mod.schedulingSnapshot()
+    assert.equal(snap.contextExhaustedCount, 0, 'finish_run 应清理上下文超限记录')
+    assert.equal(snap.contextExhausted.length, 0)
+
+    // 新建运行后再查：上下文记录已清空，可正常 send_message
+    assert.match(await rootExecute({ action: 'start_run', goal: 'GATE-14 新运行复查' }), /星阵上报成功（start_run）/)
+    snap = mod.starReport({ action: 'v3' }).state.delegation.scheduling
+    assert.equal(snap.contextExhaustedCount, 0)
+    assert.equal((await decide('send_message', rootAgent, { agent: 'ctx-A', message: '新运行中可继续' })).decision.kind, 'allow')
+    await rootExecute({ action: 'report_agent', name: 'ctx-A', role: 'coder', task: 'GATE-14 复查', status: 'done' })
+    assert.match(await rootExecute({ action: 'finish_run', summary: 'GATE-14 完成' }), /星阵上报成功（finish_run）/)
+  } finally {
+    Date.now = realNow
+    mod.resetDelegationScheduling()
+    mod.resetTurnTracking()
+    mod.resetActiveSubagents()
+  }
+})
+
+test('GATE-15: 429 冷却与上下文超限互不覆盖、TTL 独立、清理与 fail-open', async () => {
+  const realNow = Date.now
+  let t = realNow()
+  Date.now = () => t
+  mod.resetDelegationScheduling()
+  mod.resetTurnTracking()
+  mod.resetActiveSubagents()
+  mod.pruneDelegationReadiness(0)
+  try {
+    assert.match(await rootExecute({ action: 'start_run', goal: 'GATE-15 互不覆盖与 TTL 独立' }), /星阵上报成功（start_run）/)
+    const spawn = (tag, name, provider, model) => {
+      emitSession('session-root', { type: 'tool/call', callId: `spawn-${tag}`, name: 'subagent', arguments: { name, provider, model } })
+      emitSubagentStart({ id: `child-${tag}`, parentSessionId: 'session-root' })
+      emitSubagentEnd({ id: `child-${tag}` }) // 目录映射保留，仅结束活动计数
+    }
+    spawn('both-A', 'both-A', 'p-a', 'm-a')
+    spawn('both-C', 'both-C', 'p-c', 'm-c')
+    spawn('ttl-D', 'ttl-D', 'p-d', 'm-d')
+    spawn('ttl-E', 'ttl-E', 'p-e', 'm-e')
+
+    // 顺序 1：A 先 429，再 CONTEXT_WINDOW_EXCEEDED → 两个记录均保留
+    emitFinish({ agentId: 'child-both-A', failure: { code: 'RATE_LIMIT' } })
+    emitFinish({ agentId: 'child-both-A', failure: { code: 'CONTEXT_WINDOW_EXCEEDED' } })
+    let snap = mod.schedulingSnapshot()
+    assert.equal(snap.cooldowns.some((c) => c.agent === 'both-A'), true, '顺序1：429 冷却记录仍在')
+    assert.equal(snap.contextExhausted.some((x) => x.agent === 'both-A'), true, '顺序1：上下文记录已在')
+    assert.equal(snap.routeCooldowns.some((r) => r.provider === 'p-a' && r.model === 'm-a'), true)
+    assert.equal(snap.cooldowns.find((c) => c.agent === 'both-A').expiresAt, t + 60000)
+    assert.equal(snap.contextExhausted.find((x) => x.agent === 'both-A').expiresAt, t + 30 * 60 * 1000)
+
+    // 顺序 2：C 先 CONTEXT，再 429 → 两个记录均保留
+    emitFinish({ agentId: 'child-both-C', failure: { code: 'CONTEXT_WINDOW_EXCEEDED' } })
+    emitFinish({ agentId: 'child-both-C', failure: { code: 'RATE_LIMIT' } })
+    snap = mod.schedulingSnapshot()
+    assert.equal(snap.cooldowns.some((c) => c.agent === 'both-C'), true, '顺序2：429 冷却记录仍在')
+    assert.equal(snap.contextExhausted.some((x) => x.agent === 'both-C'), true, '顺序2：上下文记录已在')
+    assert.equal(snap.cooldowns.find((c) => c.agent === 'both-C').expiresAt, t + 60000)
+    assert.equal(snap.contextExhausted.find((x) => x.agent === 'both-C').expiresAt, t + 30 * 60 * 1000)
+
+    // 同时存在时 send_message 以 MY_TEAMS_CONTEXT_EXHAUSTED 拒绝（不可复用优先），429 冷却仍在快照中
+    for (const name of ['both-A', 'both-C']) {
+      const d = await decide('send_message', rootAgent, { agent: name, message: 'retry' })
+      assert.equal(d.decision.kind, 'deny', `${name} 同时有 429 与上下文记录应被拒`)
+      assert.equal(d.decision.info.code, 'MY_TEAMS_CONTEXT_EXHAUSTED', '同时存在时不可复用优先')
+      assert.equal(d.nextCalled, false)
+    }
+    snap = mod.schedulingSnapshot()
+    assert.equal(snap.cooldowns.some((c) => c.agent === 'both-A'), true, '429 冷却记录仍在快照中')
+    assert.equal(snap.cooldowns.some((c) => c.agent === 'both-C'), true, '429 冷却记录仍在快照中')
+    assert.equal(snap.routeCooldownCount, 2)
+
+    // 独立 TTL：D 仅 429，59 秒仍拒、60 秒放行
+    emitFinish({ agentId: 'child-ttl-D', failure: { code: 'RATE_LIMIT' } })
+    const dStart = t
+    t = dStart + 59000
+    const d59 = await decide('send_message', rootAgent, { agent: 'ttl-D', message: '59s' })
+    assert.equal(d59.decision.kind, 'deny')
+    assert.equal(d59.decision.info.code, 'MY_TEAMS_RATE_LIMIT_COOLDOWN')
+    t = dStart + 60000
+    const d60 = await decide('send_message', rootAgent, { agent: 'ttl-D', message: '60s' })
+    assert.equal(d60.decision.kind, 'allow', '429 冷却 60 秒后应清除')
+    snap = mod.schedulingSnapshot()
+    assert.equal(snap.cooldowns.some((c) => c.agent === 'ttl-D'), false)
+
+    // 独立 TTL：E 仅上下文，29 分钟仍拒、30 分钟放行
+    emitFinish({ agentId: 'child-ttl-E', failure: { code: 'CONTEXT_WINDOW_EXCEEDED' } })
+    const eStart = t
+    t = eStart + 29 * 60 * 1000
+    const e29 = await decide('send_message', rootAgent, { agent: 'ttl-E', message: '29min' })
+    assert.equal(e29.decision.kind, 'deny')
+    assert.equal(e29.decision.info.code, 'MY_TEAMS_CONTEXT_EXHAUSTED')
+    t = eStart + 30 * 60 * 1000
+    const e30 = await decide('send_message', rootAgent, { agent: 'ttl-E', message: '30min' })
+    assert.equal(e30.decision.kind, 'allow', '上下文超限 30 分钟后应清除')
+    snap = mod.schedulingSnapshot()
+    assert.equal(snap.contextExhausted.some((x) => x.agent === 'ttl-E'), false)
+
+    // finish_run 清理上下文记录；新运行中两种记录均无残留
+    emitFinish({ agentId: 'child-both-A', failure: { code: 'CONTEXT_WINDOW_EXCEEDED' } })
+    emitFinish({ agentId: 'child-both-C', failure: { code: 'CONTEXT_WINDOW_EXCEEDED' } })
+    snap = mod.schedulingSnapshot()
+    assert.equal(snap.contextExhausted.length, 2)
+    await rootExecute({ action: 'report_agent', name: 'both-A', role: 'coder', task: 'GATE-15', status: 'done' })
+    assert.match(await rootExecute({ action: 'finish_run', summary: 'GATE-15 清理' }), /星阵上报成功（finish_run）/)
+    assert.equal(mod.schedulingSnapshot().contextExhaustedCount, 0, 'finish_run 后上下文记录清空')
+    assert.match(await rootExecute({ action: 'start_run', goal: 'GATE-15 新运行复查' }), /星阵上报成功（start_run）/)
+    snap = mod.starReport({ action: 'v3' }).state.delegation.scheduling
+    assert.equal(snap.contextExhaustedCount, 0)
+    assert.equal(snap.cooldowns.length, 0, '429 冷却也已过期')
+
+    // name↔childId 缺失/错误与未知事件 → fail-open，不误伤具名成员
+    spawn('real-X', 'real-X', 'p-x', 'm-x')
+    emitFinish({ agentId: 'ghost-child', name: 'real-X', failure: { code: 'RATE_LIMIT' } })
+    snap = mod.schedulingSnapshot()
+    assert.equal(snap.cooldowns.some((c) => c.agent === 'real-X'), false, '映射缺失不得误伤具名成员 real-X')
+    const beforeBad = snap.events.length
+    assert.doesNotThrow(() => emitFinish({}))
+    assert.doesNotThrow(() => emitFinish({ agentId: 'ghost-child', failure: { code: 'NOT_A_MODEL_FAILURE' } }))
+    assert.doesNotThrow(() => emitFinish({ agentId: 'real-X', failure: { code: 'CONTEXT_WINDOW' } }))
+    assert.equal(mod.schedulingSnapshot().events.length, beforeBad)
+
+    await rootExecute({ action: 'report_agent', name: 'real-X', role: 'coder', task: 'GATE-15 复查', status: 'done' })
+    assert.match(await rootExecute({ action: 'finish_run', summary: 'GATE-15 完成' }), /星阵上报成功（finish_run）/)
+  } finally {
+    Date.now = realNow
+    mod.resetDelegationScheduling()
+    mod.resetTurnTracking()
+    mod.resetActiveSubagents()
+  }
+})
+
+test('PROMPT-02: 提示段升级 v3.11，压缩至 ≤7900 字符且保留全部 17 条旧锚点与高效调度规则', () => {
+  const BASE_LEN = 9876
+  const text = promptSection.text()
+  const preview = mod.starReport({ action: 'preview' }).promptText || ''
+  assert.equal(preview, text, 'preview.promptText 应与注册的 systemPrompt.section 完全一致')
+  const newLen = text.length
+  assert.ok(newLen <= 9000, `提示段应 ≤9000 字符，实测 ${newLen}`)
+  const dropRate = ((BASE_LEN - newLen) / BASE_LEN) * 100
+  assert.ok(dropRate >= 20, `较基线 9876 降幅应 ≥20%，实测 ${dropRate.toFixed(2)}%（${newLen} 字符）`)
+  assert.ok(newLen <= Math.floor(BASE_LEN * 0.8), `提示段应 ≤${Math.floor(BASE_LEN * 0.8)} 字符，实测 ${newLen}`)
+
+  // 版本锚点：仅 v3.11，不保留旧版本标题
+  assert.match(text, /^## 星阵 · 动态编队协议（v3\.11 · 自动启用）$/m)
+  assert.doesNotMatch(text, /v3\.10/)
+  assert.doesNotMatch(text, /v3\.9/)
+  assert.doesNotMatch(text, /v3\.8/)
+  assert.doesNotMatch(text, /v3\.7/)
+
+  // 14G.1 旧锚点 17 条逐项断言
+  const anchors = [
+    '委派前置指令（最优先，极简照做）',
+    '同一条助手消息内一次性并行发起所有可并行的 `subagent` 调用',
+    '0 名子 Agent 的运行不能 `finish_run`',
+    '429 调度',
+    '不重复唤醒同一失败 Agent',
+    '记录冷却、降低并发',
+    '具体任务 / 验收标准 / 写入范围 / 交付物',
+    '运行时硬门禁（主 Agent 只调度，不亲自执行）',
+    '必须并行委派（必须执行）',
+    '历史成员不算本次团队',
+    '此前保留的「可续接」子 Agent 默认处于空闲，不是本次运行成员',
+    '状态如实上报',
+    '只有实际在执行的子 Agent 才可上报 `status:"running"`',
+    '所有可并行的独立子 Agent 必须在同一条助手消息内一次性发起，不得串行逐个创建',
+    '自动只读代码审查',
+    '不要自己调用 `codex_review_start`',
+    '复杂任务不得跳过编队由主 Agent 单独完成'
+  ]
+  for (const a of anchors) assert.ok(text.includes(a), `旧锚点缺失：${a}`)
+
+  // 高效调度新规则关键词
+  assert.match(text, /高效调度规则/)
+  assert.match(text, /先拆解 DAG/)
+  assert.match(text, /依赖/)
+  assert.match(text, /并行批次/)
+  assert.match(text, /write_scopes/)
+  assert.match(text, /六要素委派简报/)
+  assert.match(text, /背景与输入（文件路径）/)
+  assert.match(text, /回报格式（产出、依据、未完成或风险、待确认）/)
+  assert.match(text, /单写者/)
+  assert.match(text, /空闲成员/)
+  assert.match(text, /显式绑定为本次成员/)
+  assert.match(text, /上下文卫生/)
+  assert.match(text, /不贴大段日志/)
+  assert.match(text, /避免过度编队/)
+  assert.match(text, /小任务 1 名即可/)
+  assert.match(text, /429 冷却/)
+  assert.match(text, /降并发\/调整档位/)
+  assert.match(text, /调整档位/)
+  assert.match(text, /MY_TEAMS_RATE_LIMIT_COOLDOWN/)
+  assert.match(text, /CONTEXT_WINDOW_EXCEEDED/)
+  assert.match(text, /不重试同一 Agent/)
+  assert.match(text, /改派新 `subagent`/)
+  assert.match(text, /精简简报/)
+})
+
+test('STAR-01: starReportText 成功摘要精简，不拼接 readiness children / cooldowns JSON，必要信息不丢', async () => {
+  const realNow = Date.now
+  let t = realNow()
+  Date.now = () => t
+  mod.resetDelegationScheduling()
+  mod.resetTurnTracking()
+  mod.resetActiveSubagents()
+  mod.pruneDelegationReadiness(0)
+  try {
+    // 准备含 readiness children 与 429 冷却的调度状态
+    emitSession('session-root', { type: 'turn/start', turn: 'star-turn' })
+    assert.match(await rootExecute({ action: 'start_run', goal: 'STAR-01 摘要精简测试' }), /星阵上报成功（start_run）/)
+    emitSession('session-root', { type: 'tool/call', callId: 'star-spawn-A', name: 'subagent', arguments: { name: 'star-A', provider: 'p-star', model: 'm-star' } })
+    const starEval = mod.evaluateToolGate(fakeCtx, { name: 'subagent', arguments: { name: 'star-A', provider: 'p-star', model: 'm-star' }, agent: rootAgent, callId: 'star-spawn-A' }, { record: true })
+    assert.equal(starEval.kind, 'allow')
+    emitSubagentStart({ id: 'child-star-A', parentSessionId: 'session-root' })
+    emitSubagentEnd({ id: 'child-star-A' })
+    emitFinish({ agentId: 'child-star-A', failure: { code: 'RATE_LIMIT', message: 'rate limit exceeded' } })
+    const snap = mod.schedulingSnapshot()
+    assert.ok(snap.cooldowns.length >= 1, '应存在 429 冷却')
+    assert.ok(snap.routeCooldowns.length >= 1, '应存在路由冷却')
+    assert.ok(mod.delegationReadinessSnapshot().some((r) => Array.isArray(r.children) && r.children.length >= 1), '应存在 readiness children 记录')
+
+    const successTexts = []
+    const check = (label, text, action) => {
+      assert.equal(typeof text, 'string')
+      assert.ok(text.includes(`星阵上报成功（${action}`), `${label} 应为成功摘要：${text.slice(0, 80)}`)
+      assert.ok(!text.includes('"children":'), `${label} 不得拼接完整 readiness children JSON`)
+      assert.ok(!text.includes('"cooldowns":'), `${label} 不得拼接完整 scheduling.cooldowns JSON`)
+      assert.ok(!text.includes('"routeCooldowns":'), `${label} 不得拼接完整 routeCooldowns JSON`)
+      assert.ok(!text.includes('"contextExhausted":'), `${label} 不得拼接完整 contextExhausted JSON`)
+      assert.match(text, /委派就绪：是|委派就绪：否/, `${label} 应含委派就绪简洁摘要`)
+      assert.match(text, /429 冷却 \d+ 项/, `${label} 应含 429 冷却 N 项`)
+      assert.match(text, /建议并发 \d+\/\d+/, `${label} 应含建议并发 X/Y`)
+      assert.match(text, /当前运行：/, `${label} 应含当前运行信息`)
+      assert.match(text, /成员 \d+ 名，任务 \d+ 条/, `${label} 应含成员/任务计数`)
+      successTexts.push([label, text])
+    }
+
+    check('start_run', await rootExecute({ action: 'start_run', goal: 'STAR-01 辅助运行' }), 'start_run')
+    check('report_agent', await rootExecute({ action: 'report_agent', name: 'star-A', role: 'coder', task: 'STAR-01', status: 'done' }), 'report_agent')
+    check('list', await rootExecute({ action: 'list' }), 'list')
+    check('v3', await rootExecute({ action: 'v3' }), 'v3')
+    check('pending_interventions', await rootExecute({ action: 'pending_interventions' }), 'pending_interventions')
+    check('match_playbook', await rootExecute({ action: 'match_playbook', goal: '实现高效调度优化与回归测试' }), 'match_playbook')
+    check('role_card', await rootExecute({ action: 'role_card', roleName: 'coder', goal: '实现高效调度优化' }), 'role_card')
+
+    // match/role_card 必要信息不丢失
+    const matchText = successTexts.find(([l]) => l === 'match_playbook')[1]
+    assert.match(matchText, /匹配结果：/)
+    const roleCardText = successTexts.find(([l]) => l === 'role_card')[1]
+    assert.ok(roleCardText.includes('coder') || roleCardText.includes('软件工程') || roleCardText.includes('角色卡'), 'role_card 应保留角色卡内容')
+
+    check('finish_run', await rootExecute({ action: 'finish_run', summary: 'STAR-01 完成' }), 'finish_run')
+
+    // 错误与冲突保留关键 message 与冲突重试提示
+    const bad = await rootExecute({ action: 'not_a_real_action' })
+    assert.match(bad, /星阵上报失败/)
+    assert.match(bad, /未知动作|不支持|非法|无效/)
+    const conflict = await rootExecute({ action: 'sync_tasks', baseUpdatedAt: '1999-01-01T00:00:00.000Z', tasks: [] })
+    assert.match(conflict, /星阵上报失败（sync_tasks）/)
+    assert.match(conflict, /状态冲突/)
+    assert.match(conflict, /请先读取最新状态后重试/)
+  } finally {
+    Date.now = realNow
+    mod.resetDelegationScheduling()
+    mod.resetTurnTracking()
+    mod.resetActiveSubagents()
+  }
 })

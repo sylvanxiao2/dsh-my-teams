@@ -504,11 +504,28 @@ window.__ModuleLoader__.load({
       switch (status) {
         case 'done': return { cls: 'green', text: '✓ 已完成', pulse: false }
         case 'running': return { cls: 'blue', text: '运行中', pulse: true }
+        case 'idle': return { cls: 'gray', text: '空闲', pulse: false }
         case 'waiting': return { cls: 'amber', text: '等待依赖', pulse: false }
         case 'planning': return { cls: 'purple', text: '规划中', pulse: true }
         case 'stopped': return { cls: 'gray', text: '已停止', pulse: false }
         default: return { cls: 'gray', text: status || '未知', pulse: false }
       }
+    }
+
+    /** v3.11 实时调度：成员卡的 429 冷却 / 上下文超限状态（优先于原始 status 展示）。 */
+    function memberSchedInfo (a, sched) {
+      if (!a || !sched || typeof sched !== 'object') return null
+      const name = String(a.name || '').trim()
+      if (!name) return null
+      const ctx = Array.isArray(sched.contextExhausted) ? sched.contextExhausted : []
+      if (ctx.some((ce) => ce && (ce.agent === name || ce.name === name || ce.member === name))) {
+        return { cls: 'amber', text: '上下文超限（不可复用）', pulse: false }
+      }
+      const cool = Array.isArray(sched.cooldowns) ? sched.cooldowns : []
+      if (cool.some((cd) => cd && (cd.agent === name || cd.name === name || cd.member === name))) {
+        return { cls: 'amber', text: '429 冷却', pulse: false }
+      }
+      return null
     }
 
     function taskStatusPill (status) {
@@ -854,6 +871,13 @@ window.__ModuleLoader__.load({
       const viewIsDemo = !!demo || (!runs.length && !demoTouchedRef.current)
       const view = demo || (runs.length ? null : autoDemoRef.current)
       const liveRun = deriveLiveView(view, active)
+      const sched = (!view && data && data.delegation && data.delegation.scheduling && typeof data.delegation.scheduling === 'object') ? data.delegation.scheduling : null
+      const schedNum = (v, d) => (typeof v === 'number' && Number.isFinite(v)) ? v : d
+      const schedBase = sched ? Math.max(1, schedNum(sched.baseConcurrency, Number(p.maxConcurrent) || 4)) : (Number(p.maxConcurrent) || 4)
+      const schedEff = sched ? Math.max(1, schedNum(sched.effectiveConcurrency, schedBase)) : schedBase
+      const schedCool = sched ? (Array.isArray(sched.cooldowns) ? sched.cooldowns.length : 0) : 0
+      const schedCtx = sched ? (Array.isArray(sched.contextExhausted) ? sched.contextExhausted.length : 0) : 0
+      const schedLine = '建议并发 ' + schedEff + '/' + schedBase + ' · 429 冷却 ' + schedCool + ' 项 · 上下文超限 ' + schedCtx + ' 项'
       const agentList = view ? (viewIsDemo ? Object.values(view.agents || {}) : (view.agents || [])) : []
       const taskList = view ? (view.tasks || []) : []
       const logList = view ? (view.logs || []) : []
@@ -1028,7 +1052,7 @@ window.__ModuleLoader__.load({
       function renderAgentCard (a, i) {
         const tier = tierOf(a)
         const pct = pctOf(a)
-        const info = agentStatusInfo(a.status)
+        const info = memberSchedInfo(a, view ? null : sched) || agentStatusInfo(a.status)
         const modelLabel = [a.model, a.effort].filter(Boolean).join(' · ') || '未指定模型'
         const barCls = a.status === 'done' ? 'green' : a.status === 'waiting' ? 'amber' : a.status === 'stopped' ? 'gray' : ''
         return h('div', { className: 'mtp-agent', key: (a.name || 'agent') + i },
@@ -1047,7 +1071,7 @@ window.__ModuleLoader__.load({
           h('div', { className: 'mtp-agent-task' },
             h('div', { className: 'l' },
               h('span', null, '分配任务'),
-              h('span', null, a.status === 'done' ? '已验收' : a.status === 'waiting' ? '阻塞中' : a.status === 'stopped' ? '已停止' : '执行中')
+              h('span', null, a.status === 'done' ? '已验收' : a.status === 'waiting' ? '阻塞中' : a.status === 'stopped' ? '已停止' : a.status === 'idle' ? '空闲' : '执行中')
             ),
             h('div', { className: 't' }, a.task || '等待派发任务…')
           ),
@@ -1092,7 +1116,7 @@ window.__ModuleLoader__.load({
           : viewStatus === 'stopped'
             ? { cls: 'gray', text: '已停止' }
             : viewStatus === 'running'
-              ? { cls: 'blue', text: '编排中' }
+              ? (!view && liveActive && currentMembers.length === 0 ? { cls: 'gray', text: '待命' } : { cls: 'blue', text: '编排中' })
               : { cls: 'gray', text: '待命' }
         const metric = (label, value, small, pct, color) => h('div', { className: 'mtp-metric', key: label },
           h('div', { className: 'k' }, label),
@@ -1133,6 +1157,7 @@ window.__ModuleLoader__.load({
             metric('累计 Token', protoTotalK.toFixed(1), 'k tok', undefined, undefined),
             metric('预算消耗', budgetPct, '%', budgetPct, 'var(--mtp-amber)')
           ),
+          !view && sched && h('div', { className: 'mtp-note mtp-sched-summary', role: 'status' }, schedLine),
           h('div', { className: 'mtp-sec' },
             h('h2', null, '编队总控'),
             h('span', { className: 'mtp-pill blue' }, '主 Agent = 当前会话'),
