@@ -21,7 +21,7 @@ const ROUTE_MODELS = '/plugins/my-teams/models'
 const SECTION = 'my-teams:active'
 const SCHEMA = 6
 const MAX_RUNS = 12
-const PROTOCOL_VERSION = '3.10'
+const PROTOCOL_VERSION = '3.12'
 const METHODOLOGY_POLICIES = ['smart', 'free', 'bind']
 const POLICY_LABELS = {
   smart: '智能模式（根据任务情况智能选择）',
@@ -42,6 +42,32 @@ const DELEGATION_READINESS_TTL_MS = 30 * 60 * 1000 // 委派就绪记录最长�
 const RATE_LIMIT_COOLDOWN_MS = 60 * 1000 // 429 冷却 60 秒（期间不重复唤醒同一失败 Agent）
 const COMPLEX_GOAL_MIN_LENGTH = 10
 const TERMINAL_AGENT_STATUSES = new Set(['done', 'stopped'])
+
+/** v3.12 超时策略：原型默认规则与后端能力矩阵（文案与 prototype.html 一致）。 */
+const TO_RULES = {
+  defaultTimeoutMs: 15 * 60 * 1000,
+  warningRatio: 0.8,
+  disposeMinutes: 2,
+  tickMs: 1000,
+  customMinutesMin: 1,
+  customMinutesMax: 120
+}
+const TO_CAP = {
+  spawn:    { label: '本地 spawn',  short: '可强制停止',   detail: '本地 spawn 进程，可强制停止并确认退出', strong: true },
+  codex:    { label: 'Codex',       short: '仅能请求停止', detail: 'Codex 外部后端，仅能请求停止，无法确认进程终止', strong: false },
+  claude:   { label: 'Claude Code', short: '仅能请求停止', detail: 'Claude Code 外部后端，仅能请求停止，无法确认进程终止', strong: false },
+  external: { label: '外部后端',    short: '仅能请求停止', detail: '外部后端，仅能请求停止，无法确认进程终止', strong: false }
+}
+const TO_STAGE = {
+  normal:     { label: '正常',       cls: 'normal',     pill: 'gray' },
+  warning:    { label: '即将超时',   cls: 'warning',    pill: 'amber' },
+  overdue:    { label: '已超时',     cls: 'overdue',    pill: 'red' },
+  requesting: { label: '请求停止中', cls: 'requesting', pill: 'blue' },
+  stopped:    { label: '已停止',     cls: 'stopped',    pill: 'green' },
+  screen:     { label: '监控已取消', cls: 'screen',     pill: 'gray' },
+  paused:     { label: '上下文超限 · 监控已暂停', cls: 'paused', pill: 'gray' }
+}
+const TO_OP_ACTIONS = new Set(['extend', 'extend-custom', 'urge', 'reassign', 'split', 'stop', 'cancel-monitor', 'restore-monitor'])
 const WORKBUDDY_CONCURRENCY_MAX = 2
 const WORKBUDDY_ROUTE_PATTERN = /work[\s_-]*buddy/i
 
@@ -64,15 +90,45 @@ const LIMITS = {
 
 /** Universal constitution: always applied, even in free formation with no playbook. */
 const CONSTITUTION = [
-  '先读后改：修改任何文件前先读取现状与既有约定，不凭猜测覆盖。',
-  '最小变更：只做被分配范围内必要的改动，不擅自扩大范围、不引入无关依赖。',
-  '严格边界：只在主 Agent 指定的 write_scopes 内写文件；跨范围需求先回报，不自行处理。',
-  '事实与推断分离：结论、数据与引用必须可溯源；不确定处显式标注「待验证」，不臆造事实或能力。',
-  '结构化汇报：交付时给出「产出 / 依据 / 未完成或风险 / 待确认项」，便于主 Agent 验收。',
-  '阻塞即上报：遇到权限、依赖或信息缺失时立即通过任务板或消息回报，不静默硬编或空转。',
-  '可追溯与可回滚：重要决策与改动留痕；高风险动作先确认，保证可回退。',
-  '遵循平台原生能力：优先复用 DSH 的 subagent、共享任务板与投影机制，不重复造调度器。'
+  '先读后改：改前先读现状与约定，不凭猜测覆盖。',
+  '最小变更：只做范围内必要改动，不擅自扩大或引入无关依赖。',
+  '严格边界：只在指定 write_scopes 内写；跨范围先回报。',
+  '事实与推断分离：结论可溯源，不确定标「待验证」，不臆造。',
+  '结构化汇报：交付给「产出 / 依据 / 未完成或风险 / 待确认项」。',
+  '阻塞即上报：权限/依赖/信息缺失立即回报，不静默硬编。',
+  '可追溯可回滚：决策与改动留痕；高风险先确认、可回退。',
+  '遵循平台原生能力：复用 subagent、共享任务板与投影，不重复造调度器。'
 ]
+
+/** 通用工作宪法可编辑约束：至少 1 条、最多 24 条、单条 ≤300 字、格式「标题：描述」。 */
+const CONSTITUTION_MAX_ITEMS = 24
+const CONSTITUTION_MAX_LENGTH = 300
+
+/** 校验并归一化通用工作宪法输入：返回 { ok: true, list } 或 { ok: false, message }（纯函数，不读写 state）。 */
+function validateConstitutionInput (raw) {
+  if (!Array.isArray(raw)) return { ok: false, message: '通用工作宪法需为字符串数组（格式：标题：描述）。' }
+  if (raw.length < 1) return { ok: false, message: '至少保留 1 条宪法条目' }
+  if (raw.length > CONSTITUTION_MAX_ITEMS) return { ok: false, message: `通用工作宪法最多 ${CONSTITUTION_MAX_ITEMS} 条` }
+  const list = []
+  for (let i = 0; i < raw.length; i++) {
+    const n = i + 1
+    const value = raw[i]
+    if (typeof value !== 'string') return { ok: false, message: `第 ${n} 条不能为空` }
+    const text = value.trim()
+    if (!text) return { ok: false, message: `第 ${n} 条不能为空` }
+    const colon = text.search(/[：:]/)
+    const title = colon >= 0 ? text.slice(0, colon).trim() : ''
+    if (!title) return { ok: false, message: `第 ${n} 条缺少标题（格式：标题：描述）` }
+    if (text.length > CONSTITUTION_MAX_LENGTH) return { ok: false, message: `第 ${n} 条超过 ${CONSTITUTION_MAX_LENGTH} 字上限` }
+    list.push(text)
+  }
+  return { ok: true, list }
+}
+
+/** 当前宪法是否与默认基线不同（JSON 深比较；默认 CONSTITUTION 常量始终只读）。 */
+function constitutionModifiedOf (list) {
+  return !Array.isArray(list) || list.length !== CONSTITUTION.length || list.some((x, i) => x !== CONSTITUTION[i])
+}
 
 const TIER_DEFAULT = {
   strong: 'deepseek-reasoner · high',
@@ -343,6 +399,22 @@ function clip (value, max) {
   return String(value ?? '').trim().slice(0, max)
 }
 
+/** v3.11 多会话归属：所有 sessionId 入口与比较共用同一规范化（去首尾空白、截断 120）。
+ * 旧 state 的 run 可能不带 sessionId；只有无 sourceSessionId 的遗留 run 才允许跨会话回落，
+ * 来源会话明确时绝不能借当前全局 currentRunId 读取他人的 roster。
+ */
+function normalizeSessionId (value) {
+  return clip(value, 120)
+}
+
+/** readiness / 会话目标校验：遗留 run 的 sessionId 为 null/'' 时对所有会话兼容。 */
+function runBelongsToSession (run, sessionId) {
+  const sid = normalizeSessionId(sessionId)
+  if (!sid) return true
+  const rsid = normalizeSessionId(run && run.sessionId)
+  return !rsid || rsid === sid
+}
+
 function stamp () {
   return new Date().toISOString()
 }
@@ -433,6 +505,7 @@ function seed () {
     customStandards: [],
     pendingStandards: [],
     runs: [],
+    timeout: normalizeTimeout(null),
     updatedAt: stamp()
   }
 }
@@ -468,6 +541,7 @@ function normalizeRun (raw) {
   if (!id) return null
   return {
     id,
+    sessionId: normalizeSessionId(raw.sessionId) || null,
     goal: clip(raw.goal, LIMITS.goal),
     playbookId: raw.playbookId ? clip(raw.playbookId, 80) : null,
     playbookName: raw.playbookName ? clip(raw.playbookName, 80) : null,
@@ -486,10 +560,123 @@ function normalizeRun (raw) {
     pendingInterventions: (Array.isArray(raw.pendingInterventions) ? raw.pendingInterventions : []).slice(-20).map((x) => ({
       id: clip(x?.id, 80),
       text: clip(x?.text, LIMITS.log),
-      createdAt: x?.createdAt || stamp()
+      createdAt: x?.createdAt || stamp(),
+      source: ['user', 'lead', 'system'].includes(x?.source) ? x.source : 'user',
+      kind: clip(x?.kind, 40) || 'user-message'
     })).filter((x) => x.id && x.text),
     createdAt: raw.createdAt || stamp(),
     updatedAt: raw.updatedAt || stamp()
+  }
+}
+
+function normalizeTimeoutConfig (raw) {
+  const r = raw && typeof raw === 'object' ? raw : {}
+  const timeoutMinutes = clampInt(r.timeoutMinutes, 1, 120, 15)
+  const warningRatio = typeof r.warningRatio === 'number' && Number.isFinite(r.warningRatio) && r.warningRatio >= 0.1 && r.warningRatio <= 0.99
+    ? r.warningRatio : TO_RULES.warningRatio
+  const disposeMinutes = clampInt(r.disposeMinutes, 1, 60, TO_RULES.disposeMinutes)
+  return {
+    timeoutMinutes,
+    warningRatio,
+    disposeMinutes,
+    customMinutesMin: TO_RULES.customMinutesMin,
+    customMinutesMax: TO_RULES.customMinutesMax,
+    tickMs: TO_RULES.tickMs
+  }
+}
+
+function normalizeTimeoutMember (raw, config, catchUp = true) {
+  if (!raw || typeof raw !== 'object') return null
+  const name = clip(raw.name, LIMITS.memberName)
+  if (!name) return null
+  const now = Date.now()
+  const timeoutMs = Number.isFinite(raw.timeoutMs) && raw.timeoutMs > 0 ? raw.timeoutMs : config.timeoutMinutes * 60 * 1000
+  const hasStartedAt = Number.isFinite(raw.startedAt)
+  const startedAt = hasStartedAt ? raw.startedAt : now
+  const backend = timeoutBackendOf(raw.backend || raw.model)
+  const requestStatus = ['none', 'requesting', 'confirmed'].includes(raw.requestStatus) ? raw.requestStatus : 'none'
+  const monitorCanceled = raw.monitorCanceled === true || raw.cancelled === true
+  // 重启/重载按 startedAt 追平停机时长；已取消监控/停止请求/宿主确认/结束态不递减。
+  // 旧 state 无 startedAt 时无法推算经过时间，保守沿用磁盘 remainingMs。
+  const monitorPaused = raw.monitorPaused === true || raw.contextExhausted === true
+  const frozen = monitorCanceled || requestStatus !== 'none' || raw.ended === true || monitorPaused
+  const savedRemainingMs = Number.isFinite(raw.remainingMs) ? raw.remainingMs : null
+  const remainingMs = (frozen || !catchUp || !hasStartedAt) && savedRemainingMs != null
+    ? savedRemainingMs
+    : timeoutMs - Math.max(0, now - startedAt)
+  const m = {
+    name,
+    role: clip(raw.role, LIMITS.memberRole),
+    backend,
+    backendLabel: TO_CAP[backend].label,
+    timeoutMs,
+    startedAt,
+    remainingMs,
+    usedPct: 0,
+    stage: 'normal',
+    overdueSince: Number.isFinite(raw.overdueSince) ? raw.overdueSince : null,
+    deadlineAt: Number.isFinite(raw.deadlineAt) ? raw.deadlineAt : null,
+    overdueNotified: raw.overdueNotified === true,
+    escalated: raw.escalated === true,
+    notifySent: raw.notifySent === true,
+    disposedByLead: raw.disposedByLead === true,
+    userPriority: raw.userPriority === true,
+    requestStatus,
+    monitorCanceled,
+    ended: raw.ended === true,
+    monitorPaused,
+    contextExhausted: monitorPaused,
+    pauseReason: monitorPaused ? (clip(raw.pauseReason, 40) || 'context_exhausted') : '',
+    deferredInterventions: (Array.isArray(raw.deferredInterventions) ? raw.deferredInterventions : []).slice(-20).map((x) => ({
+      key: clip(x && x.key, 40),
+      text: clip(x && x.text, LIMITS.log),
+      source: x && x.source === 'lead' ? 'lead' : x && x.source === 'user' ? 'user' : 'system',
+      kind: clip(x && x.kind, 40)
+    })).filter((x) => x.key && x.text),
+    manualNote: clip(raw.manualNote, LIMITS.log)
+  }
+  m.stage = timeoutStageOf(m, config)
+  m.usedPct = timeoutUsedPctOf(m)
+  return m
+}
+
+/** 旧 state 缺 timeout 字段时回退默认值，不升级 schema、不崩溃。 */
+function normalizeTimeoutRun (raw, config, catchUp = true) {
+  const r = raw && typeof raw === 'object' ? raw : {}
+  const members = {}
+  const src = r.members && typeof r.members === 'object' ? r.members : {}
+  for (const key of Object.keys(src).slice(0, 40)) {
+    const m = normalizeTimeoutMember(src[key], config, catchUp)
+    if (m) members[m.name] = m
+  }
+  const run = { members, queue: [], summary: { total: 0, monitored: 0, pending: 0 } }
+  timeoutRefreshRun(run, config)
+  return run
+}
+
+function normalizeTimeout (raw, runningIds = null) {
+  const r = raw && typeof raw === 'object' ? raw : {}
+  const config = normalizeTimeoutConfig(r.config)
+  const byRun = {}
+  const src = r.byRun && typeof r.byRun === 'object' ? r.byRun : {}
+  for (const key of Object.keys(src).slice(0, MAX_RUNS)) {
+    // 仅对仍在运行的 run 追平；已结束 run 与 timeoutTickAt 保持一致，冻结旧值。
+    byRun[key] = normalizeTimeoutRun(src[key], config, runningIds ? runningIds.has(key) : true)
+  }
+  // 兼容形如 state.timeout.members[name] 的扁平结构（旧/手工状态）。
+  // 仅扁平旧结构镜像顶层字段；结构化 byRun 下顶层保持空，避免按插入顺序暴露最早 run。
+  let flat = { members: {}, queue: [], summary: { total: 0, monitored: 0, pending: 0 } }
+  if (!Object.keys(byRun).length && r.members && typeof r.members === 'object') {
+    flat = normalizeTimeoutRun({ members: r.members, queue: r.queue }, config)
+    byRun['__default__'] = flat
+  }
+  return {
+    config,
+    byRun,
+    members: flat.members,
+    queue: flat.queue,
+    summary: flat.summary,
+    serverAt: Date.now()
   }
 }
 
@@ -602,6 +789,8 @@ function normalize (raw) {
     .filter(Boolean)
     .slice(0, 20)
 
+  const runs = (Array.isArray(raw.runs) ? raw.runs : []).map(normalizeRun).filter(Boolean).slice(0, MAX_RUNS)
+  const runningIds = new Set(runs.filter((r) => r && r.status === 'running').map((r) => r.id))
   return {
     version: SCHEMA,
     mode,
@@ -614,7 +803,8 @@ function normalize (raw) {
     customPlaybooks,
     customStandards,
     pendingStandards,
-    runs: (Array.isArray(raw.runs) ? raw.runs : []).map(normalizeRun).filter(Boolean).slice(0, MAX_RUNS),
+    runs,
+    timeout: normalizeTimeout(raw.timeout, runningIds),
     updatedAt: typeof raw.updatedAt === 'string' && raw.updatedAt ? raw.updatedAt : stamp()
   }
 }
@@ -622,6 +812,16 @@ function normalize (raw) {
 function clampInt (value, min, max, fallback) {
   const n = Number(value)
   return Number.isInteger(n) && n >= min && n <= max ? n : fallback
+}
+
+/** 严格整数校验：仅接受范围内的整数或纯数字字符串，非法返回 null（不静默回退）。 */
+function strictInt (value, min, max) {
+  if (typeof value === 'number') return Number.isInteger(value) && value >= min && value <= max ? value : null
+  if (typeof value === 'string' && /^\s*\d+\s*$/.test(value)) {
+    const n = Number(value)
+    return n >= min && n <= max ? n : null
+  }
+  return null
 }
 
 function load () {
@@ -868,7 +1068,7 @@ const STAR_REPORT_ACTIONS = new Set([
   'match_playbook', 'match_standard', 'role_card',
   'propose_standard', 'confirm_standard',
   'start_run', 'report_agent', 'report_task', 'sync_tasks', 'log_decision', 'finish_run',
-  'pending_interventions', 'ack_intervention'
+  'pending_interventions', 'ack_intervention', 'timeout_action'
 ])
 
 /** 委派 / 调度 / 团队 / 消息 / 等待 / 只读检查类工具：主 Agent 可直接调用。 */
@@ -931,10 +1131,20 @@ const DENIED_TOOL_PATTERNS = [
   /^schedule_(?:create|edit|delete|pause|resume)$/
 ]
 
-const DELEGATION_DENY_GUIDANCE = '星阵要求主 Agent 只做调度、拆解、委派和验收，不得亲自执行具体工作。请先调用 star_report 的 start_run 启动本次运行，再在同一条助手消息中调用 subagent / subagent_fork 把具体工作交给本次子 Agent，并把「具体任务 / 验收标准」写进委派；状态上报请使用 star_report 工具（它是主 Agent 唯一允许的星阵状态上报通道）。'
-const DELEGATION_READY_GUIDANCE = '请先调用 star_report 的 {"action":"start_run","goal":"..."} 启动本次运行（确认成功后），再在同一条助手消息中并行调用 subagent / subagent_fork 创建本次子 Agent；历史可续接成员不算本次团队。'
+const DELEGATION_DENY_GUIDANCE = '星阵要求主 Agent 只做调度、拆解、委派和验收，不得亲自执行具体工作。请先调用 star_report 的 start_run 启动本次运行，再先 list_agents 查空闲可续接成员、优先 send_message 续接匹配成员，仅在无匹配或成员处于 429 冷却/上下文超限时才用 subagent / subagent_fork 新建本次子 Agent，并把「具体任务 / 验收标准」写进委派；状态上报请使用 star_report 工具（它是主 Agent 唯一允许的星阵状态上报通道）。'
+const DELEGATION_READY_GUIDANCE = '请先调用 star_report 的 {"action":"start_run","goal":"..."} 启动本次运行（确认成功后），再先 list_agents 查空闲可续接成员、先复用后新建（优先 send_message 续接匹配成员，仅在无匹配或成员处于 429 冷却/上下文超限时才在同一条助手消息中并行调用 subagent / subagent_fork 新建本次子 Agent）；历史可续接成员不算本次团队。'
+const REUSABLE_MEMBER_GUIDANCE = '先 list_agents 查空闲可续接成员 → 优先 send_message 续接匹配成员 → 无匹配或成员处于 429 冷却/上下文超限才 subagent 新建'
 const RATE_LIMIT_TOOL_PATTERN = /^(?:subagent(?:_|$)|spawn(?:_|$)|send(?:_|$)|send_message$)/i
-const RATE_LIMIT_COOLDOWN_GUIDANCE = '请降低并发，等待冷却结束后再顺序重试，或改派其他 Agent / 路由；不要重复唤醒同一个已触发 429 的 Agent。'
+const RATE_LIMIT_COOLDOWN_GUIDANCE = '请降低并发，等待冷却结束后再顺序重试，或改派其他 Agent / 路由（进程级、跨会话共享冷却）；不要重复唤醒同一个已触发 429 的 Agent。'
+// v3.11 高效调度常量（不新增 policy 字段，费用由现有 maxConcurrent 推导）
+const WORKBUDDY_CONCURRENCY_CAP = 2
+const WORKBUDDY_PROVIDERS = ['workbuddy', 'workbuddy-global']
+const CONTEXT_EXHAUSTED_TTL_MS = 30 * 60 * 1000
+const QUOTA_NOTICE_TTL_MS = 10 * 60 * 1000
+const MODEL_FINISH_EVENT = 'agent/request-finish'
+const MODEL_FAILURE_CODE_CONTEXT = /CONTEXT_WINDOW_EXCEEDED|CONTEXT_LENGTH_EXCEEDED|CONTEXT_OVERFLOW/
+const MODEL_FAILURE_CODE_QUOTA = /ACCOUNT_QUOTA|QUOTA_EXCEEDED|USAGE_LIMIT|BILLING_QUOTA|QUOTA/
+const MODEL_FAILURE_CODE_RATE_LIMIT = /RATE_LIMIT|TOO_MANY_REQUESTS|HTTP_429|^429$/
 
 /**
  * 工具分类：'allow'（主 Agent 可调用）/ 'deny'（主 Agent 禁用）/ 'unknown'（默认放行）。
@@ -962,7 +1172,10 @@ function isRootAgentCall (ctx, agent) {
   if (!subagents || typeof subagents.rootOf !== 'function') return false
   try {
     const root = subagents.rootOf(agent)
-    return !!root && root === agent
+    if (!root) return false
+    if (root === agent) return true
+    if (typeof agent.id === 'string' && typeof root.id === 'string' && agent.id === root.id) return true
+    return false
   } catch {
     return false
   }
@@ -997,9 +1210,20 @@ function rootObjectKey (ctx, agent) {
 function execDelegationScope (ctx, exec) {
   const agent = exec && typeof exec === 'object' ? exec.agent : undefined
   const rootKey = rootObjectKey(ctx, agent)
-  let sessionId = ''
-  try { sessionId = String(agent?.session?.id ?? agent?.sessionId ?? exec?.sessionId ?? '').trim() } catch { sessionId = '' }
-  if (!sessionId) sessionId = rootKey
+  let rawSessionId = ''
+  try { rawSessionId = agent?.session?.id ?? agent?.sessionId ?? exec?.sessionId ?? '' } catch { rawSessionId = '' }
+  let rootAgent = agent
+  try {
+    const subagents = ctx?.get?.('subagents')
+    if (subagents && typeof subagents.rootOf === 'function') rootAgent = subagents.rootOf(agent) || agent
+  } catch { rootAgent = agent }
+  if (!rawSessionId) {
+    try {
+      rawSessionId = rootAgent?.session?.id ?? rootAgent?.sessionId ?? exec?.agent?.session?.id ?? '' } catch { rawSessionId = '' }
+  }
+  let sessionId = normalizeSessionId(rawSessionId)
+  if (!sessionId) sessionId = normalizeSessionId(rootKey) || rootKey
+  if (!sessionId && agent && typeof agent === 'object' && agent.id) sessionId = normalizeSessionId(agent.id) || sessionId
   let turnId = ''
   const candidates = [
     exec?.turnId,
@@ -1019,11 +1243,27 @@ function execDelegationScope (ctx, exec) {
 
 function pruneDelegationReadiness (now = Date.now()) {
   for (const [key, rec] of delegationReadiness) {
-    const run = Array.isArray(state?.runs) ? state.runs.find((r) => r.id === rec.runId) : null
-    if (!rec || !run || run.status !== 'running' || (now - rec.startedAt) > DELEGATION_READINESS_TTL_MS) {
+    const run = Array.isArray(state?.runs) ? state.runs.find((r) => r && r.id === rec.runId) : null
+    if (!rec || !run || run.status !== 'running' ||
+      (normalizeSessionId(run.sessionId) && normalizeSessionId(run.sessionId) !== normalizeSessionId(rec.sessionId)) ||
+      (now - rec.startedAt) > DELEGATION_READINESS_TTL_MS) {
       delegationReadiness.delete(key)
     }
   }
+}
+
+/** readiness 不能只靠 root+session 字面匹配；必须确认 runId 指向的运行仍属于该会话。 */
+function readinessRunForSession (rec, scope) {
+  if (!rec || !rec.runId || !scope) return null
+  const run = Array.isArray(state?.runs) ? state.runs.find((r) => r && r.id === rec.runId) : null
+  if (!run || run.status !== 'running') return null
+  if (normalizeSessionId(rec.sessionId) !== normalizeSessionId(scope.sessionId)) return null
+  // 新 run 必须显式属于本 session；只有历史持久化的无 sessionId run 才兼容空值。
+  // 注意不能反向用 runBelongsToSession(run, '')（空 session 恒 true）放行。
+  const runSession = normalizeSessionId(run.sessionId)
+  if (runSession && runSession !== normalizeSessionId(scope.sessionId)) return null
+  if (!runSession && rec.sessionId && rec.legacyUnscoped !== true) return null
+  return run
 }
 
 function readinessForExec (ctx, exec) {
@@ -1032,6 +1272,8 @@ function readinessForExec (ctx, exec) {
   const rec = delegationReadiness.get(scope.key) || null
   if (!rec) return { scope, rec: null, turnMismatch: false }
   if (rec.rootKey !== scope.rootKey) return { scope, rec: null, turnMismatch: false }
+  if (normalizeSessionId(rec.sessionId) !== normalizeSessionId(scope.sessionId)) return { scope, rec: null, turnMismatch: false }
+  if (!readinessRunForSession(rec, scope)) return { scope, rec: null, turnMismatch: false }
   if (rec.turnId && scope.turnId && rec.turnId !== scope.turnId) {
     return { scope, rec: null, turnMismatch: true }
   }
@@ -1042,16 +1284,25 @@ function recordDelegationStart (ctx, exec, runId) {
   if (!runId) return null
   pruneDelegationReadiness()
   const scope = execDelegationScope(ctx, exec)
+  const run = Array.isArray(state?.runs) ? state.runs.find((r) => r && r.id === runId) : null
+  if (!run || run.status !== 'running' || normalizeSessionId(run.sessionId) !== normalizeSessionId(scope.sessionId)) return null
+  const callId = typeof exec?.callId === 'string' ? exec.callId : ''
+  const callRec = callId ? delegationScheduling.callTurns.get(callId) : null
+  const trackedTurn = scope.turnId || (callRec && callRec.sessionId === scope.sessionId ? callRec.turn : '') || delegationScheduling.activeTurnBySession.get(scope.sessionId) || null
   const rec = {
     key: scope.key,
     rootKey: scope.rootKey,
     sessionId: scope.sessionId,
-    turnId: scope.turnId,
+    legacyUnscoped: !normalizeSessionId(run.sessionId),
+    turnId: trackedTurn ? String(trackedTurn) : scope.turnId,
     runId,
     startedAt: Date.now(),
     children: []
   }
+  // start_run 只能把当前会话/当前 turn 的 readiness 指向该会话自己的运行。
+  if (run.sessionId && normalizeSessionId(run.sessionId) !== normalizeSessionId(scope.sessionId)) return null
   delegationReadiness.set(scope.key, rec)
+  if (trackedTurn) markTurnReadyForExec(ctx, exec, runId)
   return rec
 }
 
@@ -1075,14 +1326,1084 @@ function delegationReadinessSnapshot () {
 }
 
 /**
+ * 任务板自动镜像（v3.11）：以宿主共享任务板（ctx.agentTeams.listTasks）为唯一事实来源，
+ * 把 TeamTaskView 归一化为面板任务条目写回 run.tasks；仅在内容变化时 commit。
+ */
+const TEAM_TASK_TOOL_PATTERN = /^team_task_/
+const TASK_COMPARE_FIELDS = ['id', 'title', 'status', 'owner', 'model', 'dep', 'scope']
+
+/** 宿主任务状态（pending|in_progress|completed|deleted）与面板状态（pending|waiting|running|done）互转。 */
+function mapTeamTaskStatus (raw) {
+  const s = String(raw ?? '').trim().toLowerCase().replace(/[\s-]+/g, '_')
+  if (s === 'in_progress' || s === 'running') return 'running'
+  if (s === 'completed' || s === 'done') return 'done'
+  if (s === 'deleted') return 'deleted'
+  if (s === 'waiting') return 'waiting'
+  return 'pending'
+}
+
+function taskJoinList (value) {
+  if (Array.isArray(value)) {
+    return value
+      .map((x) => (x && typeof x === 'object' ? (x.id ?? x.name ?? '') : x))
+      .filter((x) => x !== '' && x != null)
+      .join(',')
+  }
+  if (typeof value === 'string') return value
+  return ''
+}
+
+function taskOwnerOf (raw) {
+  for (const c of [raw.owner, raw.ownerName, raw.ownerId]) {
+    if (typeof c === 'string' && c.trim()) return c.trim()
+    if (c && typeof c === 'object') {
+      const n = c.name ?? c.id
+      if (typeof n === 'string' && n.trim()) return n.trim()
+    }
+  }
+  return ''
+}
+
+/** 纯函数：把宿主任务板（TeamTaskView[]）映射为面板任务条目；deleted 跳过，上限 80，保留既有 model。 */
+function boardToPanelTasks (board, prevById, agents) {
+  const prevGet = (id) => {
+    if (!prevById) return null
+    if (typeof prevById.get === 'function') return prevById.get(id) || null
+    return prevById[id] || null
+  }
+  const modelByOwner = new Map()
+  if (Array.isArray(agents)) {
+    for (const a of agents) {
+      if (a && typeof a.name === 'string' && typeof a.model === 'string' && a.model && !modelByOwner.has(a.name)) {
+        modelByOwner.set(a.name, a.model)
+      }
+    }
+  }
+  const out = []
+  const seen = new Set()
+  if (!Array.isArray(board)) return out
+  for (const raw of board) {
+    if (!raw || typeof raw !== 'object') continue
+    const id = clip(raw.id, 60)
+    if (!id || seen.has(id)) continue
+    const status = mapTeamTaskStatus(raw.status)
+    if (status === 'deleted') continue
+    seen.add(id)
+    const prev = prevGet(id)
+    const owner = clip(taskOwnerOf(raw), LIMITS.memberName)
+    const model = clip(raw.model || prev?.model || (owner ? modelByOwner.get(owner) : '') || '', 120)
+    out.push({
+      id,
+      title: clip(raw.subject || raw.title, LIMITS.task),
+      status,
+      owner,
+      model,
+      dep: clip(taskJoinList(raw.blockedBy ?? raw.blocked_by ?? raw.dep), 120),
+      scope: clip(taskJoinList(raw.writeScopes ?? raw.write_scopes ?? raw.scope), 160)
+    })
+    if (out.length >= 80) break
+  }
+  return out
+}
+
+/** 比较两份任务列表的展示字段是否等价（避免 GET /state 轮询时无谓写盘）。 */
+function tasksEqual (a, b) {
+  const listA = Array.isArray(a) ? a : []
+  const listB = Array.isArray(b) ? b : []
+  if (listA.length !== listB.length) return false
+  for (let i = 0; i < listA.length; i++) {
+    const x = listA[i] && typeof listA[i] === 'object' ? listA[i] : {}
+    const y = listB[i] && typeof listB[i] === 'object' ? listB[i] : {}
+    for (const f of TASK_COMPARE_FIELDS) {
+      if (String(x[f] ?? '') !== String(y[f] ?? '')) return false
+    }
+  }
+  return true
+}
+
+/** 从宿主任务板镜像单个运行的 tasks；仅当内容变化时 commit，返回是否写入。 */
+function mirrorRunTasksFromBoard (ctx, root, run) {
+  if (!ctx || typeof ctx.get !== 'function' || !root || !run || !run.id) return false
+  let svc = null
+  try { svc = ctx.get('agentTeams') } catch { svc = null }
+  if (!svc || typeof svc.listTasks !== 'function') return false
+  let board
+  try {
+    if (typeof svc.isEnabled === 'function' && !svc.isEnabled(root)) return false
+    board = svc.listTasks(root)
+  } catch { return false }
+  if (!Array.isArray(board)) return false
+  const target = Array.isArray(state.runs) ? state.runs.find((r) => r.id === run.id) : null
+  if (!target) return false
+  const prevById = new Map((Array.isArray(target.tasks) ? target.tasks : []).map((t) => [t && t.id, t]))
+  const tasks = boardToPanelTasks(board, prevById, target.agents)
+  // 保守防误清空（R1）：宿主任务板为空（或全部为 deleted）时不覆盖已有任务——
+  // 手工 sync_tasks / report_task 只写插件 state 不写宿主任务板，空任务板不代表任务被删光。
+  if (tasks.length === 0 && Array.isArray(target.tasks) && target.tasks.length > 0) return false
+  if (tasksEqual(target.tasks, tasks)) return false
+  target.tasks = tasks
+  target.updatedAt = stamp()
+  const next = commit({ ...state, runs: state.runs.map((r) => r.id === target.id ? target : r) })
+  return !!next
+}
+
+/** tools/result 回调：team_task_* 工具成功后，把对应根 Agent 的任务板镜像到其绑定的运行。 */
+function mirrorTasksOnToolResult (ctx, exec, result) {
+  if (!ctx || !exec || typeof exec !== 'object') return false
+  const tool = String(exec.name ?? '').trim()
+  if (!TEAM_TASK_TOOL_PATTERN.test(tool)) return false
+  if (!result || typeof result !== 'object' || result.isError === true) return false
+  const agent = exec.agent
+  if (!agent || typeof agent !== 'object') return false
+  let root = agent
+  try {
+    const subagents = ctx.get('subagents')
+    if (subagents && typeof subagents.rootOf === 'function') root = subagents.rootOf(agent) || agent
+  } catch { root = agent }
+  const rootKey = rootObjectKey(ctx, root)
+  try { pruneDelegationReadiness() } catch { /* non-fatal */ }
+  let target = null
+  for (const rec of delegationReadiness.values()) {
+    if (!rec || rec.rootKey !== rootKey) continue
+    const run = Array.isArray(state.runs) ? state.runs.find((r) => r.id === rec.runId && r.status === 'running') : null
+    if (!run) continue
+    if (!target || (rec.startedAt || 0) > (target.startedAt || 0)) target = { run, startedAt: rec.startedAt || 0 }
+  }
+  if (target) return mirrorRunTasksFromBoard(ctx, root, target.run)
+  const cur = currentRun()
+  if (!cur) return false
+  for (const rec of delegationReadiness.values()) {
+    if (rec && rec.runId === cur.id && rec.rootKey !== rootKey) return false
+  }
+  return mirrorRunTasksFromBoard(ctx, root, cur)
+}
+
+function iterateAgentList (list) {
+  if (!list) return []
+  if (Array.isArray(list)) return list
+  if (typeof list.values === 'function') { try { return [...list.values()] } catch { /* fallthrough */ } }
+  if (typeof list[Symbol.iterator] === 'function') { try { return [...list] } catch { /* fallthrough */ } }
+  if (typeof list === 'object') { try { return Object.values(list) } catch { return [] } }
+  return []
+}
+
+/** GET /state 前的轻量校正：按 delegationReadiness 的 rootKey↔runId 绑定，从存活根 Agent 的实时任务板拉取。 */
+function pullLiveBoardTasks (ctx = pluginCtx) {
+  if (!ctx || typeof ctx.get !== 'function') return 0
+  try { pruneDelegationReadiness() } catch { return 0 }
+  let svc = null
+  try { svc = ctx.get('agentTeams') } catch { svc = null }
+  if (!svc || typeof svc.listTasks !== 'function') return 0
+  const roots = new Map()
+  try {
+    const subagents = ctx.get('subagents')
+    const agentsSvc = ctx.get('agents')
+    const list = agentsSvc && typeof agentsSvc.list === 'function' ? agentsSvc.list() : null
+    for (const agent of iterateAgentList(list)) {
+      if (!agent || typeof agent !== 'object') continue
+      let root = agent
+      try {
+        if (subagents && typeof subagents.rootOf === 'function') root = subagents.rootOf(agent) || agent
+      } catch { root = agent }
+      const key = rootObjectKey(ctx, root)
+      if (key && !roots.has(key)) roots.set(key, root)
+    }
+  } catch { /* agents service unavailable */ }
+  let changed = 0
+  for (const rec of [...delegationReadiness.values()]) {
+    try {
+      if (!rec) continue
+      const run = Array.isArray(state.runs) ? state.runs.find((r) => r.id === rec.runId && r.status === 'running') : null
+      if (!run) continue
+      // 任务板镜像同样必须验证 readiness 的来源会话与 run.sessionId，不能把其他会话的 live board 写入本 run。
+      if (!runBelongsToSession(run, rec.sessionId)) continue
+      if (normalizeSessionId(run.sessionId) && normalizeSessionId(run.sessionId) !== normalizeSessionId(rec.sessionId)) continue
+      const root = roots.get(rec.rootKey)
+      if (!root) continue
+      if (typeof svc.isEnabled === 'function' && !svc.isEnabled(root)) continue
+      if (mirrorRunTasksFromBoard(ctx, root, run)) changed += 1
+    } catch { /* skip this record */ }
+  }
+  return changed
+}
+
+/**
  * 429 感知调度状态（v3.9）：观察 subagent / spawn / send 类工具的最终结果，
  * 失败且命中 429/限流时记录冷却（按 Agent 名），并在冷却期内拦截对同一失败 Agent 的重复唤醒。
+ * 本对象是插件进程级唯一实例：并发计数、pendingSlots 预约、429/路由冷却、上下文超限均跨会话共享，
+ * 不按 sessionId 拆分额度；不同会话的 run/roster/readiness 仍按 sessionId 严格归属。
  */
 const delegationScheduling = {
   cooldowns: new Map(), // agentKey -> { agent, tool, at, retryAt, hits }
   events: [],
   totalRateLimits: 0,
-  lastRateLimitAt: 0
+  lastRateLimitAt: 0,
+  // v3.11 事件驱动调度状态
+  active: new Map(), // childId -> { key, childId, runId, provider, model, routeKey, workbuddy, name, startedAt }
+  pendingSlots: new Map(), // callId -> { callId, sessionId, startedAt, expiresAt } 尚未收到 subagent/start 的并发预约
+  activeEventsSeen: false,
+  directory: new Map(), // childId -> { childId, name, provider, model, routeKey, boundAt }
+  pendingSpawns: new Map(), // callId -> { callId, parentSessionId, name, provider, model, at }
+  callTurns: new Map(), // callId -> { sessionId, turn, name, at }
+  turns: new Map(), // sessionId::turn -> { sessionId, turn, ready, runId, startedAt }
+  activeTurnBySession: new Map(), // sessionId -> turn
+  eventStreamSessions: new Set(),
+  lastRoute: null, // { provider, model, raw, workbuddy }
+  routeCooldowns: new Map(), // routeKey -> { routeKey, provider, model, agent, at, expiresAt, hits }
+  contextExhausted: new Map(), // memberKey -> { key, agent, childId, provider, model, routeKey, code, at, expiresAt, ttlMs, runId }
+  quotaNotices: [],
+  lastFailure: null
+}
+
+/** 把 provider/model 或 "provider/model" 字符串归一化为路由对象；无法识别时返回 null。 */
+function normalizeModelRoute (input) {
+  if (!input) return null
+  if (typeof input === 'string') {
+    const raw = input.trim()
+    if (!raw) return null
+    const slash = raw.indexOf('/')
+    const provider = slash > 0 ? raw.slice(0, slash).trim() : ''
+    const model = slash > 0 ? raw.slice(slash + 1).trim() : raw
+    return { provider, model, raw, workbuddy: WORKBUDDY_PROVIDERS.includes(provider) || WORKBUDDY_PROVIDERS.includes(model) || /workbuddy/i.test(raw) }
+  }
+  if (typeof input === 'object') {
+    const provider = String(input.provider ?? input.providerId ?? '').trim()
+    const model = String(input.model ?? input.modelId ?? '').trim()
+    if (!provider && !model) return null
+    const raw = provider && model ? `${provider}/${model}` : (provider || model)
+    return { provider, model, raw, workbuddy: WORKBUDDY_PROVIDERS.includes(provider) || WORKBUDDY_PROVIDERS.includes(model) || /workbuddy/i.test(provider + '/' + model) }
+  }
+  return null
+}
+
+function routeKeyOf (route) {
+  return `${route?.provider || '?'}::${route?.model || '?'}`
+}
+
+function toolExecArgs (exec) {
+  if (!exec || typeof exec !== 'object') return {}
+  if (exec.arguments && typeof exec.arguments === 'object') return exec.arguments
+  if (exec.args && typeof exec.args === 'object') return exec.args
+  return {}
+}
+
+function routeFromToolExec (exec) {
+  const args = toolExecArgs(exec)
+  const explicit = normalizeModelRoute({ provider: args.provider ?? args.providerId, model: args.model ?? args.modelId })
+    || normalizeModelRoute(args.route)
+    || normalizeModelRoute({ provider: exec?.provider, model: exec?.model })
+    || normalizeModelRoute(exec?.route)
+  return explicit
+}
+
+function routeFromFinishPayload (payload) {
+  const config = payload?.config && typeof payload.config === 'object' ? payload.config : {}
+  const route = payload?.route && typeof payload.route === 'object' ? payload.route : {}
+  const provider = config.provider ?? payload?.provider ?? route.provider ?? payload?.options?.provider ?? payload?.agent?.options?.provider ?? payload?.agent?.provider
+  const model = config.model ?? payload?.model ?? route.model ?? payload?.options?.model ?? payload?.agent?.options?.model ?? payload?.agent?.model
+  const direct = normalizeModelRoute({ provider, model })
+  if (direct) return direct
+  for (const s of [config.route, payload?.route, payload?.agent?.route, payload?.agent?.model, payload?.modelName]) {
+    if (typeof s === 'string' && s.trim()) {
+      const r = normalizeModelRoute(s)
+      if (r) return r
+    }
+  }
+  return null
+}
+
+function turnKeyOf (sessionId, turn) {
+  return `${sessionId || ''}::${turn || ''}`
+}
+
+function findTurnRecord (sessionId, turn) {
+  if (!sessionId || !turn) return null
+  const k = turnKeyOf(sessionId, turn)
+  const rec = delegationScheduling.turns.get(k) || null
+  if (rec && rec.sessionId === sessionId && rec.turn === turn) return rec
+  for (const r of delegationScheduling.turns.values()) {
+    if (r && r.sessionId === sessionId && r.turn === turn) return r
+  }
+  return null
+}
+
+function trimMap (map, max) {
+  if (!map || map.size <= max) return
+  const now = Date.now()
+  const isProtected = (rec) => {
+    if (!rec || typeof rec !== 'object') return false
+    // 活跃 child / 未过期预约或冷却优先保留；只有明确过期（或无时间字段）的记录才按 FIFO 淘汰。
+    if (Number.isFinite(rec.expiresAt)) return rec.expiresAt > now
+    if (Number.isFinite(rec.retryAt)) return rec.retryAt > now
+    if (rec.expiresAt === undefined && rec.retryAt === undefined) return true
+    return false
+  }
+  const keys = [...map.keys()]
+  const victims = keys.filter((k) => !isProtected(map.get(k))).concat(keys.filter((k) => isProtected(map.get(k))))
+  for (let i = 0; i < keys.length - max; i++) map.delete(victims[i])
+}
+
+function pushSchedulingEvent (ev) {
+  delegationScheduling.events.push(ev)
+  if (delegationScheduling.events.length > 50) delegationScheduling.events.shift()
+}
+
+function tryParseJsonText (value) {
+  if (typeof value !== 'string') return value
+  try { return JSON.parse(value) } catch { return undefined }
+}
+
+/**
+ * DSH session/event：turn/start、tool/call、turn/end 关联 turn 与 callId。
+ * 兼容 (session, event)、({session,event})、单独 event（携带 sessionId）三种签名；任何异常均 fail-open。
+ */
+function handleSessionEvent (ctx, session, event) {
+  try {
+    if (event === undefined && session && typeof session === 'object') {
+      if (session.event && typeof session.event === 'object') {
+        event = session.event
+        session = session.session && typeof session.session === 'object' ? session.session : null
+      } else if (typeof session.type === 'string' || typeof session.kind === 'string') {
+        event = session
+        session = session.session && typeof session.session === 'object' ? session.session : null
+      }
+    }
+    if (!event || typeof event !== 'object') return false
+    const type = String(event.type ?? event.kind ?? '').trim()
+    if (!type) return false
+    const data = event.data && typeof event.data === 'object' ? event.data : event
+    const sessionId = normalizeSessionId(event.sessionId ?? data.sessionId ?? session?.id ?? session?.sessionId)
+    if (!sessionId) return false
+    let turnRaw = event.turn ?? event.turnId ?? data.turn ?? data.turnId
+    if (turnRaw && typeof turnRaw === 'object') turnRaw = turnRaw.id ?? turnRaw.turnId ?? turnRaw.number
+    const turn = turnRaw === undefined || turnRaw === null ? '' : String(turnRaw).trim()
+    delegationScheduling.eventStreamSessions.add(sessionId)
+    if (delegationScheduling.eventStreamSessions.size > 200) {
+      const first = delegationScheduling.eventStreamSessions.values().next().value
+      delegationScheduling.eventStreamSessions.delete(first)
+    }
+    if (type === 'turn/start') {
+      if (!turn) return false
+      const k = turnKeyOf(sessionId, turn)
+      if (!delegationScheduling.turns.has(k)) {
+        delegationScheduling.turns.set(k, { sessionId, turn, ready: false, runId: '', startedAt: Date.now() })
+      }
+      delegationScheduling.activeTurnBySession.set(sessionId, turn)
+      trimMap(delegationScheduling.turns, 200)
+      return true
+    }
+    if (type === 'turn/end') {
+      if (turn) {
+        delegationScheduling.turns.delete(turnKeyOf(sessionId, turn))
+        for (const [k, rec] of [...delegationScheduling.turns]) {
+          if (rec && rec.sessionId === sessionId && rec.turn === turn) delegationScheduling.turns.delete(k)
+        }
+        for (const [k, rec] of [...delegationScheduling.callTurns]) {
+          if (rec && rec.sessionId === sessionId && rec.turn === turn) delegationScheduling.callTurns.delete(k)
+        }
+        if (delegationScheduling.activeTurnBySession.get(sessionId) === turn) delegationScheduling.activeTurnBySession.delete(sessionId)
+      } else {
+        const t = delegationScheduling.activeTurnBySession.get(sessionId)
+        if (t) {
+          delegationScheduling.turns.delete(turnKeyOf(sessionId, t))
+          for (const [k, rec] of [...delegationScheduling.callTurns]) {
+            if (rec && rec.sessionId === sessionId && rec.turn === t) delegationScheduling.callTurns.delete(k)
+          }
+          delegationScheduling.activeTurnBySession.delete(sessionId)
+        }
+      }
+      return true
+    }
+    if (type === 'tool/call') {
+      const callId = String(data.callId ?? data.call_id ?? data.id ?? '').trim()
+      const name = String(data.name ?? data.tool ?? data.toolName ?? data.function?.name ?? '').trim()
+      if (!callId || !name) return false
+      const rawArgs = data.arguments ?? data.args ?? data.input ?? data.params
+      const args = (rawArgs && typeof rawArgs === 'object') ? rawArgs : (tryParseJsonText(rawArgs) && typeof tryParseJsonText(rawArgs) === 'object' ? tryParseJsonText(rawArgs) : {})
+      const effectiveTurn = turn || delegationScheduling.activeTurnBySession.get(sessionId) || ''
+      const rec = { callId, sessionId, turn: effectiveTurn, name, at: Date.now() }
+      if (SUBAGENT_TOOL_PATTERN.test(name)) {
+        const memberName = String(args?.name ?? args?.agentName ?? args?.description ?? '').trim()
+        const route = normalizeModelRoute({ provider: args?.provider ?? args?.providerId, model: args?.model ?? args?.modelId }) || normalizeModelRoute(args?.route)
+        delegationScheduling.pendingSpawns.set(callId, {
+          callId,
+          parentSessionId: sessionId,
+          name: memberName,
+          provider: route?.provider || '',
+          model: route?.model || '',
+          route: route?.raw || '',
+          at: Date.now()
+        })
+        if (route) delegationScheduling.lastRoute = route
+        trimMap(delegationScheduling.pendingSpawns, 200)
+      }
+      delegationScheduling.callTurns.set(callId, rec)
+      trimMap(delegationScheduling.callTurns, 400)
+      return true
+    }
+    return false
+  } catch { return false }
+}
+
+/** 订阅 subagent/start：登记活动子 Agent、childId↔成员名/路由 目录，并消费待配对 spawn。 */
+function handleSubagentStart (ctx, info) {
+  try {
+    const data = info && typeof info === 'object' ? info : {}
+    const childId = String(data.id ?? data.childId ?? data.childKey ?? data.key ?? data.agentId ?? '').trim()
+    const runTag = String(data.runId ?? data.rootRunId ?? '').trim()
+    if (!childId && !runTag) return false
+    const parentSessionId = normalizeSessionId(data.parentSessionId ?? data.parentSession ?? '')
+    let provider = String(data.provider ?? data.providerId ?? data.route?.provider ?? data.model?.provider ?? '').trim()
+    let model = String(data.model ?? data.modelId ?? data.route?.model ?? data.model?.id ?? '').trim()
+    if (typeof data.model === 'object' && data.model !== null) model = String(data.model.id ?? data.model.model ?? data.model.modelId ?? '').trim()
+    if (typeof data.route === 'string') {
+      const r = normalizeModelRoute(data.route)
+      if (r) { provider = provider || r.provider; model = model || r.model }
+    }
+    let memberName = String(data.name ?? data.agentName ?? '').trim()
+    let matched = null
+    const entries = [...delegationScheduling.pendingSpawns.values()]
+      .filter((p) => p && parentSessionId && p.parentSessionId === parentSessionId)
+      .sort((a, b) => (b.at || 0) - (a.at || 0))
+    if (entries.length) {
+      matched = memberName ? entries.find((p) => p.name === memberName) || null : entries[0] || null
+      if (matched) {
+        delegationScheduling.pendingSpawns.delete(matched.callId)
+        if (!memberName && matched.name) memberName = matched.name
+        if (!provider && matched.provider) provider = matched.provider
+        if (!model && matched.model) model = matched.model
+      }
+    }
+    const route = normalizeModelRoute({ provider, model }) || null
+    const key = childId || runTag
+    if (childId && memberName) timeoutChildNameByChildId.set(childId, memberName)
+    const consumed = consumeSubagentSlot(matched?.callId || childId, runTag, Date.now(), parentSessionId)
+    const rec = {
+      key,
+      childId,
+      runId: runTag,
+      parentSessionId,
+      name: memberName,
+      provider: route?.provider || '',
+      model: route?.model || '',
+      routeKey: route ? routeKeyOf(route) : '',
+      workbuddy: route ? route.workbuddy : false,
+      startedAt: Date.now(),
+      lastSeenAt: Date.now(),
+      expiresAt: Date.now() + SUBAGENT_ACTIVE_TTL_MS,
+      reserved: consumed
+    }
+    pruneScheduleState()
+    delegationScheduling.active.set(key, rec)
+    delegationScheduling.activeEventsSeen = true
+    if (childId) {
+      delegationScheduling.directory.set(childId, {
+        childId,
+        name: memberName,
+        provider: route?.provider || '',
+        model: route?.model || '',
+        routeKey: route ? routeKeyOf(route) : '',
+        boundAt: Date.now()
+      })
+      trimMap(delegationScheduling.directory, 200)
+    }
+    if (route) delegationScheduling.lastRoute = route
+    trimMap(delegationScheduling.active, 64)
+    return true
+  } catch { return false }
+}
+
+/** 订阅 subagent/end：按 childId（或 runId）移除活动子 Agent。 */
+function handleSubagentEnd (ctx, info) {
+  try {
+    const data = info && typeof info === 'object' ? info : {}
+    const childId = String(data.id ?? data.childId ?? data.childKey ?? data.key ?? data.agentId ?? '').trim()
+    const runTag = String(data.runId ?? data.rootRunId ?? '').trim()
+    try { timeoutHandleSubagentEnd(childId, runTag) } catch { /* fail-open */ }
+    if (!childId && !runTag) return false
+    let removed = false
+    for (const [k, rec] of [...delegationScheduling.active]) {
+      if (!rec) continue
+      if ((childId && (k === childId || rec.childId === childId)) || (runTag && (k === runTag || rec.runId === runTag))) {
+        delegationScheduling.active.delete(k)
+        removed = true
+      }
+    }
+    for (const [k, rec] of [...delegationScheduling.pendingSlots]) {
+      if (!rec) continue
+      if (childId && (k === childId || rec.callId === childId)) {
+        delegationScheduling.pendingSlots.delete(k)
+      }
+    }
+    return removed
+  } catch { return false }
+}
+
+/** 并发门禁需要同时计入运行中的 child 与尚未收到 subagent/start 的预约；
+ * 预约由同一 callId 的预执行钩子创建，并从待配对 spawn 中独立跟踪，避免一批并行调用同时看到 0 active。
+ * 找不到 child/event 时预约只保留有界 TTL，过期自动回收，不永久污染后续会话。
+ */
+/** active 只有在无任何存活信号、且超过 stale 阈值时才回收；live 宿主子 Agent 若可用则优先保留。 */
+const SUBAGENT_ACTIVE_TTL_MS = 30 * 60 * 1000
+const SUBAGENT_PENDING_TTL_MS = 2 * 60 * 1000
+const SUBAGENT_STALE_GRACE_MS = 60 * 1000
+
+function pruneSubagentPending (now = Date.now()) {
+  for (const [id, p] of [...delegationScheduling.pendingSlots]) {
+    if (!p || (p.expiresAt || 0) <= now) delegationScheduling.pendingSlots.delete(id)
+  }
+}
+
+function isSubagentStillLive (rec, ctx = pluginCtx) {
+  if (!rec) return false
+  try {
+    // 宿主 SubagentRuntime 无 list 方法；AgentRegistry 提供 list()。
+    const svc = ctx && typeof ctx.get === 'function' ? ctx.get('agents') : null
+    if (svc && typeof svc.list === 'function') {
+      for (const a of iterateAgentList(svc.list())) {
+        if (!a) continue
+        const id = String(a.id ?? a.childId ?? a.childKey ?? '').trim()
+        if (id && (id === rec.childId || id === rec.key)) return true
+      }
+    }
+  } catch { /* service unavailable: use event timestamps only */ }
+  return Number.isFinite(rec.lastSeenAt) && (Date.now() - rec.lastSeenAt) <= SUBAGENT_STALE_GRACE_MS
+}
+
+/**
+ * 可续接空闲成员清单（tools/pre-execute 时按当前根 Agent 缓存，供 sectionText / stateView / starReportText 使用）。
+ * 宿主 listDescendants 的 id 是 SessionId（session-xxx），展示名取 name ?? path（UUID/SessionId 则按
+ * sessionId 从运行名册反查），并从 state.runs[].agents / runRoster 补充 role、lastTask、runId、status。
+ * 只缓存宿主描述符与名册元数据，不缓存会话对象；状态判定始终以实时 cooldowns /
+ * contextExhausted 过滤，避免把冷却或上下文超限成员误列为可续接。
+ */
+const reusableMembersByRoot = new Map() // rootKey -> { at, members: [{ name, id, role, status, source }] }
+const REUSABLE_MEMBERS_TTL_MS = 5 * 60 * 1000
+
+function clearReusableMembersCache () {
+  reusableMembersByRoot.clear()
+}
+
+const OPAQUE_SESSION_ID_RE = /^(?:session[-_])?[0-9a-f]{8}[-_]?[0-9a-f]{4}[-_]?[0-9a-f]{4}[-_]?[0-9a-f]{4}[-_]?[0-9a-f]{12}$/i
+
+function isOpaqueAgentId (value) {
+  const s = String(value ?? '').trim()
+  return !!s && (OPAQUE_SESSION_ID_RE.test(s) || /^session-[0-9a-f-]{12,}$/i.test(s))
+}
+
+/** 从 state.runs[].agents 与 runRoster 建立按 name / sessionId 反查的可读名册索引。 */
+function reusableRosterIndex (current = state) {
+  const byName = new Map()
+  const bySessionId = new Map()
+  const runs = Array.isArray(current && current.runs) ? current.runs : []
+  const roster = runRoster(current)
+  const addByName = (rec) => {
+    const key = rateLimitTargetKey(rec.name)
+    if (!key || key === '(default)') return
+    const prev = byName.get(key)
+    if (!prev) {
+      byName.set(key, { ...rec })
+    } else {
+      byName.set(key, {
+        name: prev.name || rec.name,
+        role: prev.role || rec.role,
+        lastTask: prev.lastTask || rec.lastTask,
+        runId: prev.runId || rec.runId,
+        status: rec.status || prev.status,
+        sessionId: prev.sessionId || rec.sessionId
+      })
+    }
+  }
+  for (const r of runs) {
+    for (const a of Array.isArray(r && r.agents) ? r.agents : []) {
+      if (!a || !a.name) continue
+      const rec = {
+        name: String(a.name).trim(),
+        role: String(a.role || '').trim(),
+        lastTask: String(a.task || r.goal || '').trim(),
+        runId: r.id || '',
+        status: String(a.status || '').trim(),
+        sessionId: String(a.sessionId ?? a.id ?? a.childId ?? a.childSession ?? '').trim()
+      }
+      addByName(rec)
+      if (rec.sessionId) bySessionId.set(rateLimitTargetKey(rec.sessionId), rec)
+    }
+  }
+  for (const a of [...roster.currentMembers, ...roster.historyMembers]) {
+    if (!a || !a.name) continue
+    addByName({
+      name: String(a.name).trim(),
+      role: String(a.role || '').trim(),
+      lastTask: String(a.goal || '').trim(),
+      runId: a.runId || '',
+      status: String(a.status || '').trim(),
+      sessionId: ''
+    })
+  }
+  return { byName, bySessionId }
+}
+
+/** 按 SessionId 反查可读名：优先当前调度目录/活动记录，再退回运行名册。 */
+function rosterBySessionId (sessionId, index) {
+  const key = rateLimitTargetKey(sessionId)
+  if (!sessionId || key === '(default)') return null
+  const dir = delegationScheduling.directory.get(sessionId)
+  if (dir && dir.name) return { name: String(dir.name).trim() }
+  const active = delegationScheduling.active.get(sessionId)
+  if (active && active.name) return { name: String(active.name).trim() }
+  const timeoutName = timeoutChildNameByChildId.get(sessionId)
+  if (timeoutName) return { name: String(timeoutName).trim() }
+  return index.bySessionId.get(key) || null
+}
+
+function isReusableMemberExcluded (name, sessionId) {
+  const cooldowns = delegationScheduling.cooldowns
+  const exhausted = delegationScheduling.contextExhausted
+  const keys = [name, sessionId].filter(Boolean).map(rateLimitTargetKey)
+  if (!keys.length) return false
+  for (const k of keys) if (cooldowns.has(k) || exhausted.has(k)) return true
+  for (const cd of cooldowns.values()) if (cd && cd.agent && keys.includes(rateLimitTargetKey(cd.agent))) return true
+  for (const ce of exhausted.values()) if (ce && ce.agent && keys.includes(rateLimitTargetKey(ce.agent))) return true
+  return false
+}
+
+function normalizeReusableMember (raw, source, index) {
+  if (!raw || typeof raw !== 'object') return null
+  const id = String(raw.id ?? raw.childId ?? raw.childKey ?? '').trim()
+  const sessionId = id || String(raw.sessionId ?? raw.session?.id ?? '').trim()
+  const statusRaw = String(raw.status ?? raw.state ?? raw.activity ?? '').trim().toLowerCase()
+  const inactive = statusRaw === 'idle' || statusRaw === 'done' || statusRaw === 'waiting' || statusRaw === 'completed' || statusRaw === 'inactive' || statusRaw === ''
+  if (!inactive) return null
+  // 宿主描述符 name ?? path 为展示名；若只是 UUID/SessionId，则按 sessionId 反查运行名册可读名。
+  let name = ''
+  for (const candidate of [raw.name, raw.path, raw.agentName, raw.label]) {
+    const s = String(candidate ?? '').trim()
+    if (s && !isOpaqueAgentId(s)) { name = s; break }
+  }
+  const sessionHit = sessionId ? rosterBySessionId(sessionId, index) : null
+  if (!name) name = String(sessionHit?.name || '').trim()
+  if (!name) {
+    const fallback = String(raw.path ?? raw.name ?? raw.label ?? raw.agentName ?? '').trim()
+    name = fallback || id
+  }
+  if (!name && !id) return null
+  const meta = index.byName.get(rateLimitTargetKey(name)) || sessionHit || {}
+  const role = String(meta.role ?? raw.role ?? raw.roleName ?? '').trim()
+  const lastTask = String(meta.lastTask ?? raw.lastTask ?? raw.task ?? '').trim()
+  const runId = String(meta.runId ?? raw.runId ?? '').trim()
+  return {
+    name: name || id,
+    id: id || name,
+    sessionId: sessionId || id || name,
+    role,
+    lastTask,
+    runId,
+    status: statusRaw || 'idle',
+    source
+  }
+}
+
+/**
+ * 全局 AgentRegistry 条目必须可证明属于当前 root 谱系/会话，才能纳入可续接成员缓存。
+ * 优先用宿主 subagents.rootOf 判定活体归属；rootOf 抛错（历史/非活跃条目）时退化为
+ * 显式 root/rootId/sessionId 与 parent 链校验；无法证明归属一律拒绝（保守，宁漏不串会话）。
+ */
+function reusableMemberBelongsToRoot (ctx, agent, root, rootKey, scope, agentsSvc) {
+  if (!agent || typeof agent !== 'object') return false
+  const id = String(agent.id ?? agent.childId ?? agent.childKey ?? '').trim()
+  if (id && (id === root.id || id === rootKey)) return false
+  let subagents = null
+  try { subagents = ctx && typeof ctx.get === 'function' ? ctx.get('subagents') : null } catch { subagents = null }
+  if (subagents && typeof subagents.rootOf === 'function') {
+    try {
+      const agentRoot = subagents.rootOf(agent)
+      if (agentRoot === root) return true
+      if (agentRoot && rootObjectKey(ctx, agentRoot) === rootKey) return true
+      return false
+    } catch { /* 非活跃/未知条目 rootOf 抛错：继续显式归属校验 */ }
+  }
+  const rootField = agent.root ?? agent.rootAgent ?? agent.rootId
+  if (rootField && typeof rootField === 'object') return rootObjectKey(ctx, rootField) === rootKey
+  if (typeof rootField === 'string' && rootField.trim()) {
+    return rootField.trim() === rootKey || (!!root.id && rootField.trim() === root.id)
+  }
+  const expectedSession = normalizeSessionId(scope.sessionId)
+  const ownSession = String(agent.sessionId ?? agent.session?.id ?? agent.session?.header?.id ?? '')
+  if (ownSession && expectedSession && normalizeSessionId(ownSession) !== expectedSession) return false
+  let parentId = String(agent.parentId ?? agent.parentSessionId ?? agent.parentSession ?? agent.session?.header?.parentSession ?? '').trim()
+  const seen = new Set(id ? [id] : [])
+  for (let hop = 0; hop < 16 && parentId; hop++) {
+    if (parentId === root.id || parentId === rootKey || (expectedSession && parentId === expectedSession)) return true
+    if (seen.has(parentId)) break
+    seen.add(parentId)
+    let parent = null
+    try { parent = agentsSvc && typeof agentsSvc.get === 'function' ? agentsSvc.get(parentId) : null } catch { parent = null }
+    const next = parent && typeof parent === 'object'
+      ? String(parent.parentId ?? parent.parentSessionId ?? parent.parentSession ?? parent.session?.header?.parentSession ?? '')
+      : ''
+    parentId = next.trim()
+  }
+  return false
+}
+
+function cacheReusableMembers (ctx, exec) {
+  try {
+    const subagents = ctx && typeof ctx.get === 'function' ? ctx.get('subagents') : null
+    const agentsSvc = ctx && typeof ctx.get === 'function' ? ctx.get('agents') : null
+    if (!subagents || typeof subagents.rootOf !== 'function' || typeof subagents.listDescendants !== 'function') return
+    const root = subagents.rootOf(exec?.agent) || exec?.agent
+    if (!root) return
+    const rootKey = rootObjectKey(ctx, root)
+    const scope = execDelegationScope(ctx, exec)
+    const descendants = iterateAgentList(subagents.listDescendants(root.id))
+    const index = reusableRosterIndex(state)
+    const records = []
+    for (const d of descendants) {
+      const info = normalizeReusableMember(d, 'descendants', index)
+      if (!info) continue
+      records.push(info)
+    }
+    for (const a of iterateAgentList(agentsSvc && typeof agentsSvc.list === 'function' ? agentsSvc.list() : null)) {
+      if (!reusableMemberBelongsToRoot(ctx, a, root, rootKey, scope, agentsSvc)) continue
+      const info = normalizeReusableMember(a, 'agents', index)
+      if (!info) continue
+      records.push(info)
+    }
+    const seen = new Set()
+    const seenSessions = new Set()
+    const members = []
+    for (const rec of records) {
+      if (isReusableMemberExcluded(rec.name, rec.sessionId)) continue
+      const nameKey = rateLimitTargetKey(rec.name)
+      const sessionKey = rec.sessionId ? rateLimitTargetKey(rec.sessionId) : ''
+      if (seen.has(nameKey) || (sessionKey && seenSessions.has(sessionKey))) continue
+      seen.add(nameKey)
+      if (sessionKey) seenSessions.add(sessionKey)
+      members.push(rec)
+    }
+    reusableMembersByRoot.set(`${rootKey}::${scope.sessionId}`, { at: Date.now(), rootKey, sessionId: scope.sessionId, members })
+    trimMap(reusableMembersByRoot, 64)
+  } catch { /* host services unavailable: keep previous cache */ }
+}
+
+function reusableMembersSnapshot (forExec = null) {
+  const now = Date.now()
+  for (const [key, rec] of [...reusableMembersByRoot]) {
+    if (!rec || (now - rec.at) > REUSABLE_MEMBERS_TTL_MS) reusableMembersByRoot.delete(key)
+  }
+  let source = null
+  if (forExec) {
+    try {
+      const scope = execDelegationScope(pluginCtx, forExec)
+      source = reusableMembersByRoot.get(scope.key) || null
+    } catch { source = null }
+  } else {
+    // 无 exec 上下文时绝不取「最新缓存条目」：存在多个根/会话缓存时无法判定当前会话，
+    // 保守返回空；仅缓存中唯一根谱系时才允许使用。
+    const live = [...reusableMembersByRoot.values()]
+    const rootKeys = new Set(live.map((rec) => rec && rec.rootKey).filter(Boolean))
+    if (live.length === 1 && rootKeys.size === 1) source = live[0]
+  }
+  const members = []
+  const seen = new Set()
+  const seenSessions = new Set()
+  for (const m of (source && Array.isArray(source.members) ? source.members : [])) {
+    if (!m || !m.name) continue
+    const key = rateLimitTargetKey(m.name)
+    const sessionId = m.sessionId || m.id || ''
+    const sessionKey = sessionId ? rateLimitTargetKey(sessionId) : ''
+    if (isReusableMemberExcluded(m.name, sessionId)) continue
+    if (seen.has(key)) continue
+    if (sessionKey && seenSessions.has(sessionKey)) continue
+    seen.add(key)
+    if (sessionKey) seenSessions.add(sessionKey)
+    const role = String(m.role || '').trim()
+    const lastTask = String(m.lastTask || '').trim()
+    const bits = []
+    if (role) bits.push(role)
+    if (lastTask) bits.push(`上次：${lastTask}`)
+    const display = bits.length ? `${m.name}（${bits.join('，')}）` : m.name
+    members.push({
+      name: m.name,
+      id: m.id || sessionId,
+      sessionId,
+      role,
+      lastTask,
+      runId: m.runId || '',
+      status: m.status || 'idle',
+      display,
+      resumeHint: `用 send_message({agent:'${m.name}', message:'...'}) 续接`
+    })
+  }
+  return members
+}
+
+function reusableMembersLine (forExec = null) {
+  const members = reusableMembersSnapshot(forExec)
+  return members.length
+    ? `可续接空闲成员：${members.map((m) => m.display).join('、')}（优先 send_message 续接，用 send_message({agent:'<name>', message:'...'}) 续接；仅无匹配/冷却中才新建）`
+    : ''
+}
+
+/** 根 Agent 新建 subagent 前的只读候选名单提示（不硬拒绝、不写 pendingSpawns / readiness.children）。 */
+function reusableMembersHint (exec = null) {
+  const members = reusableMembersSnapshot(exec)
+  return members.length
+    ? `可续接空闲成员候选：${members.map((m) => m.display).join('、')}；优先用 send_message({agent:'<name>', message:'...'}) 续接，缺口才新建`
+    : ''
+}
+
+function pruneSubagentActive (now = Date.now(), ctx = pluginCtx) {
+  for (const [id, rec] of [...delegationScheduling.active]) {
+    if (!rec) {
+      delegationScheduling.active.delete(id)
+      continue
+    }
+    // subagent/end 缺失时，只有超过 TTL 且没有宿主存活/近期信号才回收；
+    // 仍存活的 child 不能因一次定时清理被误删。
+    const staleAt = rec.staleAt ?? (rec.expiresAt ? rec.expiresAt + SUBAGENT_STALE_GRACE_MS : rec.startedAt + SUBAGENT_ACTIVE_TTL_MS + SUBAGENT_STALE_GRACE_MS)
+    if (now > staleAt && !isSubagentStillLive(rec, ctx)) delegationScheduling.active.delete(id)
+  }
+  for (const [id, rec] of [...delegationScheduling.pendingSlots]) {
+    if (!rec || (rec.expiresAt || 0) <= now) delegationScheduling.pendingSlots.delete(id)
+  }
+}
+
+function reserveSubagentSlot (callId, scope, now = Date.now()) {
+  if (!callId) return null
+  pruneSubagentPending(now)
+  const existing = delegationScheduling.pendingSlots.get(callId) || null
+  if (existing && existing.expiresAt > now) return existing
+  const rec = { callId, sessionId: scope?.sessionId || '', startedAt: now, expiresAt: now + SUBAGENT_PENDING_TTL_MS }
+  delegationScheduling.pendingSlots.set(callId, rec)
+  trimMap(delegationScheduling.pendingSlots, 256)
+  return rec
+}
+
+function consumeSubagentSlot (childId, runTag, startedAt = Date.now(), parentSessionId = '') {
+  if (childId) {
+    const pending = delegationScheduling.pendingSlots.get(childId)
+    if (pending) {
+      delegationScheduling.pendingSlots.delete(childId)
+      return true
+    }
+  }
+  // 宿主通常在 subagent/start 才给出 childId，而预执行只有 callId；消费最早的一条同根/近期预约。
+  for (const [id, rec] of [...delegationScheduling.pendingSlots]) {
+    const sameRun = rec && runTag && rec.sessionId === runTag
+    const sameParent = rec && parentSessionId && rec.sessionId === parentSessionId
+    if (rec && (sameRun || sameParent || (!runTag && !parentSessionId && !rec.sessionId)) && rec.expiresAt > startedAt) {
+      delegationScheduling.pendingSlots.delete(id)
+      return true
+    }
+  }
+  return false
+}
+
+
+/** 解析子 Agent childId→成员名：以目录映射为准，映射缺失/冲突时不误伤具名成员。 */
+function resolveMemberForChild (childId, payloadName) {
+  const payload = String(payloadName ?? '').trim()
+  if (childId) {
+    const dir = delegationScheduling.directory.get(childId)
+    if (dir) {
+      return { childId, name: dir.name || '', fromDirectory: true, dir }
+    }
+    if (payload) {
+      for (const d of delegationScheduling.directory.values()) {
+        if (d && d.name && d.name === payload && d.childId !== childId) {
+          return { childId, name: '', fromDirectory: false, dir: null }
+        }
+      }
+      return { childId, name: payload, fromDirectory: false, dir: null }
+    }
+    return { childId, name: '', fromDirectory: false, dir: null }
+  }
+  return { childId: '', name: payload, fromDirectory: false, dir: null }
+}
+
+function failureTextOf (failure) {
+  try {
+    const parts = [failure?.message, failure?.error, failure?.detail, failure?.reason, failure?.description]
+    return parts.filter((x) => typeof x === 'string' && x).join(' ').trim()
+  } catch { return '' }
+}
+
+/**
+ * 订阅 agent/request-finish：分类模型层失败。
+ * - RATE_LIMIT / HTTP 429：路由冷却 + 成员冷却 60 秒（expiresAt），归因到真实成员目录；
+ * - ACCOUNT_QUOTA / QUOTA_EXCEEDED 等额度错误：不冷却成员，仅记录额度提示；
+ * - CONTEXT_WINDOW_EXCEEDED：标记 contextExhausted 30 分钟 TTL（finish_run 清理）；
+ * - 其他失败/未知事件：忽略（fail-open）。
+ */
+function handleAgentRequestFinish (ctx, payload) {
+  try {
+    const data = payload && typeof payload === 'object' ? payload : {}
+    const childId = String(data.agentId ?? data.childId ?? data.id ?? data.agent?.id ?? '').trim()
+    const payloadName = data.name ?? data.agentName ?? ''
+    const member = resolveMemberForChild(childId, payloadName)
+    const dir = member.dir || (childId ? delegationScheduling.directory.get(childId) : null)
+    const payloadRoute = routeFromFinishPayload(data)
+    let route = payloadRoute
+    if (dir && (dir.provider || dir.model)) {
+      const merged = normalizeModelRoute({ provider: dir.provider || payloadRoute?.provider || '', model: dir.model || payloadRoute?.model || '' })
+      if (merged) route = merged
+    }
+    const failureObj = data.failure && typeof data.failure === 'object'
+      ? data.failure
+      : (data.reason && typeof data.reason === 'object' && data.reason.failure && typeof data.reason.failure === 'object'
+          ? data.reason.failure
+          : (data.reason && typeof data.reason === 'object' && (data.reason.code || data.reason.message || data.reason.errorCode || data.reason.status) ? data.reason : null))
+    if (!failureObj) return false
+    const code = String(failureObj.code ?? failureObj.errorCode ?? failureObj.type ?? failureObj.kind ?? '').trim().toUpperCase()
+    const status = Number(failureObj.status ?? failureObj.statusCode ?? failureObj.httpStatus ?? data.status ?? data.statusCode ?? 0)
+    const message = clip(failureTextOf(failureObj) || code, 200)
+    const now = Date.now()
+    const agentName = member.name || ''
+    const key = agentName ? rateLimitTargetKey(agentName) : (childId ? `child:${childId}` : '(unknown)')
+    const childActiveRec = childId ? delegationScheduling.active.get(childId) : null
+    const parentSession = normalizeSessionId(data.parentSessionId ?? data.parentSession ?? childActiveRec?.parentSessionId ?? '')
+    const byName = !childActiveRec && agentName && parentSession
+      ? [...delegationScheduling.active.values()].find((r) => r && r.name === agentName && normalizeSessionId(r.parentSessionId) === parentSession)
+      : null
+    const activeRec = childActiveRec || byName || null
+    let runId = activeRec?.runId || ''
+    if (!runId) {
+      const bySession = parentSession ? [...delegationReadiness.values()].find((r) => r && normalizeSessionId(r.sessionId) === parentSession) : null
+      runId = bySession?.runId || ''
+    }
+    if (!runId) {
+      for (const r of state?.runs || []) {
+        if (!r || r.status !== 'running') continue
+        if (agentName && Array.isArray(r.agents) && r.agents.some((a) => a && a.name === agentName)) { runId = r.id; break }
+      }
+    }
+    // 无 child/parent/readiness/成员归属时保持 runId=''（进程级记录，fail-open），
+    // 不猜测第一条全局 currentRun；否则 A 的无归属失败会污染 B，或 A finish 误清 B。
+    pruneScheduleState(now)
+    delegationScheduling.lastFailure = { agent: agentName, childId, code, status, at: now }
+    if (MODEL_FAILURE_CODE_QUOTA.test(code)) {
+      delegationScheduling.quotaNotices.push({
+        agent: agentName,
+        childId,
+        provider: route?.provider || '',
+        model: route?.model || '',
+        code: code || 'QUOTA',
+        message,
+        at: now,
+        expiresAt: now + QUOTA_NOTICE_TTL_MS
+      })
+      if (delegationScheduling.quotaNotices.length > 10) delegationScheduling.quotaNotices = delegationScheduling.quotaNotices.slice(-10)
+      pushSchedulingEvent({ agent: agentName || '(unknown)', tool: MODEL_FINISH_EVENT, kind: 'quota_notice', code: code || 'QUOTA', provider: route?.provider || '', model: route?.model || '', at: now })
+      return true
+    }
+    if (MODEL_FAILURE_CODE_CONTEXT.test(code)) {
+      delegationScheduling.contextExhausted.set(key, {
+        key,
+        agent: agentName,
+        childId,
+        provider: route?.provider || '',
+        model: route?.model || '',
+        routeKey: route ? routeKeyOf(route) : '',
+        code: code || 'CONTEXT_WINDOW_EXCEEDED',
+        message,
+        at: now,
+        expiresAt: now + CONTEXT_EXHAUSTED_TTL_MS,
+        ttlMs: CONTEXT_EXHAUSTED_TTL_MS,
+        runId
+      })
+      trimMap(delegationScheduling.contextExhausted, 100)
+      pushSchedulingEvent({ agent: agentName || '(unknown)', tool: MODEL_FINISH_EVENT, kind: 'context_exhausted', code: code || 'CONTEXT_WINDOW_EXCEEDED', at: now, expiresAt: now + CONTEXT_EXHAUSTED_TTL_MS })
+      // 上下文超限由超限接管：暂停对应运行成员的超时监控、移出队列与受监控计数。
+      timeoutPauseMemberForRun(runId, agentName, childId, now)
+      return true
+    }
+    if (MODEL_FAILURE_CODE_RATE_LIMIT.test(code) || status === 429) {
+      const rk = route ? routeKeyOf(route) : '?::?'
+      const prev = delegationScheduling.cooldowns.get(key)
+      const retryAt = now + RATE_LIMIT_COOLDOWN_MS
+      delegationScheduling.cooldowns.set(key, {
+        agent: agentName || '(unknown)',
+        childId,
+        tool: MODEL_FINISH_EVENT,
+        source: 'model',
+        provider: route?.provider || '',
+        model: route?.model || '',
+        routeKey: rk,
+        at: now,
+        retryAt,
+        expiresAt: retryAt,
+        hits: (prev?.hits || 0) + 1
+      })
+      const prevRc = delegationScheduling.routeCooldowns.get(rk)
+      delegationScheduling.routeCooldowns.set(rk, {
+        routeKey: rk,
+        provider: route?.provider || '',
+        model: route?.model || '',
+        agent: agentName || '',
+        childId,
+        at: now,
+        expiresAt: retryAt,
+        retryAt,
+        hits: (prevRc?.hits || 0) + 1
+      })
+      delegationScheduling.totalRateLimits += 1
+      delegationScheduling.lastRateLimitAt = now
+      pushSchedulingEvent({ agent: agentName || '(unknown)', tool: MODEL_FINISH_EVENT, kind: '429_cooldown', source: 'model', provider: route?.provider || '', model: route?.model || '', at: now, retryAt, expiresAt: retryAt })
+      return true
+    }
+    return false
+  } catch { return false }
+}
+
+function clearContextExhaustedForRun (runId) {
+  if (!runId) return 0
+  let removed = 0
+  for (const [k, ce] of [...delegationScheduling.contextExhausted]) {
+    // 仅清理明确归属该 run 的记录；无归属/进程级记录不因任一会话 finish 被误清。
+    if (ce && ce.runId === runId) {
+      delegationScheduling.contextExhausted.delete(k)
+      removed += 1
+    }
+  }
+  return removed
+}
+
+function clearSubagentStateForRun (runId) {
+  if (!runId) return
+  const run = Array.isArray(state?.runs) ? state.runs.find((r) => r && r.id === runId) : null
+  const sessionId = normalizeSessionId(run?.sessionId)
+  const legacyUnscoped = !sessionId
+  for (const [k, rec] of [...delegationScheduling.active]) {
+    if (!rec) continue
+    if (rec.runId && rec.runId === runId) {
+      delegationScheduling.active.delete(k)
+      continue
+    }
+    // 只有本次 run 明确拥有 sessionId 时才按 parentSessionId 清理；空 session 不能吞掉
+    // 其他会话/遗留 run 的 pending/active。
+    if ((sessionId && normalizeSessionId(rec.parentSessionId) === sessionId && (!rec.runId || rec.runId === runId)) ||
+      (legacyUnscoped && !rec.runId && !rec.parentSessionId)) {
+      delegationScheduling.active.delete(k)
+    }
+  }
+  for (const [k, rec] of [...delegationScheduling.pendingSlots]) {
+    if (!rec) continue
+    if ((sessionId && normalizeSessionId(rec.sessionId) === sessionId) ||
+      (legacyUnscoped && !rec.sessionId)) delegationScheduling.pendingSlots.delete(k)
+  }
+}
+
+function pruneScheduleState (now = Date.now()) {
+  pruneRateLimitCooldowns(now)
+  pruneSubagentActive(now, pluginCtx)
+  for (const [k, rc] of [...delegationScheduling.routeCooldowns]) {
+    if (!rc || (rc.expiresAt ?? rc.retryAt) <= now) delegationScheduling.routeCooldowns.delete(k)
+  }
+  for (const [k, ce] of [...delegationScheduling.contextExhausted]) {
+    if (!ce || ce.expiresAt <= now) delegationScheduling.contextExhausted.delete(k)
+  }
+  delegationScheduling.quotaNotices = delegationScheduling.quotaNotices.filter((q) => q && q.expiresAt > now).slice(-10)
 }
 
 function rateLimitTargetKey (name) {
@@ -1136,17 +2457,54 @@ function pruneRateLimitCooldowns (now = Date.now()) {
 }
 
 function schedulingSnapshot (now = Date.now(), policy = state?.policy) {
-  pruneRateLimitCooldowns(now)
+  pruneScheduleState(now)
   const baseConcurrency = Math.max(1, Number(policy?.maxConcurrent) || 4)
   const active = [...delegationScheduling.cooldowns.values()]
-  const effectiveConcurrency = Math.max(1, baseConcurrency - active.length)
-  const hint = active.length
-    ? `检测到 429 限流：${active.map((cd) => `${cd.agent}（约 ${Math.max(1, Math.ceil((cd.retryAt - now) / 1000))} 秒后可重试）`).join('、')}。建议并发降至 ${effectiveConcurrency}；${RATE_LIMIT_COOLDOWN_GUIDANCE}`
-    : ''
+  const routeCooldowns = [...delegationScheduling.routeCooldowns.values()]
+  const contextExhausted = [...delegationScheduling.contextExhausted.values()]
+  const quotaNotices = delegationScheduling.quotaNotices.map((q) => ({ ...q }))
+  const activeSubagents = [...delegationScheduling.active.values()].map((a) => ({ ...a }))
+  const pendingSlots = [...delegationScheduling.pendingSlots.values()].map((p) => ({ ...p }))
+  const lastRoute = delegationScheduling.lastRoute ? { ...delegationScheduling.lastRoute } : null
+  const workbuddy = !!(lastRoute && lastRoute.workbuddy)
+  const concurrencyLimit = workbuddy ? Math.min(baseConcurrency, WORKBUDDY_CONCURRENCY_CAP) : baseConcurrency
+  const memberCooldownCount = active.length
+  const activeCount = activeSubagents.length + pendingSlots.length
+  const effectiveConcurrency = Math.max(1, concurrencyLimit - Math.max(memberCooldownCount, routeCooldowns.length))
+  const hints = []
+  if (active.length) {
+    hints.push(`检测到 429 限流：${active.map((cd) => `${cd.agent}（约 ${Math.max(1, Math.ceil((cd.retryAt - now) / 1000))} 秒后可重试）`).join('、')}。429 冷却按插件进程全局记录，会影响其他会话的新 subagent 建议并发与同成员复用；建议并发降至 ${effectiveConcurrency}；${RATE_LIMIT_COOLDOWN_GUIDANCE}`)
+  }
+  if (workbuddy) hints.push(`当前路由 ${lastRoute.provider || lastRoute.model} 为 WorkBuddy：有效并发上限 min(maxConcurrent, ${WORKBUDDY_CONCURRENCY_CAP}) = ${concurrencyLimit}（base=${baseConcurrency}）。`)
+  if (contextExhausted.length) {
+    hints.push(`上下文超限：${contextExhausted.map((ce) => `${ce.agent || ce.childId || '(unknown)'}（约 ${Math.max(1, Math.ceil((ce.expiresAt - now) / 60000))} 分钟后清除）`).join('、')}。不要重试同一 Agent；请改派新 subagent 并附精简简报（只留路径、关键结论与下一步）。`)
+  }
+  if (quotaNotices.length) {
+    hints.push(`额度提示：${quotaNotices.map((q) => q.agent || q.code).join('、')}（额度类错误不冷却成员；建议降低并发或调整档位）。`)
+  }
+  if (activeCount > effectiveConcurrency) {
+    const pendingText = pendingSlots.length ? `（含待启动预约 ${pendingSlots.length} 个）` : ''
+    hints.push(`当前活动子 Agent ${activeCount} 个${pendingText}，超过建议并发 ${effectiveConcurrency}（${activeCount}/${effectiveConcurrency}）：请等待运行中的成员完成、复用空闲成员，或降低并发/减少同时创建的子 Agent。`)
+  }
+  const hint = hints.join(' ')
   return {
     baseConcurrency,
     effectiveConcurrency,
+    concurrencyLimit,
+    activeCount,
+    activeSubagents,
+    pendingCount: pendingSlots.length,
+    pendingSlots,
+    activeTracking: delegationScheduling.activeEventsSeen,
+    workbuddy,
+    lastRoute,
     cooldowns: active.map((cd) => ({ ...cd })),
+    routeCooldowns: routeCooldowns.map((rc) => ({ ...rc })),
+    routeCooldownCount: routeCooldowns.length,
+    contextExhausted: contextExhausted.map((ce) => ({ ...ce })),
+    contextExhaustedCount: contextExhausted.length,
+    quotaNotices,
+    quotaNoticeCount: quotaNotices.length,
     events: delegationScheduling.events.slice(-20).map((ev) => ({ ...ev })),
     totalRateLimits: delegationScheduling.totalRateLimits,
     lastRateLimitAt: delegationScheduling.lastRateLimitAt,
@@ -1159,6 +2517,20 @@ function resetDelegationScheduling () {
   delegationScheduling.events.length = 0
   delegationScheduling.totalRateLimits = 0
   delegationScheduling.lastRateLimitAt = 0
+  delegationScheduling.active.clear()
+  delegationScheduling.pendingSlots.clear()
+  delegationScheduling.activeEventsSeen = false
+  delegationScheduling.directory.clear()
+  delegationScheduling.pendingSpawns.clear()
+  delegationScheduling.callTurns.clear()
+  delegationScheduling.turns.clear()
+  delegationScheduling.activeTurnBySession.clear()
+  delegationScheduling.eventStreamSessions.clear()
+  delegationScheduling.lastRoute = null
+  delegationScheduling.routeCooldowns.clear()
+  delegationScheduling.contextExhausted.clear()
+  delegationScheduling.quotaNotices = []
+  delegationScheduling.lastFailure = null
 }
 
 function observeToolOutcome (exec, result) {
@@ -1176,12 +2548,13 @@ function observeToolOutcome (exec, result) {
       tool,
       at: now,
       retryAt,
+      expiresAt: retryAt,
+      source: 'tool',
       hits: (prev?.hits || 0) + 1
     })
     delegationScheduling.totalRateLimits += 1
     delegationScheduling.lastRateLimitAt = now
-    delegationScheduling.events.push({ agent: target, tool, at: now, retryAt, kind: '429_cooldown' })
-    if (delegationScheduling.events.length > 50) delegationScheduling.events.shift()
+    pushSchedulingEvent({ agent: target, tool, at: now, retryAt, expiresAt: retryAt, kind: '429_cooldown', source: 'tool' })
     return
   }
   // 与 looksLikeRateLimit 使用同一失败判定：仅 result.error 的普通错误也属于失败，
@@ -1194,16 +2567,156 @@ function schedulingDecision (exec) {
   const tool = String(exec?.name ?? '').trim()
   if (!RATE_LIMIT_TOOL_PATTERN.test(tool)) return { kind: 'allow' }
   const now = Date.now()
-  pruneRateLimitCooldowns(now)
+  pruneScheduleState(now)
   const { target, key } = scheduleTargetFromExec(exec)
-  const cd = delegationScheduling.cooldowns.get(key)
-  if (!cd) return { kind: 'allow' }
+  const isSubagent = /^(?:subagent|spawn)(?:_|$)/.test(tool)
+  if (key !== '(default)') {
+    // 上下文超限优先于 429 冷却（不可复用优先）；仅拦截向该成员的 send_message，不拦截改派新 subagent。
+    const ce = delegationScheduling.contextExhausted.get(key)
+    if (ce && !isSubagent) {
+      const waitMin = Math.max(1, Math.ceil((ce.expiresAt - now) / 60000))
+      return {
+        kind: 'deny',
+        reason: `工具 "${tool}" 已被星阵调度门禁拦截：Agent "${target}" 已触发 ${ce.code || 'CONTEXT_WINDOW_EXCEEDED'}（上下文超限），不可复用；不要重试同一 Agent，请改派新的 subagent 并附精简简报（只留路径、关键结论与下一步，约 ${waitMin} 分钟后自动解除）。`,
+        info: { name: 'MyTeamsContextExhaustedError', code: 'MY_TEAMS_CONTEXT_EXHAUSTED', agent: target, childId: ce.childId || '', failureCode: ce.code || 'CONTEXT_WINDOW_EXCEEDED', expiresAt: ce.expiresAt }
+      }
+    }
+    const cd = delegationScheduling.cooldowns.get(key)
+    if (cd) {
+      // 模型层 429：新 subagent 放行，但提示降并发/调整档位，避免重复唤醒同一失败成员。
+      if (isSubagent && cd.source === 'model') return { kind: 'allow', hint: routeDeferHint(cd, now, target) }
+      const waitSec = Math.max(1, Math.ceil((cd.retryAt - now) / 1000))
+      const snap = schedulingSnapshot(now)
+      return {
+        kind: 'deny',
+        reason: `工具 "${tool}" 已被星阵 429 调度门禁暂时拦截：Agent "${target}" 此前请求触发 429 限流，仍在冷却中（约 ${waitSec} 秒后可重试）。${RATE_LIMIT_COOLDOWN_GUIDANCE} 当前建议并发：${snap.effectiveConcurrency}/${snap.baseConcurrency}。`,
+        info: { name: 'MyTeamsRateLimitCooldownError', code: 'MY_TEAMS_RATE_LIMIT_COOLDOWN', agent: target, retryAt: cd.retryAt, expiresAt: cd.expiresAt ?? cd.retryAt, source: cd.source || 'tool' }
+      }
+    }
+    // 新 subagent（名称不同）在任一路由有模型层 429 冷却时也放行并携带降并发/调整档位提示。
+    if (isSubagent) {
+      const modelCd = [...delegationScheduling.cooldowns.values()].find((c) => c && c.source === 'model')
+      if (modelCd) return { kind: 'allow', hint: routeDeferHint(modelCd, now, modelCd.agent) }
+    }
+  } else if (isSubagent) {
+    const cd = [...delegationScheduling.cooldowns.values()].find((c) => c && c.source === 'model')
+    if (cd) return { kind: 'allow', hint: routeDeferHint(cd, now, cd.agent) }
+  }
+  return { kind: 'allow' }
+}
+
+function routeDeferHint (cd, now, target) {
   const waitSec = Math.max(1, Math.ceil((cd.retryAt - now) / 1000))
-  const snap = schedulingSnapshot(now)
+  const route = cd.provider || cd.model ? `${cd.provider || '?'}/${cd.model || '?'}` : '未知路由'
+  return `新 subagent 已放行；但路由 ${route} 曾触发 429 冷却（约 ${waitSec} 秒后可重试），建议降低并发、调整档位或改派其他路由，不要重复唤醒失败成员 ${cd.agent || target || '(unknown)'}。`
+}
+
+/** v3.11 运行时并发门禁：优先使用 pendingSlots 预约；仅有事件流确认过的活动数才限制，
+ * 事件完全缺失时保持 fail-open，避免未知宿主状态误拦普通调用。
+ */
+function concurrencyDecision (exec, ctx) {
+  const now = Date.now()
+  pruneScheduleState(now)
+  const scope = execDelegationScope(ctx, exec)
+  const callId = typeof exec?.callId === 'string' ? exec.callId : ''
+  const reserved = callId ? delegationScheduling.pendingSlots.get(callId) : null
+  // 持有有效 callId 的 subagent 调用可自行建立预约，不依赖先收到 start 事件；
+  // 宿主没有 callId 且尚未观察到任何事件时仍 fail-open。
+  const trackingKnown = delegationScheduling.activeEventsSeen || delegationScheduling.active.size > 0 || delegationScheduling.pendingSlots.size > 0 || !!reserved || !!callId
+  if (!trackingKnown) return { kind: 'allow' }
+  const base = Math.max(1, Number(state?.policy?.maxConcurrent) || 4)
+  const explicitRoute = routeFromToolExec(exec)
+  const route = explicitRoute || delegationScheduling.lastRoute || null
+  const workbuddy = !!(route && route.workbuddy)
+  const limit = workbuddy ? Math.min(base, WORKBUDDY_CONCURRENCY_CAP) : base
+  let activeCount = delegationScheduling.active.size + delegationScheduling.pendingSlots.size
+  // 同一 callId 的重入判定不把自己的预约计两次；其他并行调用全部能看到彼此预约。
+  if (reserved) activeCount -= 1
+  if (activeCount < limit) {
+    if (callId) reserveSubagentSlot(callId, scope, now)
+    const pendingCount = delegationScheduling.pendingSlots.size
+    const reserveNote = pendingCount ? `（含待启动预约 ${pendingCount} 个）` : ''
+    return { kind: 'allow', hint: workbuddy ? `WorkBuddy 路由有效并发上限 min(maxConcurrent, ${WORKBUDDY_CONCURRENCY_CAP}) = ${limit}（当前活动 ${activeCount} ${reserveNote}）。` : '' }
+  }
+  const memberTarget = scheduleTargetFromExec(exec)
+  const routeLabel = route ? `${route.provider || '?'}/${route.model || '?'}` : '未知路由'
   return {
     kind: 'deny',
-    reason: `工具 "${tool}" 已被星阵 429 调度门禁暂时拦截：Agent "${target}" 此前请求触发 429 限流，仍在冷却中（约 ${waitSec} 秒后可重试）。${RATE_LIMIT_COOLDOWN_GUIDANCE} 当前建议并发：${snap.effectiveConcurrency}/${snap.baseConcurrency}。`,
-    info: { name: 'MyTeamsRateLimitCooldownError', code: 'MY_TEAMS_RATE_LIMIT_COOLDOWN', agent: target, retryAt: cd.retryAt }
+    reason: `工具 "${exec?.name || 'subagent'}" 已被星阵运行时并发上限拦截：当前活动子 Agent ${activeCount} 个，已达到${workbuddy && base > WORKBUDDY_CONCURRENCY_CAP ? ` WorkBuddy 路由 ` : ''}并发上限 ${limit}/${base}（${routeLabel}）。请等待活动成员结束、复用已有成员或调整档位/路由后再委派。`,
+    info: { name: 'MyTeamsConcurrencyLimitError', code: 'MY_TEAMS_CONCURRENCY_LIMIT', activeCount, limit, baseConcurrency: base, effectiveConcurrency: limit, workbuddy, agent: memberTarget.target }
+  }
+}
+
+/** turn 级门禁判定：事件流存在时按 turn 关联；无法归属/事件缺失时 fail-open 或退回旧 root+session 判定。 */
+function turnGateCheck (ctx, exec) {
+  const scope = execDelegationScope(ctx, exec)
+  const streaming = delegationScheduling.eventStreamSessions.has(scope.sessionId) ||
+    delegationScheduling.turns.size > 0 || delegationScheduling.callTurns.size > 0 || delegationScheduling.activeTurnBySession.size > 0
+  if (!streaming) {
+    return { tracked: false, legacy: true, scope }
+  }
+  const callId = typeof exec?.callId === 'string' ? exec.callId : ''
+  const callRec = callId ? delegationScheduling.callTurns.get(callId) : null
+  let turn = scope.turnId || (callRec && callRec.sessionId === scope.sessionId ? callRec.turn : '')
+  if (turn) {
+    const rec = findTurnRecord(scope.sessionId, turn)
+    if (!rec) return { tracked: true, legacy: false, failOpen: true, scope, turn }
+    return { tracked: true, legacy: false, failOpen: false, scope, turn, rec }
+  }
+  const activeTurn = delegationScheduling.activeTurnBySession.get(scope.sessionId)
+  if (!activeTurn) return { tracked: true, legacy: false, failOpen: true, scope }
+  const rec = findTurnRecord(scope.sessionId, activeTurn)
+  if (!rec) return { tracked: true, legacy: false, failOpen: true, scope, turn: activeTurn }
+  return { tracked: true, legacy: false, failOpen: false, scope, turn: activeTurn, rec }
+}
+
+/** 在 start_run 成功时把当前 turn 标记为就绪（若该 turn 已被 session/event 跟踪）。 */
+function markTurnReadyForExec (ctx, exec, runId) {
+  try {
+    const scope = execDelegationScope(ctx, exec)
+    const callId = typeof exec?.callId === 'string' ? exec.callId : ''
+    const callRec = callId ? delegationScheduling.callTurns.get(callId) : null
+    const turn = scope.turnId || (callRec && callRec.turn) || delegationScheduling.activeTurnBySession.get(scope.sessionId) || ''
+    if (!turn) return null
+    const rec = findTurnRecord(scope.sessionId, turn)
+    if (!rec) return null
+    rec.ready = true
+    rec.runId = runId
+    rec.startedAt = Date.now()
+    return rec
+  } catch { return null }
+}
+
+/** 观察工具结果与请求结束事件中的模型失败；未知/无法配对的事件 fail-open。 */
+function observeAgentRequestFinish (ctx, payload) {
+  try { handleAgentRequestFinish(ctx, payload) } catch { /* non-fatal */ }
+}
+
+function resetTurnTracking () {
+  delegationScheduling.turns.clear()
+  delegationScheduling.callTurns.clear()
+  delegationScheduling.activeTurnBySession.clear()
+  delegationScheduling.eventStreamSessions.clear()
+  delegationScheduling.pendingSpawns.clear()
+}
+
+function resetActiveSubagents () {
+  delegationScheduling.active.clear()
+  delegationScheduling.pendingSlots.clear()
+  delegationScheduling.activeEventsSeen = false
+  delegationScheduling.directory.clear()
+  clearReusableMembersCache()
+}
+
+function clearSchedulingCooldownForTests (key) {
+  if (key === undefined) {
+    delegationScheduling.cooldowns.clear()
+    delegationScheduling.routeCooldowns.clear()
+    return
+  }
+  delegationScheduling.cooldowns.delete(rateLimitTargetKey(key))
+  for (const [rk, rc] of [...delegationScheduling.routeCooldowns]) {
+    if (rc && (rateLimitTargetKey(rc.agent) === rateLimitTargetKey(key) || (rc.agent || '') === key)) delegationScheduling.routeCooldowns.delete(rk)
   }
 }
 
@@ -1219,33 +2732,106 @@ function evaluateToolGate (ctx, exec, opts = {}) {
       info: { name: 'MyTeamsDelegationGateError', code: 'MY_TEAMS_ROOT_DELEGATION_REQUIRED' }
     }
   }
-  if (SUBAGENT_TOOL_PATTERN.test(name) && isRootAgentCall(ctx, exec.agent)) {
-    const { rec, turnMismatch } = readinessForExec(ctx, exec)
-    const run = rec ? state.runs.find((r) => r.id === rec.runId) : null
-    if (!rec || !run || run.status !== 'running') {
-      const prefix = turnMismatch
-        ? '本 turn 尚未通过 star_report 的 start_run 启动本次团队运行'
-        : (rec ? '对应的团队运行已不在进行中（已结束或已停止）' : '尚未检测到本次运行通过 star_report 的 start_run 启动团队运行')
-      return {
-        kind: 'deny',
-        reason: `工具 "${name}" 已被星阵运行时委派就绪门禁拦截：${prefix}。${DELEGATION_READY_GUIDANCE}`,
-        info: { name: 'MyTeamsDelegationReadinessError', code: 'MY_TEAMS_START_RUN_REQUIRED' }
+  // 复用唤醒（send_message）同样要求本次 start_run 就绪；只有 subagent* 预约新并发槽。
+  // send_message 复用唤醒需在本 turn 已 start_run 就绪时才纳入就绪门禁（无目标参数的
+  // GATE-02 白名单调用保持放行）；冷却/上下文超限校验对所有根 Agent 调用始终生效。
+  const isReuseWake = name === 'send_message' && isRootAgentCall(ctx, exec.agent) && !!(toolExecArgs(exec).agent || toolExecArgs(exec).name || toolExecArgs(exec).to)
+  const isDelegationTool = (SUBAGENT_TOOL_PATTERN.test(name) || isReuseWake) && isRootAgentCall(ctx, exec.agent)
+  const reusableHint = !isReuseWake && SUBAGENT_TOOL_PATTERN.test(name) && isRootAgentCall(ctx, exec.agent)
+    ? reusableMembersHint(exec)
+    : ''
+  if (isDelegationTool) {
+    let readinessRec = null
+    const turnGate = turnGateCheck(ctx, exec)
+    if (turnGate.tracked && !turnGate.failOpen) {
+      // v3.11 turn 级门禁：仅当本 turn 已就绪（star_run 在本 turn 内成功）且运行仍在进行时放行。
+      const rec = turnGate.rec
+      let run = rec && rec.runId ? state.runs.find((r) => r.id === rec.runId) : null
+      // readinessRunForSession 是唯一判定：即使 legacy run.sessionId 为空，
+      // 仍要求 readiness 记录属于同一 root+session，不能用空会话放行其他 turn/session。
+      const currentReadyRun = rec && rec.ready && run ? readinessRunForSession(rec, turnGate.scope) : null
+      let ready = !!(rec && rec.ready && run && currentReadyRun && run.id === currentReadyRun.id)
+      if (!ready) {
+        // 兼容 starReport 直接调用（未经 tool.execute 标记 turn）：同 root+session 的 readiness 的 turnId 必须等于本 turn。
+        const legacyRec = delegationReadiness.get(turnGate.scope.key) || null
+        const lrun = legacyRec ? state.runs.find((r) => r.id === legacyRec.runId) : null
+        const legacyRun = lrun && lrun.status === 'running' && runBelongsToSession(lrun, turnGate.scope.sessionId) ? lrun : null
+        if (legacyRec && legacyRec.rootKey === turnGate.scope.rootKey && normalizeSessionId(legacyRec.sessionId) === normalizeSessionId(turnGate.scope.sessionId) && legacyRec.turnId && String(legacyRec.turnId) === String(turnGate.turn) && legacyRun && readinessRunForSession(legacyRec, turnGate.scope)) {
+          rec.ready = true
+          rec.runId = legacyRec.runId
+          run = legacyRun
+          ready = true
+        }
       }
+      if (!ready) {
+        const prefix = '本 turn 尚未通过 star_report 的 start_run 启动本次团队运行（上一 turn 的 start_run 不授权本 turn）'
+        return {
+          kind: 'deny',
+          reason: `工具 "${name}" 已被星阵运行时委派就绪门禁拦截：${prefix}。${DELEGATION_READY_GUIDANCE}`,
+          info: { name: 'MyTeamsDelegationReadinessError', code: 'MY_TEAMS_START_RUN_REQUIRED', turn: turnGate.turn, tracking: 'event' }
+        }
+      }
+      readinessRec = delegationReadiness.get(turnGate.scope.key) || null
+    } else if (!turnGate.tracked || turnGate.legacy) {
+      const { rec, turnMismatch } = readinessForExec(ctx, exec)
+      const run = rec ? state.runs.find((r) => r.id === rec.runId) : null
+      if (!rec || !run || run.status !== 'running' || !readinessRunForSession(rec, turnGate.scope) || !runBelongsToSession(run, turnGate.scope.sessionId)) {
+        const prefix = turnMismatch
+          ? '本 turn 尚未通过 star_report 的 start_run 启动本次团队运行'
+          : (rec ? '对应的团队运行已不在进行中（已结束或已停止）' : '尚未检测到本次运行通过 star_report 的 start_run 启动团队运行')
+        return {
+          kind: 'deny',
+          reason: `工具 "${name}" 已被星阵运行时委派就绪门禁拦截：${prefix}。${DELEGATION_READY_GUIDANCE}`,
+          info: { name: 'MyTeamsDelegationReadinessError', code: 'MY_TEAMS_START_RUN_REQUIRED' }
+        }
+      }
+      readinessRec = rec
+    } else {
+      // 事件流存在但本调用无法归属到任何已跟踪 turn：fail-open（不拦截，也不误判为未就绪）。
+      readinessRec = delegationReadiness.get(turnGate.scope.key) || null
     }
     const scheduling = schedulingDecision(exec)
     if (scheduling.kind === 'deny') return scheduling
-    if (opts.record) {
-      rec.children.push({
-        tool: name,
-        callId: typeof exec.callId === 'string' ? exec.callId : '',
-        at: Date.now()
-      })
+    if (name !== 'send_message') {
+      const concurrency = concurrencyDecision(exec, ctx)
+      if (concurrency.kind === 'deny') return concurrency
+      // 记录待配对 spawn（即使无 session/event 也可由 pre-execute 兜底配对）。
+      const callIdNow = typeof exec.callId === 'string' && exec.callId ? exec.callId : ''
+      if (callIdNow && !delegationScheduling.pendingSpawns.has(callIdNow)) {
+        const args = toolExecArgs(exec)
+        const route = routeFromToolExec(exec)
+        const scopeNow = execDelegationScope(ctx, exec)
+        delegationScheduling.pendingSpawns.set(callIdNow, {
+          callId: callIdNow,
+          parentSessionId: scopeNow.sessionId,
+          name: String(args.name ?? args.agentName ?? '').trim(),
+          provider: route?.provider || '',
+          model: route?.model || '',
+          route: route?.raw || '',
+          at: Date.now()
+        })
+        if (route) delegationScheduling.lastRoute = route
+        trimMap(delegationScheduling.pendingSpawns, 200)
+      } else if (!callIdNow) {
+        const route = routeFromToolExec(exec)
+        if (route) delegationScheduling.lastRoute = route
+      }
+      if (opts.record) {
+        if (readinessRec && Array.isArray(readinessRec.children)) readinessRec.children.push({
+          tool: name,
+          callId: typeof exec.callId === 'string' ? exec.callId : '',
+          at: Date.now()
+        })
+      }
+      return { kind: 'allow', hint: [scheduling.hint, concurrency.hint, reusableHint].filter(Boolean).join('；') }
     }
-    return { kind: 'allow' }
+    // send_message 复用唤醒不占用新的 subagent 并发槽，也不写 pendingSpawns / readiness.children。
+    return { kind: 'allow', hint: scheduling.hint || '' }
   }
   if (RATE_LIMIT_TOOL_PATTERN.test(name) && isRootAgentCall(ctx, exec.agent)) {
     const scheduling = schedulingDecision(exec)
     if (scheduling.kind === 'deny') return scheduling
+    if (scheduling.kind === 'allow' && scheduling.hint) return { kind: 'allow', hint: scheduling.hint }
   }
   return { kind: 'allow' }
 }
@@ -1254,8 +2840,17 @@ function evaluateToolGate (ctx, exec, opts = {}) {
  * star_report 的同步实现：参数与 POST /plugins/my-teams/team 的 payload 对齐，
  * 直接复用 applyTeamAction 的校验、冲突检测与持久化，不绕过任何现有逻辑。
  */
-function starReport (args) {
+function starReport (args, sessionCtx) {
+  timeoutTickAt()
   const body = args && typeof args === 'object' ? { ...args } : {}
+  const supplied = sessionCtx && typeof sessionCtx === 'object' ? sessionCtx : {}
+  const execSessionId = normalizeSessionId(supplied.sessionId)
+  const selection = {
+    runId: String(body.runId ?? '').trim(),
+    sessionId: execSessionId || normalizeSessionId(body.sessionId),
+    readinessRunId: String(supplied.readinessRunId ?? '').trim()
+  }
+  if (selection.sessionId) body.sessionId = selection.sessionId
   const action = String(body.action ?? '').trim()
   if (!STAR_REPORT_ACTIONS.has(action)) {
     return {
@@ -1265,7 +2860,7 @@ function starReport (args) {
   }
   body.action = action
   if (action === 'finish_run') {
-    const target = body.runId ? state.runs.find((r) => r.id === body.runId) : currentRun()
+    const target = resolveTeamRun(state, selection)
     if (target && target.status === 'running' && (!Array.isArray(target.agents) || target.agents.length === 0)) {
       return {
         ok: false,
@@ -1275,17 +2870,21 @@ function starReport (args) {
   }
   // 主 Agent 只能记录系统/Agent 决策，禁止伪造用户日志（外部传入的 kind:'user' 一律忽略）。
   if (action === 'log_decision') body.kind = 'system'
-  return applyTeamAction(body)
+  // 主 Agent 的超时处置固定记为「来源：主 Agent」，不能伪造用户来源或宿主确认。
+  if (action === 'timeout_action') { body.channel = 'star_report'; body.source = 'lead'; body.op = String(body.op || '').trim() }
+  return applyTeamAction(body, selection)
 }
 
 /** 把 applyTeamAction 的结果整理成适合模型阅读的紧凑文本（不返回完整 state / promptText）。 */
-function starReportText (res, action) {
+function starReportText (res, action, exec = null) {
   const result = res && typeof res === 'object' ? res : { ok: false, message: '插件未返回结果。' }
   const label = action || '未知动作'
   if (!result.ok) {
     return `星阵上报失败（${label}）：${result.message || '未知错误'}${result.conflict ? '（状态冲突：请先读取最新状态后重试）' : ''}`
   }
   const parts = [`星阵上报成功（${label}）：${result.message || ''}`]
+  const reusableLine = reusableMembersLine(exec)
+  if (reusableLine) parts.push(reusableLine)
   if (Array.isArray(result.interventions)) {
     parts.push(result.interventions.length
       ? `待处理干预：${result.interventions.map((iv) => `[${iv.id}] ${iv.text}`).join('；')}`
@@ -1295,9 +2894,25 @@ function starReportText (res, action) {
   if (typeof result.roleCard === 'string' && result.roleCard) parts.push(result.roleCard)
   const run = result.state && Array.isArray(result.state.runs) ? result.state.runs.find((r) => r.id === result.state.currentRunId) || result.state.runs[0] : null
   if (run) parts.push(`当前运行：${run.id}（${run.status}），成员 ${Array.isArray(run.agents) ? run.agents.length : 0} 名，任务 ${Array.isArray(run.tasks) ? run.tasks.length : 0} 条。`)
+  const timeoutSummary = result.state && result.state.timeout && result.state.timeout.summary
+  if (timeoutSummary && timeoutSummary.pending > 0) {
+    const queue = (result.state.timeout.queue || []).map((q) => q.name).join('、')
+    parts.push(`待主 Agent 处置超时：${timeoutSummary.pending} 条（${queue}）；可用 star_report timeout_action 执行延长 / 催促 / 改派 / 拆分重试 / 请求停止。`)
+  }
   const readiness = delegationReadinessSnapshot()
   const scheduling = schedulingSnapshot()
-  parts.push(`调度状态：委派就绪：${JSON.stringify(readiness)}；429 冷却：${JSON.stringify(scheduling.cooldowns)}；建议并发 ${scheduling.effectiveConcurrency}/${scheduling.baseConcurrency}${scheduling.hint ? '；' + scheduling.hint : ''}`)
+  const readyNow = readiness.length > 0
+  const cooldownCount = scheduling.cooldowns.length
+  const ctxCount = scheduling.contextExhaustedCount || 0
+  const activeCount = scheduling.activeCount || 0
+  const summaryBits = [
+    `委派就绪：${readyNow ? '是' : '否'}`,
+    `429 冷却 ${cooldownCount} 项`,
+    `上下文超限 ${ctxCount} 项`,
+    `建议并发 ${scheduling.effectiveConcurrency}/${scheduling.baseConcurrency}`,
+    ...(scheduling.activeTracking ? [`活动子 Agent ${activeCount} 个`] : [])
+  ]
+  parts.push(`调度状态：${summaryBits.join('；')}${scheduling.hint ? '；' + scheduling.hint : ''}`)
   return parts.join('\n')
 }
 
@@ -1311,7 +2926,7 @@ const starReportTool = {
   description: [
     '星阵状态上报工具——主 Agent 唯一允许的星阵状态修改通道；仅主 Agent（根 Agent）可调用，子 Agent 调用会被拒绝。',
     '运行时硬门禁会拦截主 Agent 的写文件、命令执行、终端/桌面控制、联网搜索/抓取、代码审查执行等具体执行类工具，不要尝试用 ops_bash/curl 上报。',
-    '支持动作：start_run（启动运行）、report_agent（登记/更新子 Agent）、report_task（单条任务更新）、sync_tasks（同步 team_task_list 任务快照）、log_decision（记录编队决策，始终记为系统/Agent 决策，外部传入 kind:"user" 会被忽略）、finish_run（结束运行）、match_playbook / match_standard / role_card / propose_standard / confirm_standard、pending_interventions / ack_intervention、list / preview / v3。',
+    '支持动作：start_run（启动运行）、report_agent（登记/更新子 Agent，可选 backend: spawn/codex/claude）、report_task（单条任务更新）、sync_tasks（同步 team_task_list 任务快照）、log_decision（记录编队决策，始终记为系统/Agent 决策，外部传入 kind:"user" 会被忽略）、finish_run（结束运行）、match_playbook / match_standard / role_card / propose_standard / confirm_standard、pending_interventions / ack_intervention、timeout_action（主 Agent 超时处置，op 取 extend/urge/reassign/split/stop，固定来源「主 Agent」；宿主确认由 subagent/end 事件给出）、list / preview / v3。',
     '参数与 POST /plugins/my-teams/team 的 payload 对齐（action + 对应字段），校验与持久化复用同一套逻辑。',
     '主 Agent 只做调度、拆解、委派和验收；具体工作必须由 subagent / subagent_fork 创建的子 Agent 执行，并在委派中写清「具体任务 / 验收标准」。'
   ].join(''),
@@ -1326,6 +2941,9 @@ const starReportTool = {
       autoMatch: { type: 'boolean', description: 'start_run 是否自动匹配方法论（smart / bind 默认 true；free 默认 false，仅显式 true 时匹配）' },
       runId: { type: 'string', description: '目标运行 id（默认当前运行）' },
       name: { type: 'string', description: 'report_agent 的子 Agent 名称' },
+      op: { type: 'string', description: 'timeout_action 的处置动作：extend / urge / reassign / split / stop' },
+      minutes: { type: 'integer', description: 'timeout_action extend-custom 的延长分钟数（1–120）' },
+      backend: { type: 'string', description: 'report_agent 可选的子 Agent 后端：spawn / codex / claude / external' },
       role: { type: 'string', description: 'report_agent 的角色' },
       task: { type: 'string', description: 'report_agent 的任务' },
       model: { type: 'string', description: 'report_agent 的模型' },
@@ -1362,112 +2980,747 @@ const starReportTool = {
     if (!isRootAgentCall(pluginCtx, exec?.agent)) {
       return '星阵上报失败：仅主 Agent 可调用 star_report；请将结果直接回报给父 Agent，不要自行修改星阵运行状态。'
     }
+    const scope = execDelegationScope(pluginCtx, exec)
+    let readyRunId = null
+    try {
+      const ready = readinessForExec(pluginCtx, exec)
+      readyRunId = ready && ready.rec ? ready.rec.runId : null
+    } catch { readyRunId = null }
+    const sessionCtx = { sessionId: scope.sessionId, readinessRunId: readyRunId }
     let finishRunId = null
     if (action === 'finish_run') {
-      const target = args && args.runId ? state.runs.find((r) => r.id === args.runId) : currentRun()
+      const target = resolveTeamRun(state, {
+        runId: args && args.runId,
+        sessionId: sessionCtx.sessionId,
+        readinessRunId: sessionCtx.readinessRunId
+      })
       if (target) finishRunId = target.id
     }
-    const res = starReport(args)
+    const res = starReport(args, sessionCtx)
     if (res && res.ok) {
       if (action === 'start_run') {
         const run = res.state && Array.isArray(res.state.runs) ? res.state.runs[0] : null
-        if (run && run.status === 'running') recordDelegationStart(pluginCtx, exec, run.id)
+    if (run && run.status === 'running') recordDelegationStart(pluginCtx, exec, run.id)
       } else if (action === 'finish_run') {
         if (finishRunId) clearDelegationReadinessForRun(finishRunId)
+        clearContextExhaustedForRun(finishRunId)
         pruneDelegationReadiness()
       }
     }
-    return starReportText(res, action)
+    return starReportText(res, action, exec)
   }
 }
 
 /** Exact text registered with ctx.systemPrompt.section. */
+/** ---------- v3.12 超时策略：可观测计时、主 Agent 队列、用户事件级干预与宿主确认分离 ---------- */
+function timeoutFmt (ms) {
+  const total = Math.max(0, Math.floor((Number(ms) || 0) / 1000))
+  const mm = String(Math.floor(total / 60)).padStart(2, '0')
+  const ss = String(total % 60).padStart(2, '0')
+  return `${mm}:${ss}`
+}
+
+function timeoutBackendOf (raw) {
+  if (raw && typeof raw === 'object') return timeoutBackendOf(raw.backend || raw.model || raw.provider)
+  const s = String(raw || '').toLowerCase()
+  if (s === 'spawn' || s === 'local' || s === 'local-spawn') return 'spawn'
+  if (s.includes('codex')) return 'codex'
+  if (s.includes('claude') || s.includes('anthropic')) return 'claude'
+  // 未知后端一律按外部后端保守展示，避免承诺强制终止。
+  return 'external'
+}
+
+function timeoutCapOf (m) {
+  return TO_CAP[m && m.backend] || TO_CAP.external
+}
+
+function timeoutStageOf (m, config) {
+  if (m.monitorPaused || m.contextExhausted) return 'paused'
+  if (m.monitorCanceled) return 'screen'
+  if (m.requestStatus === 'requesting') return 'requesting'
+  if (m.requestStatus === 'confirmed') return 'stopped'
+  if (m.remainingMs <= 0) return 'overdue'
+  const warnAt = Math.round(m.timeoutMs * (1 - (config ? config.warningRatio : TO_RULES.warningRatio)))
+  if (m.remainingMs <= warnAt) return 'warning'
+  return 'normal'
+}
+
+function timeoutStageLabelOf (m, st) {
+  if (st === 'stopped' && m.backend !== 'spawn') return '停止请求已处理'
+  return TO_STAGE[st].label
+}
+
+function timeoutIsLiveOf (m) {
+  return !!(m && !m.monitorPaused && !m.contextExhausted && !m.monitorCanceled && m.requestStatus === 'none' && !m.ended)
+}
+
+function timeoutUsedPctOf (m) {
+  if (!m || !m.timeoutMs) return 0
+  return Math.max(0, Math.min(100, Math.round((1 - m.remainingMs / m.timeoutMs) * 100)))
+}
+
+function timeoutOverdueMsOf (m) { return Math.max(0, -(m && m.remainingMs || 0)) }
+function timeoutDisposeLeftMsOf (m, now = Date.now()) {
+  return Math.max(0, m && m.deadlineAt != null ? m.deadlineAt - now : 0)
+}
+
+function timeoutTimeTextOf (m, st) {
+  if (st === 'paused') return '已暂停'
+  if (st === 'screen') return '不限时'
+  if (st === 'requesting') return '等待确认'
+  if (st === 'stopped') return m.backend === 'spawn' ? '已停止' : '未确认进程终止'
+  if (st === 'overdue') return '已超时 ' + timeoutFmt(timeoutOverdueMsOf(m))
+  return '剩余 ' + timeoutFmt(m.remainingMs)
+}
+
+function timeoutDetailOf (m, st, config, now = Date.now()) {
+  if (st === 'paused') return '上下文超限 · 监控已暂停，恢复后重新计时'
+  if (st === 'screen') return '超时监控已取消 · 恢复不限时运行'
+  if (st === 'requesting') return '已发送停止请求，等待宿主确认'
+  if (st === 'stopped') return m.backend === 'spawn' ? '宿主已确认进程停止' : '宿主确认停止请求已处理（未确认进程终止）'
+  if (st === 'overdue') {
+    if (m.disposedByLead || m.userPriority) return '已处置 · 不再自动升级'
+    const left = timeoutDisposeLeftMsOf(m, now)
+    return '主 Agent 处置窗口 · ' + (left <= 0 ? '等待自动升级' : '距升级 ' + timeoutFmt(left))
+  }
+  return '已用 ' + timeoutUsedPctOf(m) + '% · 阈值 ' + Math.round((config ? config.warningRatio : TO_RULES.warningRatio) * 100) + '%'
+}
+
+function timeoutBarWidthOf (m, st, config, now = Date.now()) {
+  if (st === 'paused') return Math.max(0, Math.min(100, m.remainingMs / (m.timeoutMs || 1) * 100))
+  if (st === 'screen' || st === 'requesting' || st === 'stopped') return 100
+  const disposeMs = (config ? config.disposeMinutes : TO_RULES.disposeMinutes) * 60 * 1000
+  if (st === 'overdue') return Math.max(0, Math.min(100, timeoutDisposeLeftMsOf(m, now) / disposeMs * 100))
+  return Math.max(0, Math.min(100, m.remainingMs / m.timeoutMs * 100))
+}
+
+function timeoutLabelOf (m) {
+  return m.name + '（' + timeoutCapOf(m).label + '）'
+}
+
+function timeoutClearPriority (m) {
+  m.userPriority = false
+  m.disposedByLead = false
+}
+
+function timeoutRunOf (current, runId) {
+  const t = current && current.timeout
+  if (!t || !t.byRun) return { members: {}, queue: [], summary: { total: 0, monitored: 0, pending: 0 } }
+  if (runId && t.byRun[runId]) return t.byRun[runId]
+  if (t.byRun['__default__']) return t.byRun['__default__']
+  return { members: {}, queue: [], summary: { total: 0, monitored: 0, pending: 0 } }
+}
+
+function timeoutConfigOf (current = state) {
+  return (current && current.timeout && current.timeout.config) || normalizeTimeoutConfig(null)
+}
+
+/** 成员在 429 冷却 / 上下文超限表中的双键集合（name 与 sessionId / childId）。 */
+function timeoutMemberKeysOf (m, run) {
+  const keys = []
+  const push = (v) => {
+    const k = rateLimitTargetKey(v)
+    if (k && k !== '(default)' && !keys.includes(k)) keys.push(k)
+  }
+  push(m && m.name)
+  push(m && m.sessionId)
+  push(m && m.childId)
+  push(run && run.sessionId)
+  for (const [cid, nm] of timeoutChildNameByChildId) {
+    if (m && m.name && rateLimitTargetKey(nm) === rateLimitTargetKey(m.name)) push(cid)
+  }
+  return keys
+}
+
+/** 429 冷却仅抑制重复催促/升级提示注入，不暂停计时、不清零 startedAt。 */
+function timeoutRateLimitCooldownOf (m, run, now = Date.now()) {
+  pruneRateLimitCooldowns(now)
+  const keys = timeoutMemberKeysOf(m, run)
+  if (!keys.length) return null
+  for (const k of keys) {
+    const cd = delegationScheduling.cooldowns.get(k)
+    if (cd && (cd.retryAt ?? cd.expiresAt ?? 0) > now) return cd
+  }
+  for (const cd of delegationScheduling.cooldowns.values()) {
+    if (!cd || (cd.retryAt ?? cd.expiresAt ?? 0) <= now) continue
+    const candidates = [cd.agent, cd.childId, cd.childId ? 'child:' + cd.childId : '']
+    if (candidates.some((v) => v && keys.includes(rateLimitTargetKey(v)))) return cd
+  }
+  return null
+}
+
+function timeoutContextExhaustedOf (m, run, now = Date.now()) {
+  const keys = timeoutMemberKeysOf(m, run)
+  if (!keys.length) return null
+  for (const [k, ce] of delegationScheduling.contextExhausted) {
+    if (!ce || ce.expiresAt <= now) continue
+    const candidates = [k, ce.agent, ce.childId, ce.childId ? 'child:' + ce.childId : '']
+    if (candidates.some((v) => v && keys.includes(rateLimitTargetKey(v)))) return ce
+  }
+  return null
+}
+
+function timeoutClearContextExhaustedOf (m, run) {
+  const keys = timeoutMemberKeysOf(m, run)
+  if (!keys.length) return 0
+  let removed = 0
+  for (const [k, ce] of [...delegationScheduling.contextExhausted]) {
+    const candidates = [k, ce && ce.agent, ce && ce.childId, ce && ce.childId ? 'child:' + ce.childId : '']
+    if (candidates.some((v) => v && keys.includes(rateLimitTargetKey(v)))) {
+      delegationScheduling.contextExhausted.delete(k)
+      removed += 1
+    }
+  }
+  return removed
+}
+
+/** 上下文超限接管：冻结倒计时、移出受监控与待处置队列、抑制自动升级与暂缓提示。 */
+function timeoutPauseForContextExhausted (m, run, now = Date.now()) {
+  if (!m) return false
+  const wasPaused = m.monitorPaused === true || m.contextExhausted === true
+  if (!wasPaused && Number.isFinite(m.startedAt)) {
+    m.remainingMs = m.timeoutMs - Math.max(0, now - m.startedAt)
+  }
+  m.monitorPaused = true
+  m.contextExhausted = true
+  m.pauseReason = 'context_exhausted'
+  m.deferredInterventions = []
+  m.overdueSince = null
+  m.deadlineAt = null
+  m.escalated = false
+  m.notifySent = false
+  m.overdueNotified = false
+  m.userPriority = false
+  m.disposedByLead = false
+  m.stage = 'paused'
+  m.usedPct = timeoutUsedPctOf(m)
+  if (!wasPaused && run) timeoutLog(run, 'system', m.name, `来源：系统 · ${timeoutLabelOf(m)}上下文超限，超时监控已暂停并移出待处置队列；用户改派 / 延长 / 恢复计时后从恢复时刻重新起算。`)
+  return !wasPaused
+}
+
+/** 用户显式恢复：解除超限暂停、清空旧窗口字段并以恢复时刻重起一个全新计时周期。 */
+function timeoutResumePausedMember (m, run, config, now = Date.now()) {
+  if (!m || (m.monitorPaused !== true && m.contextExhausted !== true)) return false
+  m.monitorPaused = false
+  m.contextExhausted = false
+  m.pauseReason = ''
+  m.deferredInterventions = []
+  timeoutClearContextExhaustedOf(m, run)
+  timeoutResetTimer(m, config, now)
+  return true
+}
+
+/** 由 agent/request-finish 上下文超限事件联动对应运行中成员的超时监控。 */
+function timeoutPauseMemberForRun (runId, agentName, childId, now = Date.now()) {
+  if (!runId || !state || !state.timeout || !state.timeout.byRun) return false
+  const tRun = state.timeout.byRun[runId]
+  const run = Array.isArray(state.runs) ? state.runs.find((r) => r && r.id === runId && r.status === 'running') : null
+  if (!tRun || !tRun.members || !run) return false
+  const keys = [agentName, childId, childId ? timeoutChildNameByChildId.get(childId) : '']
+    .filter(Boolean).map(rateLimitTargetKey)
+  if (!keys.length) return false
+  let changed = false
+  for (const key of Object.keys(tRun.members)) {
+    const m = tRun.members[key]
+    if (!m) continue
+    const memberKeys = [m.name, m.sessionId, m.childId].filter(Boolean).map(rateLimitTargetKey)
+    if (!keys.some((k) => k !== '(default)' && (memberKeys.includes(k) || rateLimitTargetKey(m.name) === k))) continue
+    if (timeoutPauseForContextExhausted(m, run, now)) changed = true
+  }
+  if (changed) {
+    timeoutRefreshRun(tRun, timeoutConfigOf(state), now)
+    commit(state)
+  }
+  return changed
+}
+
+/** 429 冷却期间暂缓 pendingInterventions 注入：保留去重标记，冷却结束后按事件一次性送达。 */
+function timeoutQueueIntervention (run, m, text, source, kind) {
+  if (!m) return
+  if (!Array.isArray(m.deferredInterventions)) m.deferredInterventions = []
+  const key = kind || 'timeout-notice'
+  if (m.deferredInterventions.some((x) => x && x.key === key)) return
+  m.deferredInterventions.push({ key, text, source, kind })
+  m.deferredInterventions = m.deferredInterventions.slice(-20)
+  timeoutLog(run, 'system', m.name, `429 冷却中：${text}（提示已暂缓，冷却结束后送达）`)
+}
+
+/** 冷却结束后一次性送达暂缓提示；已注入项清空，不重复注入。 */
+function timeoutFlushDeferred (run, m) {
+  if (!m || !Array.isArray(m.deferredInterventions) || !m.deferredInterventions.length) return 0
+  const items = m.deferredInterventions
+  m.deferredInterventions = []
+  for (const item of items) timeoutPushIntervention(run, item.text, item.source, item.kind)
+  timeoutLog(run, 'system', m.name, `429 冷却结束：已送达 ${items.length} 条暂缓的超时提示。`)
+  return items.length
+}
+
+function timeoutRefreshRun (run, config, now = Date.now()) {
+  const members = run.members || {}
+  const queue = []
+  let monitored = 0
+  for (const key of Object.keys(members)) {
+    const m = members[key]
+    if (!m) continue
+    m.stage = timeoutStageOf(m, config)
+    m.usedPct = timeoutUsedPctOf(m)
+    if (timeoutIsLiveOf(m)) monitored++
+    if (timeoutIsLiveOf(m) && m.stage === 'overdue' && !m.disposedByLead && !m.userPriority) {
+      const cap = timeoutCapOf(m)
+      queue.push({
+        name: m.name,
+        role: m.role,
+        backend: m.backend,
+        backendLabel: cap.label,
+        capShort: cap.short,
+        capDetail: cap.detail,
+        capStrong: cap.strong,
+        suggest: cap.strong ? '建议：延长 +5 分钟或催促' : '建议：改派给新 Agent 或拆分重试',
+        overdueMs: timeoutOverdueMsOf(m),
+        disposeLeftMs: timeoutDisposeLeftMsOf(m, now),
+        escalated: m.escalated === true,
+        manualNote: m.manualNote || ''
+      })
+    }
+  }
+  queue.sort((a, b) => b.overdueMs - a.overdueMs)
+  run.queue = queue
+  run.summary = { total: Object.keys(members).length, monitored, pending: queue.length }
+  return run
+}
+
+function timeoutLog (run, source, memberId, text) {
+  const label = source === 'user' ? '用户' : source === 'lead' ? '主 Agent' : '系统'
+  appendLog(run, `<b>来源：${label}</b>${memberId ? ` · <code>${memberId}</code>` : ''} · ${text}`, source === 'user' ? 'user' : 'system')
+}
+
+function timeoutPushIntervention (run, text, source, kind) {
+  const item = {
+    id: `to-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+    text: clip(text, LIMITS.log),
+    createdAt: stamp(),
+    source: source === 'lead' ? 'lead' : source === 'system' ? 'system' : 'user',
+    kind: clip(kind || 'timeout-notice', 40)
+  }
+  run.pendingInterventions = [...(run.pendingInterventions || []), item].slice(-20)
+  return item
+}
+
+function timeoutResetTimer (m, config, now) {
+  const timeoutMs = config.timeoutMinutes * 60 * 1000
+  m.timeoutMs = timeoutMs
+  m.startedAt = now
+  m.remainingMs = timeoutMs
+  m.overdueSince = null
+  m.deadlineAt = null
+  m.escalated = false
+  m.notifySent = false
+  m.overdueNotified = false
+  m.stage = timeoutStageOf(m, config)
+  m.usedPct = timeoutUsedPctOf(m)
+  timeoutClearPriority(m)
+}
+
+function timeoutSyncMember (run, agent, config, now = Date.now()) {
+  if (!run || !agent || !agent.name) return null
+  const name = clip(agent.name, LIMITS.memberName)
+  const members = run.members || (run.members = {})
+  let m = members[name]
+  if (!m) {
+    m = normalizeTimeoutMember({
+      name,
+      role: agent.role,
+      backend: agent.backend || agent.model,
+      startedAt: now,
+      timeoutMs: config.timeoutMinutes * 60 * 1000,
+      remainingMs: config.timeoutMinutes * 60 * 1000
+    }, config)
+    members[name] = m
+  } else {
+    if (agent.role) m.role = clip(agent.role, LIMITS.memberRole)
+    if (agent.backend) m.backend = timeoutBackendOf(agent.backend)
+    m.backendLabel = TO_CAP[m.backend].label
+    if (agent.status === 'done' || agent.status === 'stopped') m.ended = true
+    else if (agent.status === 'running' || agent.status === 'idle' || agent.status === 'waiting') m.ended = false
+  }
+  if (timeoutIsLiveOf(m) && timeoutContextExhaustedOf(m, null, now)) timeoutPauseForContextExhausted(m, null, now)
+  timeoutRefreshRun(run, config, now)
+  return m
+}
+
+function timeoutTickMember (m, config, now, run) {
+  if (!timeoutIsLiveOf(m)) return []
+  if (timeoutContextExhaustedOf(m, run, now)) {
+    const events = timeoutPauseForContextExhausted(m, run, now) ? [{ type: 'paused', name: m.name }] : []
+    return events
+  }
+  const events = []
+  const cd = timeoutRateLimitCooldownOf(m, run, now)
+  if (!cd) {
+    const flushed = timeoutFlushDeferred(run, m)
+    if (flushed) events.push({ type: 'cooldown-flush', name: m.name, count: flushed })
+  }
+  const emit = (text, source, kind) => {
+    if (cd) timeoutQueueIntervention(run, m, text, source, kind)
+    else timeoutPushIntervention(run, text, source, kind)
+  }
+  const before = m.stage || 'normal'
+  const elapsed = Math.max(0, now - m.startedAt)
+  m.remainingMs = m.timeoutMs - elapsed
+  m.usedPct = timeoutUsedPctOf(m)
+  const after = timeoutStageOf(m, config)
+  m.stage = after
+  if (after !== 'overdue' && before === 'overdue') timeoutClearPriority(m)
+  if (after === 'warning' && !m.notifySent) {
+    m.notifySent = true
+    const text = `插件提示主 Agent：${timeoutLabelOf(m)}即将超时（剩余 ${timeoutFmt(m.remainingMs)}），可延长、催促或改派。`
+    timeoutLog(run, 'system', m.name, text)
+    emit(`来源：系统 · ${text}`, 'system', 'timeout-warning')
+    events.push({ type: 'warning', name: m.name, text })
+  }
+  if (after === 'overdue') {
+    // 窗口初始化与 overdueNotified 告警去重解耦：跨阈值/重启时仍保证 deadlineAt 存在。
+    if (m.overdueSince == null) {
+      m.overdueSince = now - timeoutOverdueMsOf(m)
+      m.deadlineAt = m.overdueSince + config.disposeMinutes * 60 * 1000
+      m.escalated = false
+    }
+    if (!m.overdueNotified) {
+      m.overdueNotified = true
+      m.notifySent = true
+      const text = `超时告警：${timeoutLabelOf(m)}已超时并进入「待主 Agent 处置」队列。`
+      timeoutLog(run, 'system', m.name, text)
+      emit(`来源：系统 · ${text}（超时后 ${config.disposeMinutes} 分钟未处置自动升级）`, 'system', 'timeout-overdue')
+      events.push({ type: 'overdue', name: m.name, text })
+    }
+  }
+  if (after === 'overdue' && m.deadlineAt != null && now >= m.deadlineAt && !m.escalated && !m.userPriority && !m.disposedByLead) {
+    m.escalated = true
+    m.manualNote = `已自动升级：主 Agent 未在 ${config.disposeMinutes} 分钟内处置`
+    const text = `自动升级：${timeoutLabelOf(m)}超时后主 Agent 未在 ${config.disposeMinutes} 分钟内处置，已升级提醒。`
+    timeoutLog(run, 'system', m.name, text)
+    emit(`来源：系统 · ${text}`, 'system', 'timeout-escalated')
+    events.push({ type: 'escalated', name: m.name, text })
+  }
+  return events
+}
+
+/** 按真实经过时间追平所有 running 运行的超时状态；仅有事件时落盘。 */
+function timeoutTickAt (now = Date.now()) {
+  if (!state || !state.timeout || !Array.isArray(state.runs)) return []
+  const config = timeoutConfigOf(state)
+  const allEvents = []
+  let changed = false
+  for (const run of state.runs) {
+    if (!run || run.status !== 'running') continue
+    const tRun = state.timeout.byRun[run.id]
+    if (!tRun || !tRun.members || !Object.keys(tRun.members).length) continue
+    for (const key of Object.keys(tRun.members)) {
+      const ev = timeoutTickMember(tRun.members[key], config, now, run)
+      if (ev.length) { allEvents.push(...ev); changed = true }
+    }
+    timeoutRefreshRun(tRun, config, now)
+  }
+  if (changed) commit(state)
+  return allEvents
+}
+
+/** 超时视图投影：按 runId 隔离，成员与队列附带展示字段，serverAt 供客户端逐秒追平。 */
+function timeoutViewOf (current = state, runId = null, now = Date.now()) {
+  const config = timeoutConfigOf(current)
+  const tRun = timeoutRunOf(current, runId)
+  const teamRun = current && Array.isArray(current.runs)
+    ? current.runs.find((r) => r && r.id === runId) || null
+    : null
+  const members = {}
+  for (const key of Object.keys(tRun.members || {})) {
+    const m = tRun.members[key]
+    if (!m) continue
+    const st = timeoutStageOf(m, config)
+    const cap = timeoutCapOf(m)
+    const cd = st === 'paused' ? null : timeoutRateLimitCooldownOf(m, teamRun, now)
+    members[key] = Object.assign({}, m, {
+      stage: st,
+      stageLabel: timeoutStageLabelOf(m, st),
+      stageCls: TO_STAGE[st].cls,
+      stagePill: TO_STAGE[st].pill,
+      timeText: timeoutTimeTextOf(m, st),
+      detail: timeoutDetailOf(m, st, config, now),
+      barWidth: timeoutBarWidthOf(m, st, config, now),
+      usedPct: timeoutUsedPctOf(m),
+      capLabel: cap.label,
+      capShort: cap.short,
+      capDetail: cap.detail,
+      capStrong: cap.strong,
+      suggest: cap.strong ? '建议：延长 +5 分钟或催促' : '建议：改派给新 Agent 或拆分重试',
+      disposeLeftMs: timeoutDisposeLeftMsOf(m, now),
+      overdueMs: timeoutOverdueMsOf(m),
+      inCooldown: !!cd,
+      cooldownLeftMs: cd ? Math.max(0, (cd.retryAt ?? cd.expiresAt ?? 0) - now) : 0,
+      cooldownHint: cd ? '429 冷却中 · 计时继续，提示冷却后送达' : '',
+      deferredCount: (m.deferredInterventions || []).length,
+      monitorPaused: m.monitorPaused === true || m.contextExhausted === true
+    })
+  }
+  const run = { members, queue: [], summary: { total: 0, monitored: 0, pending: 0 } }
+  timeoutRefreshRun(run, config, now)
+  return {
+    config,
+    members,
+    queue: run.queue,
+    summary: run.summary,
+    serverAt: now
+  }
+}
+
+/** 主 Agent（lead）或用户面板（user）执行超时动作；来源由调用通道决定，不可伪造。 */
+function timeoutApplyOp (run, m, op, opts) {
+  const config = opts.config || timeoutConfigOf(state)
+  const now = Number.isFinite(opts.now) ? opts.now : Date.now()
+  const source = opts.source === 'lead' ? 'lead' : 'user'
+  const actor = source === 'lead' ? '主 Agent' : '用户'
+  const name = m.name
+  const disabled = m.monitorCanceled || m.requestStatus !== 'none'
+  const needLive = op !== 'restore-monitor' && op !== 'confirm-host'
+  if (needLive && disabled) return { ok: false, message: '当前状态无法执行该超时干预', member: m }
+  // 上下文超限暂停与超时监控互斥：用户显式改派 / 延长 / 恢复计时视为恢复，清除暂停并从当前时刻重新计时。
+  const recoveryOps = new Set(['extend', 'extend-custom', 'reassign', 'split', 'restore-monitor', 'cancel-monitor'])
+  const recovered = (m.monitorPaused === true || m.contextExhausted === true) && recoveryOps.has(op)
+    ? timeoutResumePausedMember(m, run, config, now)
+    : false
+
+  if (op === 'extend' || op === 'extend-custom') {
+    const minutes = op === 'extend' ? 5 : strictInt(opts.minutes, TO_RULES.customMinutesMin, TO_RULES.customMinutesMax)
+    if (minutes == null) return { ok: false, message: '请输入 1–120 的整数分钟', member: m }
+    if (recovered) {
+      m.manualNote = `${actor}已解除上下文超限暂停并重新计时 ${config.timeoutMinutes} 分钟`
+      timeoutLog(run, source, name, `${m.manualNote}：${timeoutLabelOf(m)}，从恢复时刻重新起算。`)
+      return { ok: true, message: '已解除超限暂停并重新计时', member: m }
+    }
+    const next = m.remainingMs + minutes * 60 * 1000
+    m.remainingMs = next
+    m.timeoutMs += minutes * 60 * 1000
+    m.overdueSince = null
+    m.deadlineAt = null
+    m.escalated = false
+    m.notifySent = false
+    m.overdueNotified = false
+    m.disposedByLead = false
+    if (next <= 0 && source === 'user') m.userPriority = true
+    else m.userPriority = false
+    m.manualNote = `${actor}已延长 +${minutes} 分钟`
+    timeoutLog(run, source, name, `${m.manualNote}：${timeoutLabelOf(m)}，当前剩余 ${timeoutFmt(m.remainingMs)}。`)
+    return { ok: true, message: `已延长 +${minutes} 分钟`, member: m }
+  }
+
+  if (op === 'urge') {
+    const wasOverdue = timeoutStageOf(m, config) === 'overdue'
+    m.manualNote = source === 'user' ? '用户已催促主 Agent 处置' : '主 Agent 已催促成员并接管处置'
+    if (wasOverdue) {
+      if (source === 'user') m.userPriority = true
+      else m.disposedByLead = true
+      m.deadlineAt = null
+    } else if (m.remainingMs > 0) {
+      m.notifySent = true
+    }
+    timeoutLog(run, source, name, (source === 'user' ? '用户手动催促主 Agent 处置 ' : '主 Agent 催促 ') + timeoutLabelOf(m) + (wasOverdue ? '，已记录并移出待处置队列。' : '，已记录。'))
+    return { ok: true, message: wasOverdue ? '已催促并移出待处置队列' : '已催促主 Agent 处置', member: m }
+  }
+
+  if (op === 'reassign' || op === 'split') {
+    timeoutResetTimer(m, config, now)
+    m.manualNote = `${actor}${op === 'reassign' ? '已改派给新 Agent' : '已拆分重试'}`
+    timeoutLog(run, source, name, op === 'reassign'
+      ? `${m.manualNote}：${name} 保留后端 ${timeoutCapOf(m).label}，超时从 ${config.timeoutMinutes} 分钟重新计时。`
+      : `${m.manualNote}：${name} 拆为 2 个子任务并重试，超时重新计时 ${config.timeoutMinutes} 分钟。`)
+    return { ok: true, message: op === 'reassign' ? '已改派给新 Agent' : '已拆分重试', member: m }
+  }
+
+  if (op === 'stop') {
+    m.requestStatus = 'requesting'
+    m.deadlineAt = null
+    m.disposedByLead = false
+    if (source === 'user') m.userPriority = true
+    m.manualNote = '已发送停止请求，等待宿主确认'
+    m.stage = 'requesting'
+    timeoutLog(run, source, name, `${actor}请求停止 ${timeoutLabelOf(m)}；已发送停止请求，等待宿主确认（宿主确认后再更新阶段标签）。`)
+    return { ok: true, message: '已发送停止请求，等待宿主确认', member: m }
+  }
+
+  if (op === 'cancel-monitor') {
+    if (m.monitorCanceled) return { ok: false, message: '超时监控已取消，当前不限时运行', member: m }
+    m.monitorCanceled = true
+    m.overdueSince = null
+    m.deadlineAt = null
+    m.escalated = false
+    m.notifySent = false
+    m.overdueNotified = false
+    m.disposedByLead = false
+    m.userPriority = false
+    m.manualNote = '已取消超时监控，恢复不限时运行'
+    m.stage = 'screen'
+    timeoutLog(run, source, name, `${actor}取消 ${timeoutLabelOf(m)} 超时监控，恢复不限时运行。`)
+    return { ok: true, message: '已取消超时监控，恢复不限时运行', member: m }
+  }
+
+  if (op === 'restore-monitor') {
+    m.monitorCanceled = false
+    timeoutResetTimer(m, config, now)
+    m.manualNote = '用户已恢复超时监控'
+    timeoutLog(run, source, name, `用户恢复 ${timeoutLabelOf(m)} 超时监控，重新计时 ${config.timeoutMinutes} 分钟。`)
+    return { ok: true, message: '已恢复超时监控', member: m }
+  }
+
+  return { ok: false, message: `未知超时动作 "${op}"`, member: m }
+}
+
+const timeoutChildNameByChildId = new Map()
+
+/** 宿主确认停止：只有真实宿主事件可置 requestStatus='confirmed'。 */
+function timeoutConfirmHost (runId, name, now = Date.now()) {
+  const run = state.runs.find((r) => r && r.id === runId)
+  if (!run) return { ok: false, message: '未找到对应运行' }
+  const tRun = state.timeout.byRun[runId]
+  const m = tRun && tRun.members && tRun.members[name]
+  if (!m || m.requestStatus !== 'requesting') return { ok: false, message: '当前没有等待宿主确认的停止请求' }
+  m.requestStatus = 'confirmed'
+  m.overdueSince = null
+  m.deadlineAt = null
+  m.userPriority = false
+  m.disposedByLead = false
+  m.stage = 'stopped'
+  m.manualNote = m.backend === 'spawn' ? '宿主已确认进程停止' : '宿主确认停止请求已处理（未确认进程终止）'
+  timeoutLog(run, 'system', name, '宿主确认：' + timeoutLabelOf(m) + (m.backend === 'spawn'
+    ? '进程已确认停止（本地 spawn 已强制退出）。'
+    : '停止请求已由宿主处理（外部后端未确认进程终止）。'))
+  timeoutRefreshRun(tRun, timeoutConfigOf(state), now)
+  commit(state)
+  return { ok: true, message: m.manualNote, member: m }
+}
+
+function timeoutHandleSubagentEnd (childId, runTag) {
+  const key = String(childId || '').trim()
+  const name = key ? timeoutChildNameByChildId.get(key) : ''
+  if (name) timeoutChildNameByChildId.delete(key)
+  if (!name && !runTag) return false
+  for (const run of state.runs) {
+    if (!run || run.status !== 'running') continue
+    if (runTag && run.id !== runTag && !run.agents.some((a) => a && a.id === runTag)) continue
+    const tRun = state.timeout.byRun[run.id]
+    if (!tRun || !tRun.members) continue
+    const m = name ? tRun.members[name] : null
+    if (m && m.requestStatus === 'requesting') {
+      timeoutConfirmHost(run.id, name)
+      return true
+    }
+    if (m) {
+      m.ended = true
+      timeoutRefreshRun(tRun, timeoutConfigOf(state))
+      return true
+    }
+  }
+  return false
+}
+
 function sectionText (current = state) {
   const teams = activeTeams(current)
   const p = current.policy
   const methodologyPolicy = policyOf(p)
   const modelSel = modelSelectionState(pluginCtx)
   const modelSelectionUsable = modelSel.enabled && Array.isArray(modelSel.routes) && modelSel.routes.length > 0
+  const cacheCount = reusableMembersSnapshot().length
+  const reuseListGuide = cacheCount
+    ? `已缓存 ${cacheCount} 名可续接成员（state.reusableMembers，含 name/role/上次任务），优先 \`send_message\` 续接。`
+    : '先 `list_agents({})` 查空闲可续接成员，优先 `send_message` 续接。'
   const delegationStep = modelSelectionUsable
-    ? '4. 按任务并行度实时决定子 Agent 数量与分工，通过原生 `subagent` 工具创建，显式传入 `provider` / `model` / `reasoning_effort`（从下方三档映射中选择，且必须来自 Host 允许的子 Agent 路由）；可用 `list_subagent_models` 查询当前可用路由；所有可并行的独立子 Agent 必须在同一条助手消息内一次性发起，不得串行逐个创建。'
-    : '4. 按任务并行度实时决定子 Agent 数量与分工，通过原生 `subagent` 工具创建；**不要传 `provider` / `model` / `reasoning_effort`**（Host 当前未启用子 Agent 模型选择，显式传参会报 `MODEL_SELECTION_DISABLED`），子 Agent 继承父 Agent 当前路由；所有可并行的独立子 Agent 必须在同一条助手消息内一次性发起，不得串行逐个创建。'
+    ? `4. 先复用后新建：${reuseListGuide} 无匹配或冷却中才新建 \`subagent\`，显式传入 \`provider\` / \`model\` / \`reasoning_effort\`（从下方三档映射中选择，且必须来自 Host 允许的子 Agent 路由）；可用 \`list_subagent_models\` 查询当前可用路由。`
+    : `4. 先复用后新建：${reuseListGuide} 无匹配或冷却中才新建 \`subagent\`，**不要传 \`provider\` / \`model\` / \`reasoning_effort\`**（Host 当前未启用子 Agent 模型选择，显式传参会报 \`MODEL_SELECTION_DISABLED\`），子 Agent 继承父 Agent 当前路由。`
   const tierLine = modelSelectionUsable
     ? `模型档位：强推理=${p.modelTiers.strong}；标准=${p.modelTiers.standard}；经济=${p.modelTiers.economy}。规划/架构/终审用强推理，批量执行/验证用经济档。`
     : `模型档位偏好（Host 当前未启用子 Agent 模型选择，尚未生效，子 Agent 继承父 Agent 路由）：强推理=${p.modelTiers.strong}；标准=${p.modelTiers.standard}；经济=${p.modelTiers.economy}。`
   const lines = [
-    '## 星阵 · 动态编队协议（v3.10 · 自动启用）',
+    '## 星阵 · 动态编队协议（v3.12 · 自动启用）',
     '',
     '### 委派前置指令（最优先，极简照做）',
-    '- 第 1 步：先调用 `star_report` 的 `start_run`（`goal` 写一句话目标，可选 `playbookId`），确认成功。',
-    '- 第 2 步：同一条助手消息内一次性并行发起所有可并行的 `subagent` 调用；每个 prompt 必须写清「具体任务 / 验收标准 / 写入范围 / 交付物」。',
-    '- 第 3 步：主 Agent 只做拆解、协调、集成、验收与用户沟通；具体实现、调研、文档、测试全部交给子 Agent，不亲自写文件、跑命令、搜网页。',
+    '- 1. `start_run` 后 `list_agents({})` 查空闲可续接成员（或读 `state.reusableMembers`/摘要），优先 `send_message` 续接；无匹配/冷却中才新建。',
+    '- 2. **缺口才在同一条助手消息内并行发起 `subagent` 新建**（同一条助手消息内一次性并行发起所有可并行的 `subagent` 调用）；每个 prompt 必须写清「具体任务 / 验收标准 / 写入范围 / 交付物」。',
+    '- 3. 主 Agent 只拆解、协调、集成、验收与沟通；实现、调研、文档、测试全交子 Agent，不亲自写文件、跑命令、搜网页。',
     '- 未先 `start_run` 的 `subagent` 调用会被运行时拒绝（MY_TEAMS_START_RUN_REQUIRED）；0 名子 Agent 的运行不能 `finish_run`。',
-    '- 429 调度：`subagent` / `spawn` / `send` 失败并返回 429 时，不重复唤醒同一失败 Agent；记录冷却、降低并发，冷却结束后顺序重试或改派其他 Agent / 路由。',
+    '- 429 调度：`subagent`/`send` 失败 429 时不重复唤醒同一失败 Agent；记录冷却、降低并发，冷却结束后顺序重试或改派其他 Agent / 路由。',
+    '',
+    '### 高效调度规则',
+    '- **先拆解 DAG**：按依赖、并行批次、验收标准与 write_scopes 拆任务；无依赖批次同消息并行，有依赖才分批；**单写者**：write_scopes 重叠须串行或拆分。',
+    '- **六要素委派简报**：具体任务 / 验收标准 / 写入范围 / 交付物 / 背景与输入（文件路径）/ 回报格式（产出、依据、未完成或风险、待确认）；上下文卫生：只给路径引用、不贴大段日志。',
+    '- **避免过度编队**：小任务 1 名即可，本次最多 ' + p.maxAgents + ' 名；**先复用后新建**：先 list_agents 查空闲可续接成员 → 优先 send_message 续接 → 无匹配或 429 冷却/上下文超限才 subagent 新建；复用后可同名 `report_agent` 记状态（显式绑定为本次成员不是复用前提）。',
+    '- **429 冷却**：降并发/调整档位；成员 `send_message` 被拒（MY_TEAMS_RATE_LIMIT_COOLDOWN），新 `subagent` 放行但优先换路由/降并发。',
+    '- **CONTEXT_WINDOW_EXCEEDED**：不重试同一 Agent；改派新 `subagent` 附精简简报（路径、结论、下一步）。',
     '',
     '### 自动启用（最高优先级，无需用户触发）',
-    '- 本协议对本会话中用户的每一次请求默认自动生效。主 Agent 必须自行完成行业识别、标准匹配、方法论选择、任务拆解、成员命名与编队执行；**不得要求用户 @ 团队或成员、写出团队名称、成员名称、方法论名称，也不得要求用户先手动开启、选择或配置任何内容**。',
-    '- 除非用户明确说「不需要团队 / 只要简短回答 / 不要创建子 Agent」，凡涉及开发、设计、调研、分析、写作、规划、验证等需要实际交付的任务，一律直接按下方动态编队流程执行，不需要用户先说明要用「星阵」；简单闲聊或单步事实问答可简短直接回答。复杂任务不得跳过编队由主 Agent 单独完成。',
-    '- 团队名称、成员名称由主 Agent 自动生成并在运行报告中说明；用户无需知道或提供任何名字。',
-    '- **可见启用标记（必须执行）**：启动编队（创建 ≥1 名子 Agent）时，在 `start_run` 后、创建第一个子 Agent 前的首条用户可见回复（或首条进度更新）开头另起一行输出：`星阵已启用 · 本次编队：N 名成员（角色1 / 角色2 / …）`。实际创建后如有增减或改名，在后续进度更新中说明；未创建子 Agent 不得输出该标记，也不能只写在内部思考里。',
-    '- **自动留痕（必须执行）**：创建子 Agent 前先调用 `star_report` 的 `start_run`（`{"action":"start_run","goal":"..."}`，可选 `playbookId`，等价于 POST ' + ROUTE_TEAM + '），随后 `log_decision` 写入编队决策（行业、采用的标准、方法论、任务拆分、成员角色与模型档位），使面板同步出现本次运行与决策日志；结束调用 `finish_run` 并附结果摘要。',
-    '- **必须并行委派（必须执行）**：同一条助手消息内一次性发起所有可并行的 `subagent` 调用；可拆为两个及以上独立子任务时至少并行 2 名子 Agent（不超过运行护栏与并发限制），存在依赖才分批派发。主 Agent 只调度、拆解、协调、验收与汇报；凡可委派的实现、调研、文档、测试工作必须交给子 Agent，不得独自包揽全部实现。',
-    '- **历史成员不算本次团队**：会话中此前保留的「可续接」子 Agent 默认处于空闲，不是本次运行成员；每次 `start_run` 后必须为本次运行重新创建成员（或明确续接某历史成员并用 `report_agent` 绑定为本次运行成员），不得把历史空闲成员计入本次编队，也不得在只有主 Agent 执行时声称多人并行。',
-    '- **状态如实上报**：只有实际在执行的子 Agent 才可上报 `status:"running"`；子 Agent 空闲或等待时应如实上报 `status:"idle"` / `"waiting"`，完成后上报 `status:"done"`。发现可并行的子任务仍空闲时，主 Agent 必须立即派发或如实说明串行依赖原因。',
+    '- 本协议默认自动生效。主 Agent 自行完成行业识别、标准匹配、方法论选择、任务拆解、成员命名与编队执行；**不得要求用户 @ 团队或成员、写出团队/成员/方法论名称，也不得要求用户手动开启、选择或配置任何内容**。',
+    '- 除非用户明确说「不需要团队 / 只要简短回答 / 不要创建子 Agent」，凡涉及开发、设计、调研、分析、写作、规划、验证等需要实际交付的任务，一律按下方动态编队流程执行；简单闲聊或单步事实问答可简短直接回答。复杂任务不得跳过编队由主 Agent 单独完成。',
+    '- 团队与成员名称由主 Agent 自动生成并在运行报告中说明；用户无需提供名字。',
+    '- **可见启用标记（必须执行）**：启动编队在 `start_run` 后、创建第一个子 Agent 前的首条用户可见回复开头另起一行输出：`星阵已启用 · 本次编队：N 名成员（角色1 / 角色2 / …）`；增减或改名后续说明；未创建子 Agent 不得输出该标记，不能只写内部思考。',
+    '- **自动留痕（必须执行）**：创建子 Agent 前先 `start_run`，随后 `log_decision` 写入编队决策（行业、标准、方法论、拆分、角色与档位），结束 `finish_run` 附结果摘要。',
+    '- **必须并行委派（必须执行）**：先复用后新建——先 `list_agents` 查空闲可续接成员、优先 `send_message` 续接，缺口才在同一条助手消息内一次性发起所有可并行的 `subagent` 调用；所有可并行的独立子 Agent 必须在同一条助手消息内一次性发起，不得串行逐个创建；可拆为两个及以上独立子任务时至少并行 2 名，有依赖才分批。主 Agent 只调度、拆解、协调、验收与汇报，不得独自包揽全部实现；可委派工作交子 Agent。',
+    '- **历史成员不算本次团队**：此前保留的「可续接」子 Agent 默认处于空闲，不是本次运行成员；历史空闲成员不计入本次编队，但**先复用后新建**：`start_run` 后先 `list_agents` 查空闲可续接成员（或读 `state.reusableMembers`）、优先 `send_message` 续接，仅无匹配或 429 冷却/上下文超限才 `subagent` 新建；复用后可同名 `report_agent` 记状态，非前提。',
+    '- **状态如实上报**：只有实际在执行的子 Agent 才可上报 `status:"running"`；空闲或等待时如实上报 `status:"idle"` / `"waiting"`，完成后报 `status:"done"`。可并行任务仍空闲须立即派发或说明原因。',
     '',
     '### 运行时硬门禁（主 Agent 只调度，不亲自执行）',
-    '- **主 Agent 职责**：需求澄清 / 拆解、启动星阵、并行委派子 Agent、跟踪进度、验收与整合结果、向用户汇报。',
-    '- **禁止主 Agent 亲自做具体工作**：文件写入/编辑（write、edit、apply_patch、ops_edit_file 等）、运行命令/测试（ops_bash、bash、shell、exec 等）、终端/桌面控制（terminal_open/send/close/signal、cua_run_code）、联网搜索/抓取（web_search、web_fetch）、执行代码审查（codex_review_start 等）、插件管理（plugin_manager）、worktree 切换（enter_worktree / exit_worktree）、终止后台任务（job_kill）都会被运行时 `tools/pre-execute` 硬门禁拒绝并返回委派提示；不要尝试绕过或改用其他工具自行执行。',
+    '- **主 Agent 职责**：需求澄清/拆解、启动星阵、并行委派、跟踪进度、验收整合、汇报。',
+    '- **禁止主 Agent 亲自做具体工作**：文件写入/编辑（write、edit、apply_patch、ops_edit_file 等）、运行命令/测试（ops_bash、bash、shell、exec 等）、终端/桌面控制（terminal_*、cua_run_code）、联网搜索/抓取（web_search、web_fetch）、代码审查（codex_review_start）、插件管理（plugin_manager）、worktree（enter_worktree / exit_worktree）、终止后台任务（job_kill）均被 tools/pre-execute 拒绝；不要尝试绕过或改用其他工具自行执行。',
     '- **必须委派**：所有具体工作必须用 `subagent` / `subagent_fork` 交给子 Agent，委派 prompt 必须写明「具体任务 / 验收标准 / 写入范围 / 交付物」；子 Agent 不受此门禁限制。',
-    '- **失败处理 / 429 感知调度**：子 Agent 失败、超时、429 或额度不足时，**不要自己接管具体工作**，也不要立刻重复唤醒同一失败 Agent；记录冷却、降低并发（建议并发见调度状态），等冷却结束后顺序重试，或拆小任务 / 改派其他 Agent / 按可用路由调整模型。',
-    '- **允许主 Agent 直接使用的工具**：`subagent*`、`team_task_*`、`timeline_*`、`send_message`、`wait_agent`、`list_agents`、`list_subagent_models`、`skill`、`present`、`star_report`；只读检查：`ops_inspect_local_file`、`ops_glob`、`ops_grep`、`read_image`、`ops_status`、`ops_discover_tools`、`session_search` / `session_event_*` / `session_trace`、`codex_review_status`、`job_output`、`job_list`、`terminal_read` / `terminal_list`、`user_terminal_read` / `user_terminal_list`、`windows_mcp_doctor`；以及不调用工具的纯文本回答。',
-    '- **状态上报通道**：主 Agent 修改星阵状态（start_run / report_agent / sync_tasks / log_decision / finish_run 等）只允许调用原生工具 `star_report`；`ops_bash` / curl 已被门禁拦截，不要尝试。',
+    '- **失败处理 / 429 感知调度**：子 Agent 失败、超时、429 或额度不足时，**不要自己接管具体工作**，也不要立刻重复唤醒同一失败 Agent；记录冷却、降低并发（见调度状态），冷却后顺序重试，或拆小任务 / 改派其他 Agent / 调整模型。',
+    '- **允许主 Agent 直接使用的工具**：`subagent*`、`team_task_*`、`timeline_*`、`send_message`、`wait_agent`、`list_agents`、`list_subagent_models`、`skill`、`present`、`star_report`；只读检查：ops_inspect_local_file、ops_glob、ops_grep、read_image、ops_status、ops_discover_tools、session_search/session_event_*/session_trace、codex_review_status、job_output、job_list、terminal_read/terminal_list、user_terminal_read/user_terminal_list、windows_mcp_doctor。',
+    '- **状态上报通道**：修改星阵状态只允许原生工具 `star_report`；`ops_bash` / curl 已被门禁拦截，不要尝试。',
     '',
-    '### 编程任务收尾：自动只读代码审查（v3.4 新增）',
-    '- **触发条件**：本次任务属于编程任务（新增或修改代码、脚本、配置、补丁）且编码与必要验证完成后，主 Agent 必须完成代码审查收尾（委派子 Agent 执行）；纯问答、纯调研、纯文档/文案任务，或用户明确说「不审查 / 跳过代码审查」时不触发。',
-    '- **执行者**：代码审查由子 Agent 执行（主 Agent 调用 `codex_review_start` 会被运行时门禁拦截）；主 Agent 负责委派、只读跟踪（`codex_review_status`）与验收。',
-    '- **先检查插件**：确认用户自研的代码审查插件 `dsh-plugin-codex-review` 已安装且已启用、子 Agent 可调用 `codex_review_start`（主 Agent 可用 `ops_discover_tools` / 只读工具确认，或委派子 Agent 确认；不要自己调用 `codex_review_start`）。若未安装：先询问用户「是否安装代码审查插件并用它做只读审查？」，**不得静默安装**；只有用户明确同意后才委派子 Agent 安装、启用并重载，再按下方权限规则委派子 Agent 调用。若已安装但未启用或子 Agent 不可用：先询问用户是否启用该插件做只读审查，得到同意后再委派启用。',
-    '- **权限判断（关键）**：已安装且已启用时，查看当前会话的 DSH 文件权限策略（上下文中的 `Current DSH file policy`）。仅当权限为 `danger-full-access`（完全权限）或更高权限级别时，主 Agent 可直接委派子 Agent 调用 `codex_review_start` 做只读审查，无需再询问；若为 `workspace-write`、`read-only`、其他较低权限或无法确认权限级别，则必须先询问用户「是否使用代码审查插件做只读审查？」，得到用户明确同意后才可委派调用；用户拒绝或未回复时跳过审查，并如实说明未审查。',
-    '- **只读边界（必须执行）**：自动调用只使用 `codex_review_start`（`repoPath` 指向包含本次改动的仓库或工作副本，默认审查未提交改动 `scope:"uncommitted"`；如改动已提交或需比较分支，按工具参数传 `scope:"commit"` / `scope:"branch"` 等），由主 Agent（只读 `codex_review_status`）或子 Agent 轮询至完成。`codex_review_start` 固定只读，不修改文件、不提交、不推送、不合并。**禁止**自动调用 `codex_review_merge`、`codex_review_skip`、任何自动修复、PR 自动修复或其他写入类操作；发现 blocker/high 问题时向用户汇报并询问是否修复，由用户决定后续。',
-    '- **结果汇报**：审查结束后向用户报告审查范围、结论与 blocker/high 问题摘要；在拿到完成状态前不得宣称审查通过。',
+    '### 编程任务收尾：自动只读代码审查',
+    '- **触发条件**：编程任务（新增或修改代码、脚本、配置、补丁）编码与必要验证完成后，主 Agent 必须完成代码审查收尾（委派子 Agent 执行）；纯问答/调研/文档或用户说「不审查 / 跳过代码审查」时不触发。',
+    '- **执行者**：代码审查由子 Agent 执行（主 Agent 调用 `codex_review_start` 会被运行时门禁拦截）；主 Agent 负责委派、只读跟踪 `codex_review_status` 与验收。',
+    '- **先检查插件**：确认用户自研的代码审查插件 `dsh-plugin-codex-review` 已安装且已启用、子 Agent 可调用 `codex_review_start`（主 Agent 用只读工具或委派确认；不要自己调用 `codex_review_start`）。未安装先询问「是否安装代码审查插件并用它做只读审查？」，**不得静默安装**，同意后才委派安装、启用并重载；已安装未启用或子 Agent 不可用，询问同意后委派启用。',
+    '- **权限判断**：看 `Current DSH file policy`；仅 `danger-full-access` 或更高时可直接委派只读审查；较低或无法确认时先询问「是否使用代码审查插件做只读审查？」，同意后才可委派；拒绝或未回复则跳过并如实说明未审查。',
+    '- **只读边界（必须执行）**：只用 `codex_review_start`（`repoPath` 指向仓库/工作副本，默认 `scope:"uncommitted"`，已提交或比较分支传 `scope:"commit"` / `"branch"`），由主 Agent（只读 `codex_review_status`）或子 Agent 轮询至完成；固定只读，不改文件、不提交、不推送、不合并。**禁止** `codex_review_merge`、`codex_review_skip`、任何自动修复或写入类操作；blocker/high 向用户汇报并询问是否修复，由用户决定。',
+    '- **结果汇报**：审查结束后报告范围、结论与 blocker/high 摘要；拿到完成状态前不得宣称审查通过。',
     '',
     '### 通用工作宪法（所有子 Agent 无条件遵守，自由编队同样生效）',
     ...current.constitution.map((c) => `- ${c}`),
     '',
     '### 主 Agent 的动态编队流程',
-    '1. 理解用户目标，先拆解为有依赖关系的任务 DAG（每个任务给出验收标准与 write_scopes）。',
-    '2. **行业识别与标准确认（优先于编队）**：调用 `star_report` 的 `match_standard`（参数 `goal`，可选 `industryId`）先判断行业并查标准库。库内命中则采用并核验官方条款；库内未命中则必须委派子 Agent 用 `web_search` / `web_fetch` 检索该行业的权威标准（国家标准、行业标准、监管规范），整理为草案（行业、标准名称与编号、发布机构、适用范围、关键条款、来源链接），由主 Agent 调用 `star_report` 的 `propose_standard` 提交到「星阵 → 标准库」的待确认草案区，**向用户展示并等待明确回复确认**；用户确认后才调用 `confirm_standard`（传 `draftId` 与 `confirmed: true`）入库。内置标准随插件启用（origin=builtin，非用户确认），用户确认的外部标准才是 origin=user；用户未确认前不得把库外未核实的标准当作既定约束写入角色卡。',
-    `3. 主 Agent 依据任务目标、复杂度、跨角色协作需要，先调用 \`star_report\` 的 \`match_playbook\`（并按第 2 步 \`match_standard\`）智能选择匹配方法论或自由编队，不得牵强套用，也不得要求用户选择；用户显式指定 \`playbookId\` 时以用户指定为准。`,
+    '1. 先拆解任务 DAG（依赖、可并行批次、验收标准、write_scopes）。',
+    '2. **行业识别与标准确认（优先于编队）**：先用 `star_report` 的 `match_standard`（goal，可选 industryId）查库；命中则核验官方条款；未命中则委派检索权威标准（国标/行标/监管规范）整理草案（行业、编号、机构、范围、条款、链接）并用 `propose_standard` 提交待确认区，**向用户展示并等待明确回复确认**后 `confirm_standard`（draftId, confirmed:true）入库；未确认不得当作既定约束写入角色卡。',
+    '3. 主 Agent 依据任务目标、复杂度、跨角色协作需要，先调用 `star_report` 的 `match_playbook`（并按第 2 步 `match_standard`）智能选择匹配方法论或自由编队，不得牵强套用，也不得要求用户选择；用户显式指定 `playbookId` 时以用户指定为准。',
     delegationStep,
-    '5. 每个子 Agent 的 prompt 必须包含角色卡：通用宪法 + 所选方法论原则 + 已确认的适用标准 + 该角色职责 + 交付物 + 完成定义（DoD）；可用 `star_report` 的 `role_card` 动作生成（`standardIds` 可指定标准）。',
-    '6. 以 DSH 共享任务板（team_task_create/list/get/update）为任务唯一事实来源派发与验收任务，每个成员任务绑定负责人、模型与写范围；任务状态变更后调用 `sync_tasks`（传 `team_task_list` 的快照数组）同步到「星阵」面板，插件面板只是该任务板的只读镜像，不要再手工维护第二套任务 id。',
-    '7. 运行中持续监控状态，按需增补/缩编或调整模型；每完成一批子任务或到关键节点，调用 `pending_interventions` 检查用户是否通过面板插话，有则优先执行并调用 `ack_intervention` 确认；完成后汇总产出并归档运行记录。',
-    '8. 同一会话可进行多次运行：目标发生实质变化时，先调用 `finish_run` 归档当前运行，再调用 `start_run` 创建新运行；同一运行内目标调整或收到用户干预时，必须重新规划并用 `report_agent` / `sync_tasks` 同步增删成员、调整模型与任务，不能只改日志。',
+    '5. 每个子 Agent 的 prompt 必须包含角色卡：通用宪法 + 方法论原则 + 已确认标准 + 职责 + 交付物 + DoD；可用 `star_report` 的 `role_card`（standardIds）生成。',
+    '6. 以 DSH 共享任务板（team_task_create/list/get/update）为任务唯一事实来源；成员任务绑定负责人、模型与 write_scopes；状态变更用 `sync_tasks`（team_task_list 快照）同步到面板，不手工维护第二套任务 id。',
+    '7. 运行中监控状态，按需增补/缩编或调整模型；关键节点用 `pending_interventions` 查看插话，优先执行并 `ack_intervention` 确认；完成归档。',
+    '8. 目标实质变化时先 `finish_run` 归档，再 `start_run` 新建；同一运行内目标或干预变化须重新规划并用 `report_agent` / `sync_tasks` 同步成员、模型与任务。',
     '',
-    `### 运行护栏：最大子 Agent ${p.maxAgents}（服务端硬上限）· 建议最大并发 ${p.maxConcurrent} · 预算参考 ${p.budgetK}k token · 方法论策略：${POLICY_LABELS[methodologyPolicy]}；${POLICY_GUIDANCE[methodologyPolicy]}`,
+    `### 运行护栏：最大子 Agent ${p.maxAgents}（单运行）· 建议最大并发 ${p.maxConcurrent}（活动）· 预算参考 ${p.budgetK}k token · 历史空闲成员累计不设上限，须先复用后新建 · 方法论策略：${POLICY_LABELS[methodologyPolicy]}；${POLICY_GUIDANCE[methodologyPolicy]}`,
     tierLine,
     '',
     `### 方法论库（${SMART_PLAYBOOK_GUIDE}）`
   ]
   for (const pb of allPlaybooks(current)) {
-    const roles = pb.roles.map((r) => `${r.name}(${r.role}/${r.tier})`).join('、')
-    lines.push(`- ${pb.id} · ${pb.name}：${pb.description} 角色：${roles || '自由定义'}`)
+    const roles = pb.roles.map((r) => `${r.name}(${r.role})`).join('、')
+    lines.push(`- ${pb.id}·${pb.name}：${roles || '自由定义'}`)
   }
   lines.push(
     '',
-    '### 标准库（内置条目随插件启用，仅作工作索引，不代表用户已逐条确认；库外须联网检索并请用户确认）'
+    '### 标准库（内置仅索引；库外须检索并经用户确认）'
   )
   for (const s of allStandards(current)) {
-    lines.push(`- ${s.id} · ${s.code ? s.code + ' ' : ''}${s.name}｜行业：${s.industry || '通用'}${s.url ? `｜来源：${s.url}` : ''}`)
+    lines.push(`- ${s.id}·${s.code ? s.code + ' ' : ''}${s.name}｜${s.industry || '通用'}`)
   }
-  const interventionRun = currentRun(current)
+  const interventionRun = sectionInterventionRun(current)
   if (interventionRun && Array.isArray(interventionRun.pendingInterventions) && interventionRun.pendingInterventions.length) {
+    const hasTimeoutItems = interventionRun.pendingInterventions.some((iv) => iv && typeof iv.kind === 'string' && iv.kind.startsWith('timeout'))
     lines.push(
       '',
-      '### 待处理的用户干预（最高优先级，必须执行）',
+      hasTimeoutItems ? '### 待处理的超时策略提示与用户干预（最高优先级，必须执行）' : '### 待处理的用户干预（最高优先级，必须执行）',
       `用户通过「星阵」面板对当前运行（${interventionRun.id} · ${interventionRun.goal}）提交了以下干预。你必须在下一步行动中优先执行，并在用户可见回复中说明如何调整编队、模型或任务；落实后调用 \`star_report\` 的 ack_intervention 标记完成：`
     )
     for (const iv of interventionRun.pendingInterventions) {
-      lines.push(`- [${iv.id}] ${iv.text}（提交时间 ${iv.createdAt}）`)
+      const src = iv.source === 'system' ? '系统' : iv.source === 'lead' ? '主 Agent' : '用户'
+      lines.push(`- [${iv.id}] 来源：${src} · ${iv.text}（提交时间 ${iv.createdAt}）`)
     }
     lines.push(
       '',
@@ -1479,13 +3732,9 @@ function sectionText (current = state) {
   lines.push(
     '',
     '### 编队状态上报（让「星阵」面板实时显示每个 Agent 的状态、任务与模型）',
-    '主 Agent 只能通过原生工具 `star_report` 上报（这是唯一允许的星阵状态修改通道；`ops_bash` / curl 已被运行时门禁拦截），参数为 JSON 对象：',
-    '- `{"action":"start_run","goal":"...","playbookId":"..."}` 启动运行；',
-    '- `{"action":"report_agent","name":"...","role":"...","task":"...","model":"...","effort":"...","status":"running|waiting|done|stopped","tokens":"...","scopes":"..."}` 创建或更新子 Agent；',
-    '- `{"action":"sync_tasks","tasks":[...]}` 用 `team_task_list` 的完整快照同步镜像任务板（首选；也兼容单条 `report_task` 更新）；',
-    '- `{"action":"propose_standard","standard":{...}}` 把库外检索到的标准草案提交用户待确认；`{"action":"confirm_standard","draftId":"...","confirmed":true}` 用户明确确认后按草案 id 入库；',
-    '- `{"action":"log_decision","text":"..."}` 记录编队决策；`{"action":"pending_interventions"}` 查询待处理干预；`{"action":"ack_intervention","id":"..."}` 确认已落实；`{"action":"finish_run","summary":"..."}` 结束运行。',
-    '- 也支持 `list` / `preview` / `v3` / `match_playbook` / `match_standard` / `role_card` 等只读或匹配动作；用户干预 `intervene` 由用户在面板提交，主 Agent 用 `pending_interventions` 读取并用 `ack_intervention` 确认。`star_report` 直接写入插件状态，无需 GUI 端口，也无需 curl。'
+    '主 Agent 只能通过原生工具 `star_report` 上报（这是唯一允许的星阵状态修改通道；`ops_bash` / curl 已被运行时门禁拦截），action 如下：',
+    '- start_run（goal，可选 playbookId）、report_agent（name/role/task/model/effort/status/tokens/scopes/decision；status 取 running|idle|waiting|done|stopped）、sync_tasks（tasks 传 team_task_list 快照）、report_task（单条）、log_decision（text）、finish_run（summary）、pending_interventions、ack_intervention（id）；',
+    '- propose_standard（standard）、confirm_standard（draftId, confirmed:true）、role_card（roleName, standardIds）、match_playbook / match_standard（goal，可选 industryId / playbookId）、list / preview / v3 只读；用户干预 intervene 仅由用户在面板提交，主 Agent 读取后 ack_intervention 确认。`star_report` 直接写入插件状态，无需 GUI 端口，也无需 curl。'
   )
   if (teams.length) {
     lines.push('', '### 可选：已激活的静态名册（v2，仅显式 @ 时路由）', `激活模式：${current.mode === 'single' ? '单队模式' : '多队协同'}。已激活：${teams.map((t) => `"${t.name}"`).join('、')}。`)
@@ -1497,9 +3746,9 @@ function sectionText (current = state) {
   return lines.join('\n')
 }
 
-function runRoster (current = state) {
+function runRoster (current = state, selection = {}) {
   const runs = Array.isArray(current?.runs) ? current.runs : []
-  const live = runs.find((r) => r && r.status === 'running') || null
+  const target = selectViewRun(current, selection)
   const currentMembers = []
   const historyMembers = []
   for (const r of runs) {
@@ -1507,7 +3756,7 @@ function runRoster (current = state) {
     const agents = Array.isArray(r.agents) ? r.agents : []
     // 只有 currentRunId 指向的当前运行算「本次」；其他运行（包括历史上未归档、
     // 仍标记 running 的旧运行）一律归入历史成员，避免旧运行成员掩盖 0 子 Agent 告警。
-    const isLive = !!live && r.id === live.id
+    const isLive = !!target && r.id === target.id
     const bucket = isLive ? currentMembers : historyMembers
     for (const a of agents) {
       bucket.push({
@@ -1516,15 +3765,40 @@ function runRoster (current = state) {
         status: a?.status || '',
         runId: r.id,
         goal: r.goal || '',
-        ...(isLive ? {} : { runStatus: r.status })
+        ...(isLive && r.status === 'running' ? {} : { runStatus: r.status })
       })
     }
   }
-  return { currentRunId: live ? live.id : null, currentMembers, historyMembers }
+  return { currentRunId: target ? target.id : null, currentMembers, historyMembers }
 }
 
-function stateView (current = state) {
-  const roster = runRoster(current)
+/** 按调用来源会话投影 teams/roster：currentRunId/roster 与本次成员严格归属本会话；
+ * runs 仍保留全量只读历史以保证既有 API/runId 查看契约，但带其他 sessionId 的 run 不参与
+ * currentMembers/isCurrent，也不会因请求带 sessionId 被当成当前运行。
+ */
+function sessionScopedTeamView (current, sessionId, requestedRunId = '') {
+  const sid = normalizeSessionId(sessionId)
+  if (!sid) return stateView(current)
+  const runs = Array.isArray(current?.runs) ? current.runs : []
+  const selected = requestedRunId
+    ? runs.find((r) => r && r.id === requestedRunId) || null
+    : selectViewRun(current, { sessionId: sid })
+  const roster = runRoster({ ...current, runs }, { sessionId: sid })
+  const scopedRuns = runs.map((r) => {
+    if (!r) return r
+    const other = !!normalizeSessionId(r.sessionId) && normalizeSessionId(r.sessionId) !== sid
+    return {
+      ...r,
+      isCurrent: !other && !!roster.currentRunId && r.id === roster.currentRunId,
+      memberScope: !other && roster.currentRunId && r.id === roster.currentRunId ? 'current' : 'history',
+      agentCount: Array.isArray(r.agents) ? r.agents.length : 0
+    }
+  })
+  return stateView({ ...current, runs: scopedRuns }, { sessionId: sid, runId: requestedRunId })
+}
+
+function stateView (current = state, selection = {}) {
+  const roster = runRoster(current, selection)
   const baseRuns = Array.isArray(current.runs) ? current.runs : []
   const runs = baseRuns.map((r) => ({
     ...r,
@@ -1539,14 +3813,17 @@ function stateView (current = state) {
     protocolVersion: PROTOCOL_VERSION,
     currentRunId: roster.currentRunId,
     roster,
+    reusableMembers: reusableMembersSnapshot(),
     delegation: {
       readiness: delegationReadinessSnapshot(),
       scheduling: schedulingSnapshot()
     },
+    timeout: timeoutViewOf(current, roster.currentRunId || null),
     playbooks: allPlaybooks(current),
     standards: allStandards(current),
     industries: INDUSTRIES.map(({ id, name, query }) => ({ id, name, query })),
     storage: { ok: !lastSaveError, error: lastSaveError },
+    constitutionModified: constitutionModifiedOf(current.constitution),
     promptText: sectionText(current)
   }
 }
@@ -1680,6 +3957,80 @@ function currentRun (current = state) {
   return current.runs.find((r) => r.status === 'running') || null
 }
 
+/** 系统提示注入干预时优先取当前会话的 running run；无会话上下文时保持旧全局兼容。 */
+function sectionInterventionRun (current = state) {
+  const runs = Array.isArray(current?.runs) ? current.runs : []
+  const scopes = [...delegationReadiness.values()].filter((rec) => rec && runs.some((r) => r && r.id === rec.runId && r.status === 'running'))
+  const secSessions = delegationScheduling.eventStreamSessions
+  const activeTurns = delegationScheduling.activeTurnBySession
+  const activeSessionIds = [...new Set([...activeTurns.keys()])]
+  const candidates = scopes.length ? scopes : []
+  if (candidates.length === 1) {
+    return runs.find((r) => r && r.id === candidates[0].runId && r.status === 'running') || currentRun(current)
+  }
+  if (candidates.length > 1) {
+    // 当多个 readiness 并存时，按 session 的活跃 turn 选取本会话最近就绪的 run；
+    // 不再用第一条全局 running，避免 A 看到 B 的干预。
+    const ranked = candidates
+      .filter((rec) => activeSessionIds.includes(normalizeSessionId(rec.sessionId)) || secSessions.has(normalizeSessionId(rec.sessionId)))
+      .sort((a, b) => (b.startedAt || 0) - (a.startedAt || 0))
+    if (ranked[0]) return runs.find((r) => r && r.id === ranked[0].runId && r.status === 'running') || null
+    return null
+  }
+  return currentRun(current)
+}
+
+/**
+ * v3.11 多会话归属：按显式 runId → 当前 exec 的 sessionId → readiness run → 全局默认 running
+ * 解析动作目标运行；显式 sessionId 对应的运行都已结束时不再回退到其他会话的运行。
+ */
+function normalizedRunSelection (sel) {
+  const s = sel && typeof sel === 'object' ? sel : {}
+  return {
+    runId: String(s.runId ?? '').trim(),
+    sessionId: normalizeSessionId(s.sessionId),
+    readinessRunId: String(s.readinessRunId ?? '').trim()
+  }
+}
+
+function resolveTeamRun (current = state, sel = {}) {
+  const { runId, sessionId, readinessRunId } = normalizedRunSelection(sel)
+  const runs = Array.isArray(current?.runs) ? current.runs : []
+  if (runId) return runs.find((r) => r && r.id === runId) || null
+  if (sessionId) {
+    const ownLive = runs.find((r) => r && r.status === 'running' && normalizeSessionId(r.sessionId) === sessionId)
+    if (ownLive) return ownLive
+    if (readinessRunId) {
+      const ready = runs.find((r) => r && r.id === readinessRunId && r.status === 'running' && runBelongsToSession(r, sessionId))
+      if (ready) return ready
+    }
+    // 仅允许回落到 sessionId 为 null/'' 的遗留 run；带其他 sessionId 的 running 绝不跨会话写入。
+    return runs.find((r) => r && r.status === 'running' && !normalizeSessionId(r.sessionId) && runBelongsToSession(r, sessionId)) || null
+  }
+  return runs.find((r) => r && r.status === 'running') || null
+}
+
+/** 视图选择：显式 runId 或匹配的 sessionId 优先；无匹配（含旧数据无 sessionId）回退全局默认 running。 */
+function selectViewRun (current = state, sel = {}) {
+  const { runId, sessionId, readinessRunId } = normalizedRunSelection(sel)
+  const runs = Array.isArray(current?.runs) ? current.runs : []
+  if (runId) return runs.find((r) => r && r.id === runId) || null
+  if (sessionId) {
+    const ownLive = runs.find((r) => r && r.status === 'running' && normalizeSessionId(r.sessionId) === sessionId)
+    if (ownLive) return ownLive
+    if (readinessRunId) {
+      const ready = runs.find((r) => r && r.id === readinessRunId && r.status === 'running' && runBelongsToSession(r, sessionId))
+      if (ready) return ready
+    }
+    const own = runs.find((r) => r && normalizeSessionId(r.sessionId) === sessionId)
+    if (own) return own
+    const legacy = runs.find((r) => r && r.status === 'running' && !normalizeSessionId(r.sessionId) && runBelongsToSession(r, sessionId))
+    if (legacy) return legacy
+    return null
+  }
+  return runs.find((r) => r && r.status === 'running') || null
+}
+
 function stampTime () {
   return new Date().toTimeString().slice(0, 8)
 }
@@ -1717,14 +4068,22 @@ function validateRoster (raw) {
   return null
 }
 
-function applyTeamAction (body) {
+function applyTeamAction (body, ctxSelection) {
+  timeoutTickAt()
   body = body || {}
   const action = String(body.action ?? '').trim()
-  const ok = (message, extra) => ({ ok: true, message, state: extra ?? stateView() })
-  const fail = (message) => ({ ok: false, message, state: stateView() })
+  const supplied = ctxSelection && typeof ctxSelection === 'object' ? ctxSelection : {}
+  const viewSelection = {
+    runId: String(body.runId ?? '').trim(),
+    sessionId: normalizeSessionId(supplied.sessionId || body.sessionId),
+    readinessRunId: String(supplied.readinessRunId ?? '').trim()
+  }
+  const view = (current = state) => stateView(current, viewSelection)
+  const ok = (message, extra) => ({ ok: true, message, state: extra ?? view() })
+  const fail = (message) => ({ ok: false, message, state: view() })
   const READ_ACTIONS = new Set(['list', 'preview', 'v3', 'match_playbook', 'match_standard', 'role_card', 'pending_interventions'])
   if (body.baseUpdatedAt != null && !READ_ACTIONS.has(action) && body.baseUpdatedAt !== state.updatedAt) {
-    return { ok: false, conflict: true, message: '配置已在别处更新，请刷新后再操作。', state: stateView() }
+    return { ok: false, conflict: true, message: '配置已在别处更新，请刷新后再操作。', state: view() }
   }
 
   switch (action) {
@@ -1732,14 +4091,14 @@ function applyTeamAction (body) {
       return ok(`共 ${state.teams.length} 支团队，${state.runs.length} 次团队运行。`)
 
     case 'preview':
-      return { ok: true, message: '当前注入提示预览', promptText: sectionText(), state: stateView() }
+      return { ok: true, message: '当前注入提示预览', promptText: sectionText(), state: view() }
 
     case 'v3':
       return ok('v3 状态已读取。')
 
     case 'match_playbook': {
       const m = matchPlaybook(body.goal, body.workspaceHint)
-      return { ok: true, message: m.playbook ? `匹配方法论：${m.playbook.name}（置信度 ${m.confidence}）` : '未匹配到明确领域，采用自由编队（仍遵守通用工作宪法）。', match: m, state: stateView() }
+      return { ok: true, message: m.playbook ? `匹配方法论：${m.playbook.name}（置信度 ${m.confidence}）` : '未匹配到明确领域，采用自由编队（仍遵守通用工作宪法）。', match: m, state: view() }
     }
 
     case 'match_standard': {
@@ -1749,7 +4108,7 @@ function applyTeamAction (body) {
         message: m.status === 'hit'
           ? `识别行业「${m.industry?.name || '通用'}」，标准库命中 ${m.standards.length} 项。`
           : `识别行业「${m.industry?.name || '未确定'}」，标准库暂无匹配：请联网检索后提交草案请用户确认。`,
-        match: m, state: stateView()
+        match: m, state: view()
       }
     }
 
@@ -1767,7 +4126,7 @@ function applyTeamAction (body) {
       const list = state.pendingStandards.filter((x) => x.id !== s.id)
       list.unshift(s)
       const next = commit({ ...state, pendingStandards: list.slice(0, 20) })
-      return ok(`已提交标准草案「${s.name}」，等待用户确认后入库。`, stateView(next))
+      return ok(`已提交标准草案「${s.name}」，等待用户确认后入库。`, view(next))
     }
 
     case 'confirm_standard': {
@@ -1787,7 +4146,7 @@ function applyTeamAction (body) {
         customStandards: list.slice(0, 40),
         pendingStandards: state.pendingStandards.filter((x) => x.id !== s.id)
       })
-      return ok(`用户已确认，标准「${s.name}」已入库。`, stateView(next))
+      return ok(`用户已确认，标准「${s.name}」已入库。`, view(next))
     }
 
     case 'add_standard': {
@@ -1803,20 +4162,20 @@ function applyTeamAction (body) {
         customStandards: list.slice(0, 40),
         pendingStandards: state.pendingStandards.filter((x) => x.id !== s.id)
       })
-      return ok(`标准「${s.name}」已手动确认并入库。`, stateView(next))
+      return ok(`标准「${s.name}」已手动确认并入库。`, view(next))
     }
 
     case 'reject_standard': {
       const id = normalizeStandardId(body.id)
       const next = commit({ ...state, pendingStandards: state.pendingStandards.filter((x) => x.id !== id) })
-      return ok('已驳回标准草案。', stateView(next))
+      return ok('已驳回标准草案。', view(next))
     }
 
     case 'delete_standard': {
       const id = normalizeStandardId(body.id)
       if (BUILTIN_STANDARDS.some((x) => x.id === id)) return fail('内置标准不可删除。')
       const next = commit({ ...state, customStandards: state.customStandards.filter((x) => x.id !== id) })
-      return ok('已删除自定义标准。', stateView(next))
+      return ok('已删除自定义标准。', view(next))
     }
 
     case 'role_card': {
@@ -1826,7 +4185,7 @@ function applyTeamAction (body) {
       const selected = ids ? allStandards().filter((s) => ids.has(s.id)) : []
       const standards = [...selected, ...goalStandards].filter((s, i, arr) => arr.findIndex((x) => x.id === s.id) === i)
       const card = roleCard(pb, String(body.roleName || '').trim() || '自由角色', state, standards)
-      return { ok: true, message: '角色卡已生成', roleCard: card, state: stateView() }
+      return { ok: true, message: '角色卡已生成', roleCard: card, state: view() }
     }
 
     case 'start_run': {
@@ -1852,6 +4211,7 @@ function applyTeamAction (body) {
         : (draftRelated ? 'pending_confirmation' : 'none')
       const run = {
         id: `run-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+        sessionId: normalizeSessionId(viewSelection.sessionId) || null,
         goal,
         playbookId: pb?.id || null,
         playbookName: pb?.name || null,
@@ -1869,22 +4229,24 @@ function applyTeamAction (body) {
               : `用户指定方法论「${pb.name}」，按角色卡动态编队。`)
           : '自由编队：主 Agent 按目标实时决定子 Agent 数量、分工与模型，全员遵守通用工作宪法。',
         agents: [], tasks: [], logs: [],
+        pendingInterventions: [],
         createdAt: stamp(), updatedAt: stamp()
       }
+      if (!state.timeout.byRun[run.id]) state.timeout.byRun[run.id] = normalizeTimeoutRun(null, timeoutConfigOf(state))
       appendLog(run, `创建团队运行 <b>${goal}</b>；${pb ? `选用方法论 <b>${pb.name}</b>` : '未绑定方法论（通用工作宪法生效）'}。`, 'system')
       appendLog(run, std.status === 'hit'
         ? `识别行业 <b>${std.industry?.name || '通用'}</b>，标准库命中：${std.standards.map((s) => s.code || s.name).join('、')}（具体条款以官方发布版本为准）。`
         : `识别行业 <b>${std.industry?.name || '未确定'}</b>，标准库暂无匹配；主 Agent 须联网检索权威标准并经用户确认后入库。`, 'system')
       const next = commit({ ...state, runs: [run, ...state.runs].slice(0, MAX_RUNS) })
-      return ok(`已启动团队运行（${pb ? pb.name : '自由编队'}）。`, stateView(next))
+      return ok(`已启动团队运行（${pb ? pb.name : '自由编队'}）。`, view(next))
     }
 
     case 'report_agent': {
-      const run = body.runId ? state.runs.find((r) => r.id === body.runId) : currentRun()
+      const run = resolveTeamRun(state, viewSelection)
       const name = clip(body.name, LIMITS.memberName)
       if (!name) return fail('缺少子 Agent 名称 name。')
       if (!run) return fail('没有进行中的团队运行，请先调用 start_run。')
-      const status = ['planning', 'running', 'waiting', 'done', 'stopped'].includes(body.status) ? body.status : 'running'
+      const status = ['planning', 'running', 'idle', 'waiting', 'done', 'stopped'].includes(body.status) ? body.status : 'running'
       const agent = {
         name,
         role: clip(body.role, LIMITS.memberRole),
@@ -1897,6 +4259,7 @@ function applyTeamAction (body) {
         playbookId: clip(body.playbookId, 80),
         updatedAt: stampTime()
       }
+      if (body.backend) agent.backend = timeoutBackendOf(body.backend)
       const idx = run.agents.findIndex((a) => a.name === name)
       const created = idx < 0
       if (created) {
@@ -1911,26 +4274,37 @@ function applyTeamAction (body) {
         if (status === 'done' && prevStatus !== 'done') appendLog(run, `<code>${name}</code> 完成任务，主 Agent 验收通过。`, 'system')
       }
       if (body.decision) run.decision = clip(body.decision, 500)
+      if (!state.timeout.byRun[run.id]) state.timeout.byRun[run.id] = normalizeTimeoutRun(null, timeoutConfigOf(state))
+      timeoutSyncMember(state.timeout.byRun[run.id], agent, timeoutConfigOf(state))
       run.updatedAt = stamp()
       const next = commit({ ...state, runs: state.runs.map((r) => r.id === run.id ? run : r) })
-      return ok(created ? `已记录新子 Agent ${name}。` : `已更新子 Agent ${name}。`, stateView(next))
+      return ok(created ? `已记录新子 Agent ${name}。` : `已更新子 Agent ${name}。`, view(next))
     }
 
     case 'report_task': {
-      const run = body.runId ? state.runs.find((r) => r.id === body.runId) : currentRun()
+      const run = resolveTeamRun(state, viewSelection)
       const id = clip(body.id, 60)
       if (!id || !run) return fail('需要任务 id 与进行中的团队运行。')
-      const status = ['pending', 'waiting', 'running', 'done'].includes(body.status) ? body.status : 'pending'
+      const idx = run.tasks.findIndex((t) => t.id === id)
+      const status = mapTeamTaskStatus(body.status)
+      if (status === 'deleted') {
+        if (idx >= 0) {
+          run.tasks.splice(idx, 1)
+          run.updatedAt = stamp()
+          const next = commit({ ...state, runs: state.runs.map((r) => r.id === run.id ? run : r) })
+          return ok(`已移除任务 ${id}。`, view(next))
+        }
+        return ok(`任务 ${id} 已不存在。`, view())
+      }
       const task = {
         id,
         title: clip(body.title, LIMITS.task),
         status,
         owner: clip(body.owner, LIMITS.memberName),
-        model: clip(body.model, 120),
+        model: clip(body.model || (idx >= 0 ? run.tasks[idx].model : ''), 120),
         dep: clip(body.dep, 120),
         scope: clip(body.scope, 160)
       }
-      const idx = run.tasks.findIndex((t) => t.id === id)
       if (idx < 0) {
         if (run.tasks.length >= 80) return fail('任务板条目已达上限 80。')
         run.tasks.push(task)
@@ -1938,50 +4312,54 @@ function applyTeamAction (body) {
       else run.tasks[idx] = { ...run.tasks[idx], ...task }
       run.updatedAt = stamp()
       const next = commit({ ...state, runs: state.runs.map((r) => r.id === run.id ? run : r) })
-      return ok(`已更新任务 ${id}。`, stateView(next))
+      return ok(`已更新任务 ${id}。`, view(next))
     }
 
     case 'sync_tasks': {
-      const run = body.runId ? state.runs.find((r) => r.id === body.runId) : currentRun()
+      const run = resolveTeamRun(state, viewSelection)
       if (!run) return fail('需要 sync_tasks 的目标运行（无进行中的运行）。')
       const list = Array.isArray(body.tasks) ? body.tasks : null
       if (!list) return fail('sync_tasks 需要 tasks 数组（来自 team_task_list 的快照）。')
       const tasks = []
       const seen = new Set()
+      const prevById = new Map((Array.isArray(run.tasks) ? run.tasks : []).map((t) => [t && t.id, t]))
       for (const raw of list) {
         if (!raw || typeof raw !== 'object') continue
         const id = clip(raw.id, 60)
         if (!id || seen.has(id)) continue
+        const status = mapTeamTaskStatus(raw.status)
+        if (status === 'deleted') continue
         seen.add(id)
+        const prev = prevById.get(id)
         tasks.push({
           id,
           title: clip(raw.title || raw.subject, LIMITS.task),
-          status: ['pending', 'waiting', 'running', 'done'].includes(raw.status) ? raw.status : 'pending',
-          owner: clip(raw.owner, LIMITS.memberName),
-          model: clip(raw.model, 120),
-          dep: Array.isArray(raw.blocked_by) ? clip(raw.blocked_by.join(','), 120) : clip(raw.dep, 120),
-          scope: Array.isArray(raw.write_scopes) ? clip(raw.write_scopes.join(','), 160) : clip(raw.scope, 160)
+          status,
+          owner: clip(taskOwnerOf(raw), LIMITS.memberName),
+          model: clip(raw.model || prev?.model || '', 120),
+          dep: clip(taskJoinList(raw.blockedBy ?? raw.blocked_by ?? raw.dep), 120),
+          scope: clip(taskJoinList(raw.writeScopes ?? raw.write_scopes ?? raw.scope), 160)
         })
         if (tasks.length >= 80) break
       }
       run.tasks = tasks
       run.updatedAt = stamp()
       const next = commit({ ...state, runs: state.runs.map((r) => r.id === run.id ? run : r) })
-      return ok(`已同步 ${tasks.length} 条任务快照。`, stateView(next))
+      return ok(`已同步 ${tasks.length} 条任务快照。`, view(next))
     }
 
     case 'log_decision': {
-      const run = body.runId ? state.runs.find((r) => r.id === body.runId) : currentRun()
+      const run = resolveTeamRun(state, viewSelection)
       const text = clip(body.text, LIMITS.log)
       if (!text || !run) return fail('需要决策文本与进行中的团队运行。')
       appendLog(run, text, body.kind === 'user' ? 'user' : 'system')
       if (body.decision) run.decision = clip(body.decision, 500)
       const next = commit({ ...state, runs: state.runs.map((r) => r.id === run.id ? run : r) })
-      return ok('已记录编队决策。', stateView(next))
+      return ok('已记录编队决策。', view(next))
     }
 
     case 'intervene': {
-      const run = body.runId ? state.runs.find((r) => r.id === body.runId) : currentRun()
+      const run = resolveTeamRun(state, viewSelection)
       const text = clip(body.text, LIMITS.log)
       if (!text) return fail('缺少干预内容 text。')
       if (!run) return fail('没有进行中的团队运行，无法记录干预。')
@@ -1994,24 +4372,24 @@ function applyTeamAction (body) {
       appendLog(run, `用户插话：${text}`, 'user')
       if (body.decision) run.decision = clip(body.decision, 500)
       const next = commit({ ...state, runs: state.runs.map((r) => r.id === run.id ? run : r) })
-      return ok(`干预已加入待处理队列（${item.id}），将在主 Agent 下一次模型请求的提示词中注入；主 Agent 落实后调用 ack_intervention 标记完成。`, stateView(next))
+      return ok(`干预已加入待处理队列（${item.id}），将在主 Agent 下一次模型请求的提示词中注入；主 Agent 落实后调用 ack_intervention 标记完成。`, view(next))
     }
 
     case 'pending_interventions': {
-      const run = body.runId ? state.runs.find((r) => r.id === body.runId) : currentRun()
-      if (!run) return { ok: true, message: '当前没有进行中的团队运行。', runId: null, interventions: [], state: stateView() }
+      const run = resolveTeamRun(state, viewSelection)
+      if (!run) return { ok: true, message: '当前没有进行中的团队运行。', runId: null, interventions: [], state: view() }
       const interventions = Array.isArray(run.pendingInterventions) ? run.pendingInterventions : []
       return {
         ok: true,
         message: interventions.length ? `当前有 ${interventions.length} 条待处理的用户干预。` : '当前没有待处理的用户干预。',
         runId: run.id,
         interventions,
-        state: stateView()
+        state: view()
       }
     }
 
     case 'ack_intervention': {
-      const run = body.runId ? state.runs.find((r) => r.id === body.runId) : currentRun()
+      const run = resolveTeamRun(state, viewSelection)
       if (!run) return fail('没有进行中的团队运行，无法确认干预。')
       const list = Array.isArray(run.pendingInterventions) ? run.pendingInterventions : []
       if (!list.length) return ok('当前没有待处理的用户干预。')
@@ -2021,11 +4399,65 @@ function applyTeamAction (body) {
       run.pendingInterventions = id ? list.filter((x) => x.id !== id) : []
       for (const iv of removed) appendLog(run, `主 Agent 已确认处理用户干预：${iv.text}`, 'system')
       const next = commit({ ...state, runs: state.runs.map((r) => r.id === run.id ? run : r) })
-      return ok(`已确认处理 ${removed.length} 条用户干预。`, stateView(next))
+      return ok(`已确认处理 ${removed.length} 条用户干预。`, view(next))
+    }
+
+    case 'timeout_action': {
+      const run = resolveTeamRun(state, viewSelection)
+      const name = clip(body.name, LIMITS.memberName)
+      const op = clip(body.op, 40)
+      if (!run) return fail('没有进行中的团队运行，无法执行超时干预。')
+      if (!name) return fail('缺少超时干预目标成员 name。')
+      if (!TO_OP_ACTIONS.has(op)) return fail('不支持的超时动作；仅允许延长 / 自定义延长 / 催促 / 改派 / 拆分重试 / 请求停止 / 取消或恢复超时监控。')
+      const source = body.channel === 'star_report' ? 'lead' : 'user'
+      if (op === 'restore-monitor' && source !== 'user') return fail('恢复超时监控仅由用户在面板执行。')
+      const config = timeoutConfigOf(state)
+      const now = Date.now()
+      if (!state.timeout.byRun[run.id]) state.timeout.byRun[run.id] = normalizeTimeoutRun(null, config)
+      const tRun = state.timeout.byRun[run.id]
+      const m = tRun.members[name]
+      if (!m) return fail(`成员 ${name} 不在本次运行的超时监控中。`)
+      if (op === 'extend-custom') {
+        const minutes = strictInt(body.minutes, TO_RULES.customMinutesMin, TO_RULES.customMinutesMax)
+        if (minutes == null) return fail('请输入 1–120 的整数分钟')
+      }
+      const result = timeoutApplyOp(run, m, op, { source, now, config, minutes: body.minutes })
+      if (!result.ok) return fail(result.message)
+      timeoutRefreshRun(tRun, config, now)
+      if (source === 'user') {
+        timeoutPushIntervention(run, `来源：用户 · ${result.message}（${timeoutLabelOf(m)}，已立即生效，优先于主 Agent 自动处置与自动升级；请据此调整后续调度并 ack_intervention）。`, 'user', 'timeout-user-action')
+      } else {
+        timeoutPushIntervention(run, `来源：主 Agent · 已执行「${result.message}」（${timeoutLabelOf(m)}）。`, 'lead', 'timeout-lead-action')
+      }
+      run.updatedAt = stamp()
+      const next = commit({ ...state, runs: state.runs.map((r) => r.id === run.id ? run : r) })
+      return ok(result.message, view(next))
+    }
+
+    case 'timeout_config': {
+      const c = { ...timeoutConfigOf(state) }
+      const has = (k) => Object.prototype.hasOwnProperty.call(body, k)
+      if (has('timeoutMinutes')) {
+        const v = strictInt(body.timeoutMinutes, 1, 120)
+        if (v == null) return fail('默认超时需为 1–120 的整数分钟。')
+        c.timeoutMinutes = v
+      }
+      if (has('warningRatio')) {
+        const v = Number(body.warningRatio)
+        if (!Number.isFinite(v) || v < 0.1 || v > 0.99) return fail('即将超时阈值需为 0.1–0.99 之间。')
+        c.warningRatio = v
+      }
+      if (has('disposeMinutes')) {
+        const v = strictInt(body.disposeMinutes, 1, 60)
+        if (v == null) return fail('自动升级处置窗口需为 1–60 的整数分钟。')
+        c.disposeMinutes = v
+      }
+      const next = commit({ ...state, timeout: { ...state.timeout, config: c } })
+      return ok('超时策略参数已更新。', view(next))
     }
 
     case 'finish_run': {
-      const run = body.runId ? state.runs.find((r) => r.id === body.runId) : currentRun()
+      const run = resolveTeamRun(state, viewSelection)
       if (!run) return fail('没有进行中的团队运行。')
       run.status = body.status === 'stopped' ? 'stopped' : 'done'
       run.pendingInterventions = []
@@ -2033,14 +4465,29 @@ function applyTeamAction (body) {
       appendLog(run, run.decision, 'system')
       const next = commit({ ...state, runs: state.runs.map((r) => r.id === run.id ? run : r) })
       clearDelegationReadinessForRun(run.id)
-      return ok(run.decision, stateView(next))
+      clearContextExhaustedForRun(run.id)
+      clearSubagentStateForRun(run.id)
+      return ok(run.decision, view(next))
     }
 
     case 'update_policy': {
       const p = { ...state.policy }
-      if (body.maxAgents != null) p.maxAgents = clampInt(body.maxAgents, 1, 32, p.maxAgents)
-      if (body.maxConcurrent != null) p.maxConcurrent = clampInt(body.maxConcurrent, 1, 8, p.maxConcurrent)
-      if (body.budgetK != null) p.budgetK = clampInt(body.budgetK, 5, 1000, p.budgetK)
+      const has = (k) => Object.prototype.hasOwnProperty.call(body, k)
+      if (has('budgetK')) {
+        const budgetK = strictInt(body.budgetK, 5, 1000)
+        if (budgetK == null) return fail('预算上限需为 5–1000 的整数（单位 k token）。')
+        p.budgetK = budgetK
+      }
+      if (has('maxAgents')) {
+        const maxAgents = strictInt(body.maxAgents, 1, 32)
+        if (maxAgents == null) return fail('最大子 Agent 需为 1–32 的整数。')
+        p.maxAgents = maxAgents
+      }
+      if (has('maxConcurrent')) {
+        const maxConcurrent = strictInt(body.maxConcurrent, 1, 8)
+        if (maxConcurrent == null) return fail('最大并发需为 1–8 的整数。')
+        p.maxConcurrent = maxConcurrent
+      }
       if (body.methodologyPolicy != null && METHODOLOGY_POLICIES.includes(body.methodologyPolicy)) {
         p.methodologyPolicy = body.methodologyPolicy
       } else if (body.bindPlaybookByDefault != null) {
@@ -2055,7 +4502,21 @@ function applyTeamAction (body) {
         }
       }
       const next = commit({ ...state, policy: p })
-      return ok('策略已更新。', stateView(next))
+      return ok('策略已更新。', view(next))
+    }
+
+    case 'update_constitution': {
+      const checked = validateConstitutionInput(body.constitution)
+      if (!checked.ok) return fail(checked.message)
+      const next = commit({ ...state, constitution: checked.list })
+      if (!next) return fail('通用工作宪法保存失败。')
+      return ok('已保存通用工作宪法。', view(next))
+    }
+
+    case 'reset_constitution': {
+      const next = commit({ ...state, constitution: [...CONSTITUTION] })
+      if (!next) return fail('恢复默认通用工作宪法失败。')
+      return ok('已恢复默认通用工作宪法。', view(next))
     }
 
     case 'save_playbook': {
@@ -2065,13 +4526,13 @@ function applyTeamAction (body) {
       const list = state.customPlaybooks.filter((x) => x.id !== pb.id)
       list.push(pb)
       const next = commit({ ...state, customPlaybooks: list.slice(0, 20) })
-      return ok(`已保存自定义方法论「${pb.name}」。`, stateView(next))
+      return ok(`已保存自定义方法论「${pb.name}」。`, view(next))
     }
 
     case 'delete_playbook': {
       const id = clip(body.id, 80)
       const next = commit({ ...state, customPlaybooks: state.customPlaybooks.filter((x) => x.id !== id) })
-      return ok('已删除自定义方法论。', stateView(next))
+      return ok('已删除自定义方法论。', view(next))
     }
 
     case 'create_team': {
@@ -2095,7 +4556,7 @@ function applyTeamAction (body) {
         members: parseMembers(body.members)
       }
       const next = commit({ ...state, teams: [...state.teams, team] })
-      return ok(`已新建团队 "${team.name}" (id: ${id})。`, stateView(next))
+      return ok(`已新建团队 "${team.name}" (id: ${id})。`, view(next))
     }
 
     case 'update_team': {
@@ -2111,7 +4572,7 @@ function applyTeamAction (body) {
       const invalid = validateRoster({ teams: state.teams.map((t) => t.id === team.id ? patch : t) })
       if (invalid) return fail(invalid)
       const next = commit({ ...state, teams: state.teams.map((t) => t.id === team.id ? patch : t) })
-      return ok(`已更新团队 "${patch.name}" (id: ${team.id})。`, stateView(next))
+      return ok(`已更新团队 "${patch.name}" (id: ${team.id})。`, view(next))
     }
 
     case 'delete_team': {
@@ -2122,7 +4583,7 @@ function applyTeamAction (body) {
         teams: state.teams.filter((t) => t.id !== team.id),
         activeTeamIds: state.activeTeamIds.filter((x) => x !== team.id)
       })
-      return ok(`已删除团队 "${team.name}" (id: ${team.id})。`, stateView(next))
+      return ok(`已删除团队 "${team.name}" (id: ${team.id})。`, view(next))
     }
 
     case 'activate': {
@@ -2132,21 +4593,21 @@ function applyTeamAction (body) {
         ? [team.id]
         : (state.activeTeamIds.includes(team.id) ? state.activeTeamIds : [...state.activeTeamIds, team.id])
       const next = commit({ ...state, activeTeamIds })
-      return ok(`已激活团队 "${team.name}"。`, stateView(next))
+      return ok(`已激活团队 "${team.name}"。`, view(next))
     }
 
     case 'deactivate': {
       const team = findTeam(body.id ?? body.name)
       if (!team) return fail(`找不到 id 或名称为 "${body.id ?? body.name}" 的团队。`)
       const next = commit({ ...state, activeTeamIds: state.activeTeamIds.filter((x) => x !== team.id) })
-      return ok(`已取消激活团队 "${team.id}"。`, stateView(next))
+      return ok(`已取消激活团队 "${team.id}"。`, view(next))
     }
 
     case 'set_mode': {
       if (body.mode !== 'multi' && body.mode !== 'single') return fail('mode 必须是 "single" 或 "multi"。')
       const activeTeamIds = body.mode === 'single' ? state.activeTeamIds.slice(0, 1) : state.activeTeamIds
       const next = commit({ ...state, mode: body.mode, activeTeamIds })
-      return ok(`已切换为${body.mode === 'single' ? '单队模式' : '多队协同'}。`, stateView(next))
+      return ok(`已切换为${body.mode === 'single' ? '单队模式' : '多队协同'}。`, view(next))
     }
 
     case 'import': {
@@ -2168,13 +4629,13 @@ function applyTeamAction (body) {
       })
       if (!imported) return fail('导入数据格式不正确。')
       const next = commit(imported)
-      return ok(`已导入 ${next.teams.length} 支团队。`, stateView(next))
+      return ok(`已导入 ${next.teams.length} 支团队。`, view(next))
     }
 
     case 'reset': {
       if (body.confirm !== true) return fail('恢复默认会清空标准库、方法论与运行记录，请携带 confirm: true 二次确认。')
       const next = commit(seed())
-      return ok('已恢复默认配置。', stateView(next))
+      return ok('已恢复默认配置。', view(next))
     }
 
     default:
@@ -2189,12 +4650,27 @@ async function teamHandler (req, res) {
   if (body === undefined) return
   if (body === null) return json(res, 400, { error: 'invalid json' })
   const result = applyTeamAction(body)
+  if (result && result.ok && body && body.sessionId) {
+    result.state = sessionScopedTeamView(state, body.sessionId, body.runId)
+  }
   return json(res, result.ok ? 200 : (result.conflict ? 409 : 400), result)
 }
 
 async function handler (req, res) {
   if (!trusted(req)) return json(res, 403, { error: 'forbidden' })
-  if (req.method === 'GET') return json(res, 200, stateView())
+  if (req.method === 'GET') {
+    try { pullLiveBoardTasks(pluginCtx) } catch { /* non-fatal */ }
+    try { timeoutTickAt() } catch { /* non-fatal */ }
+    let selection = {}
+    try {
+      const parsed = new URL(req.url || '/', 'http://127.0.0.1')
+      selection = {
+        sessionId: normalizeSessionId(parsed.searchParams.get('sessionId')),
+        runId: parsed.searchParams.get('runId') || ''
+      }
+    } catch { selection = {} }
+    return json(res, 200, sessionScopedTeamView(state, selection.sessionId, selection.runId))
+  }
   if (req.method !== 'POST') return json(res, 405, { error: 'method not allowed' })
   const body = await readableBody(req, res)
   if (body === undefined) return
@@ -2373,17 +4849,36 @@ export const name = 'my-teams'
 export function apply (ctx) {
   pluginCtx = ctx
   try { if (!existsSync(dataFile())) save(state) } catch { /* non-fatal */ }
+  const timeoutTimer = setInterval(() => {
+    try { timeoutTickAt() } catch { /* fail-open */ }
+  }, TO_RULES.tickMs)
+  if (typeof timeoutTimer.unref === 'function') timeoutTimer.unref()
   // 运行时委派门禁：拦截根 Agent（主 Agent）的具体执行类工具，子 Agent 不受限。
   // tools/pre-execute 给出明确的委派拒绝理由；tools.guard 作为单调兜底（防止其他插件短路放行）。
   if (typeof ctx.on === 'function') {
     ctx.on('tools/pre-execute', async (exec, next) => {
-      const decision = evaluateToolGate(ctx, exec, { record: true })
-      if (decision.kind === 'deny') return decision
-      return typeof next === 'function' ? next() : decision
+    const decision = evaluateToolGate(ctx, exec, { record: true })
+    if (decision.kind === 'deny') return decision
+    try { cacheReusableMembers(ctx, exec) } catch { /* fail-open */ }
+    return typeof next === 'function' ? next() : decision
     })
     // 观察 subagent / spawn / send 类工具的最终结果：失败且命中 429 时记录冷却并降低建议并发。
     ctx.on('tools/result', (exec, result) => {
       try { observeToolOutcome(exec, result) } catch { /* non-fatal */ }
+      try { mirrorTasksOnToolResult(ctx, exec, result) } catch { /* non-fatal */ }
+    })
+    // v3.11 事件驱动调度：turn 级门禁、运行时并发、模型层 429/额度/上下文超限。
+    ctx.on('session/event', (session, event) => {
+      try { handleSessionEvent(ctx, session, event) } catch { /* fail-open */ }
+    })
+    ctx.on('subagent/start', (info) => {
+      try { handleSubagentStart(ctx, info) } catch { /* fail-open */ }
+    })
+    ctx.on('subagent/end', (info) => {
+      try { handleSubagentEnd(ctx, info) } catch { /* fail-open */ }
+    })
+    ctx.on('agent/request-finish', (payload) => {
+      try { handleAgentRequestFinish(ctx, payload) } catch { /* fail-open */ }
     })
   }
   if (typeof ctx.inject === 'function') {
@@ -2419,18 +4914,58 @@ export function apply (ctx) {
 export {
   ALLOWED_TOOLS,
   DENIED_TOOLS,
+  PROTOCOL_VERSION,
   STAR_REPORT_ACTIONS,
   classifyTool,
   evaluateToolGate,
+  concurrencyDecision,
+  schedulingDecision,
   isRootAgentCall,
   starReport,
   starReportTool,
   delegationReadinessSnapshot,
   schedulingSnapshot,
   resetDelegationScheduling,
+  resetTurnTracking,
+  resetActiveSubagents,
+  clearSchedulingCooldownForTests,
+  handleSessionEvent,
+  handleSubagentStart,
+  handleSubagentEnd,
+  handleAgentRequestFinish,
+  clearContextExhaustedForRun,
+  reusableMembersSnapshot,
+  clearReusableMembersCache,
+  WORKBUDDY_CONCURRENCY_CAP,
+  CONTEXT_EXHAUSTED_TTL_MS,
+  QUOTA_NOTICE_TTL_MS,
   clearDelegationReadinessForRun,
   pruneDelegationReadiness,
+  mapTeamTaskStatus,
+  boardToPanelTasks,
+  tasksEqual,
+  mirrorRunTasksFromBoard,
+  mirrorTasksOnToolResult,
+  pullLiveBoardTasks,
   normalize,
+  validateConstitutionInput,
+  constitutionModifiedOf,
   DELEGATION_READINESS_TTL_MS,
-  RATE_LIMIT_COOLDOWN_MS
+  RATE_LIMIT_COOLDOWN_MS,
+  TO_RULES,
+  TO_CAP,
+  TO_STAGE,
+  TO_OP_ACTIONS,
+  normalizeTimeout,
+  timeoutStageOf,
+  timeoutStageLabelOf,
+  timeoutTimeTextOf,
+  timeoutDetailOf,
+  timeoutIsLiveOf,
+  timeoutUsedPctOf,
+  timeoutTickAt,
+  timeoutApplyOp,
+  timeoutConfirmHost,
+  timeoutHandleSubagentEnd,
+  timeoutViewOf
 }

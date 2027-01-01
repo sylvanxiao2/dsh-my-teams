@@ -14,13 +14,41 @@ window.__ModuleLoader__.load({
     const ROUTE_MODELS = '/plugins/my-teams/models'
     const NS = 'my-teams'
 
+    /**
+     * 左侧菜单「星阵」徽章：图形与仓库 icon.svg 保持一致（viewBox 0 0 64 64、
+     * 深靛蓝→紫罗兰渐变圆角徽章 + 发光层 + 白色四芒主星 + 斜向椭圆轨道 + 两颗白色卫星星点）。
+     * 17-18px 尺寸下徽章/主星/轨道/星点经渲染确认清晰可辨。
+     * 唯一改动：渐变 id 加 xz-icon- 前缀，即使被内联到页面也不会与其它元素 id 冲突；
+     * 装饰性由 Icon 组件负责（alt="" + aria-hidden="true"），SVG 内不再重复 role/label。
+     */
     const ICON_SVG =
-      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" ' +
-      'stroke="#60708f" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">' +
-      '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/>' +
-      '<circle cx="9" cy="7" r="4"/>' +
-      '<path d="M22 21v-2a4 4 0 0 0-3-3.87"/>' +
-      '<path d="M16 3.13a4 4 0 0 1 0 7.75"/>' +
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">' +
+      '<defs>' +
+      '<linearGradient id="xz-icon-bg" x1="8" y1="4" x2="56" y2="60" gradientUnits="userSpaceOnUse">' +
+      '<stop offset="0" stop-color="#1e1b4b"/>' +
+      '<stop offset="0.52" stop-color="#4338ca"/>' +
+      '<stop offset="1" stop-color="#7c3aed"/>' +
+      '</linearGradient>' +
+      '<radialGradient id="xz-icon-glow" cx="32" cy="32" r="24" gradientUnits="userSpaceOnUse">' +
+      '<stop offset="0" stop-color="#c4b5fd" stop-opacity="0.55"/>' +
+      '<stop offset="0.6" stop-color="#8b5cf6" stop-opacity="0.16"/>' +
+      '<stop offset="1" stop-color="#8b5cf6" stop-opacity="0"/>' +
+      '</radialGradient>' +
+      '<linearGradient id="xz-icon-star" x1="32" y1="12" x2="32" y2="52" gradientUnits="userSpaceOnUse">' +
+      '<stop offset="0" stop-color="#ffffff"/>' +
+      '<stop offset="0.55" stop-color="#e0e7ff"/>' +
+      '<stop offset="1" stop-color="#a5b4fc"/>' +
+      '</linearGradient>' +
+      '</defs>' +
+      '<rect x="4" y="4" width="56" height="56" rx="14" fill="url(#xz-icon-bg)"/>' +
+      '<rect x="4" y="4" width="56" height="56" rx="14" fill="url(#xz-icon-glow)"/>' +
+      '<rect x="5" y="5" width="54" height="54" rx="13" fill="none" stroke="#ffffff" stroke-opacity="0.22" stroke-width="1.5"/>' +
+      '<ellipse cx="32" cy="32" rx="26.5" ry="13" transform="rotate(-32 32 32)" fill="none" stroke="#e0e7ff" stroke-width="1.75" stroke-opacity="0.34"/>' +
+      '<path d="M32 12.5 Q34.6 29.4 49.5 32 Q34.6 34.6 32 51.5 Q29.4 34.6 14.5 32 Q29.4 29.4 32 12.5 Z" fill="url(#xz-icon-star)"/>' +
+      '<g fill="#ffffff">' +
+      '<circle cx="50" cy="15" r="3.1"/>' +
+      '<circle cx="14" cy="49" r="3.1"/>' +
+      '</g>' +
       '</svg>'
     const ICON_URI = 'data:image/svg+xml,' + encodeURIComponent(ICON_SVG)
 
@@ -41,6 +69,175 @@ window.__ModuleLoader__.load({
       return d && d.bindPlaybookByDefault === true ? 'bind' : 'smart'
     }
 
+    /**
+     * 预算上限校验：必须为 5–1000 的整数（单位 k token）。
+     * 返回 '' 表示合法，否则返回弹窗内展示的错误文案（不静默回退旧值）。
+     */
+    function budgetErrorOf (value) {
+      const msg = '预算上限需为 5–1000 的整数（单位 k token，如 100 = 100k token = 100,000 token）。'
+      if (value === '' || value == null) return msg
+      const n = typeof value === 'number' ? value : Number(String(value).trim())
+      return Number.isInteger(n) && n >= 5 && n <= 1000 ? '' : msg
+    }
+
+    /** v3.12 超时策略：纯展示helper（文案与 prototype.html 一致，按真实时间追平倒计时）。 */
+    const TO3_DEFAULT = { timeoutMinutes: 15, warningRatio: 0.8, disposeMinutes: 2, customMinutesMin: 1, customMinutesMax: 120 }
+    const TO3_CONFIG_DEFAULT = { timeoutMinutes: 15, warningRatioPct: 80, disposeMinutes: 2 }
+    function to3Int (raw, min, max) {
+      const s = String(raw == null ? '' : raw).trim()
+      if (!/^\d+$/.test(s)) return null
+      const n = Number(s)
+      return Number.isSafeInteger(n) && n >= min && n <= max ? n : null
+    }
+    function to3DraftOf (config) {
+      const rawPct = Math.round((config && config.warningRatio != null ? config.warningRatio : TO3_CONFIG_DEFAULT.warningRatioPct / 100) * 100)
+      const pct = Number.isFinite(rawPct) ? Math.max(50, Math.min(95, rawPct)) : TO3_CONFIG_DEFAULT.warningRatioPct
+      return {
+        timeoutMinutes: String(config && config.timeoutMinutes != null ? config.timeoutMinutes : TO3_CONFIG_DEFAULT.timeoutMinutes),
+        warningRatio: String(pct),
+        disposeMinutes: String(config && config.disposeMinutes != null ? config.disposeMinutes : TO3_CONFIG_DEFAULT.disposeMinutes)
+      }
+    }
+    function to3ConfigErrorOf (d, t) {
+      if (to3Int(d.timeoutMinutes, 1, 120) == null) return t('timeout.invalidTimeoutMinutes')
+      if (to3Int(d.warningRatio, 50, 95) == null) return t('timeout.invalidWarningRatio')
+      if (to3Int(d.disposeMinutes, 1, 30) == null) return t('timeout.invalidDisposeMinutes')
+      return ''
+    }
+    const TO3_CAP = {
+      spawn:    { label: '本地 spawn',  short: '可强制停止',   detail: '本地 spawn 进程，可强制停止并确认退出', strong: true },
+      codex:    { label: 'Codex',       short: '仅能请求停止', detail: 'Codex 外部后端，仅能请求停止，无法确认进程终止', strong: false },
+      claude:   { label: 'Claude Code', short: '仅能请求停止', detail: 'Claude Code 外部后端，仅能请求停止，无法确认进程终止', strong: false },
+      external: { label: '外部后端',    short: '仅能请求停止', detail: '外部后端，仅能请求停止，无法确认进程终止', strong: false }
+    }
+    const TO3_STAGE = {
+      normal:     { label: '正常',       cls: 'normal',     pill: 'gray' },
+      warning:    { label: '即将超时',   cls: 'warning',    pill: 'amber' },
+      overdue:    { label: '已超时',     cls: 'overdue',    pill: 'red' },
+      requesting: { label: '请求停止中', cls: 'requesting', pill: 'blue' },
+      stopped:    { label: '已停止',     cls: 'stopped',    pill: 'green' },
+      screen:     { label: '监控已取消', cls: 'screen',     pill: 'gray' }
+      ,paused:    { label: '上下文超限 · 监控已暂停', cls: 'paused', pill: 'gray' }
+    }
+    function to3LocaleText (t, key, fallback) {
+      const v = typeof t === 'function' ? t(key) : ''
+      return v && v !== key ? v : fallback
+    }
+    function to3Fmt (ms) {
+      const total = Math.max(0, Math.floor((Number(ms) || 0) / 1000))
+      return String(Math.floor(total / 60)).padStart(2, '0') + ':' + String(total % 60).padStart(2, '0')
+    }
+    function to3Stage (m, config, elapsed) {
+      if (m.monitorPaused || m.contextExhausted) return 'paused'
+      if (m.monitorCanceled) return 'screen'
+      if (m.requestStatus === 'requesting') return 'requesting'
+      if (m.requestStatus === 'confirmed') return 'stopped'
+      const remain = (Number(m.remainingMs) || 0) - elapsed
+      if (remain <= 0) return 'overdue'
+      if (remain <= Math.round((Number(m.timeoutMs) || 0) * (1 - (config && config.warningRatio || 0.8)))) return 'warning'
+      return 'normal'
+    }
+    function to3MemberView (m, config, elapsed, serverNow, t) {
+      const cap = TO3_CAP[m.backend] || TO3_CAP.external
+      const st = to3Stage(m, config, elapsed)
+      const meta = TO3_STAGE[st]
+      const remain = (Number(m.remainingMs) || 0) - elapsed
+      const overdueMs = Math.max(0, -remain)
+      // 与队列共用同一服务端基准时钟 serverNow（serverAt + 单调增量 elapsed）
+      const disposeLeftMs = Math.max(0, m.deadlineAt == null ? 0 : m.deadlineAt - (Number(serverNow) || 0))
+      const usedPct = m.timeoutMs ? Math.max(0, Math.min(100, Math.round((1 - remain / m.timeoutMs) * 100))) : 0
+      const stageLabel = st === 'paused'
+        ? to3LocaleText(t, 'timeout.pausedStage', '上下文超限 · 监控已暂停')
+        : st === 'stopped' && m.backend !== 'spawn' ? '停止请求已处理' : meta.label
+      const cooldownHint = m.inCooldown
+        ? to3LocaleText(t, 'timeout.cooldownHint', '429 冷却中 · 计时继续，提示冷却后送达')
+        : ''
+      let timeText, detail, barWidth
+      if (st === 'paused') {
+        timeText = to3LocaleText(t, 'timeout.pausedTime', '已暂停')
+        detail = to3LocaleText(t, 'timeout.pausedDetail', '上下文超限 · 监控已暂停，恢复后重新计时')
+        barWidth = Math.max(0, Math.min(100, remain / (m.timeoutMs || 1) * 100))
+      } else if (st === 'screen') { timeText = '不限时'; detail = '超时监控已取消 · 恢复不限时运行'; barWidth = 100 }
+      else if (st === 'requesting') { timeText = '等待确认'; detail = '已发送停止请求，等待宿主确认'; barWidth = 100 }
+      else if (st === 'stopped') {
+        timeText = m.backend === 'spawn' ? '已停止' : '未确认进程终止'
+        detail = m.backend === 'spawn' ? '宿主已确认进程停止' : '宿主确认停止请求已处理（未确认进程终止）'
+        barWidth = 100
+      } else if (st === 'overdue') {
+        timeText = '已超时 ' + to3Fmt(overdueMs)
+        detail = (m.disposedByLead || m.userPriority)
+          ? '已处置 · 不再自动升级'
+          : '主 Agent 处置窗口 · ' + (disposeLeftMs <= 0 ? '等待自动升级' : '距升级 ' + to3Fmt(disposeLeftMs))
+        barWidth = Math.max(0, Math.min(100, disposeLeftMs / ((config && config.disposeMinutes || 2) * 60000) * 100))
+      } else {
+        timeText = '剩余 ' + to3Fmt(remain)
+        detail = '已用 ' + usedPct + '% · 阈值 ' + Math.round((config && config.warningRatio || 0.8) * 100) + '%'
+        barWidth = Math.max(0, Math.min(100, remain / (m.timeoutMs || 1) * 100))
+      }
+      const disabled = !!m.monitorCanceled || (m.requestStatus || 'none') !== 'none'
+      return Object.assign({}, m, {
+        stage: st, stageLabel, stageCls: meta.cls, stagePill: meta.pill,
+        timeText, detail, barWidth, usedPct, overdueMs, disposeLeftMs,
+        cooldownHint,
+        capLabel: cap.label, capShort: cap.short, capDetail: cap.detail, capStrong: cap.strong,
+        suggest: cap.strong ? '建议：延长 +5 分钟或催促' : '建议：改派给新 Agent 或拆分重试',
+        disabled,
+        note: m.manualNote || (st === 'paused'
+          ? to3LocaleText(t, 'timeout.pausedNote', '上下文超限 · 监控已暂停；改派 / 延长 / 恢复计时后从恢复时刻重新起算')
+          : cooldownHint || (st === 'overdue' ? '等待主 Agent 处置' : st === 'warning' ? '主 Agent 可延长、催促或改派' : st === 'requesting' ? '已发送停止请求，等待宿主确认' : st === 'stopped' ? (m.backend === 'spawn' ? '宿主已确认进程停止' : '宿主确认停止请求已处理（未确认进程终止）') : st === 'screen' ? '已取消超时监控，恢复不限时运行' : (cap.strong ? '超时后可强制停止并确认退出' : '仅能请求停止，无法确认进程终止')))
+      })
+    }
+
+    /**
+     * 通用工作宪法编辑草稿解析与前端预校验（与后端/原型规则一致，仅作预校验，非法不发请求）：
+     * 按换行拆分、trim、丢弃纯空行；1–24 条；每条按首个「：」或「:」切分，标题 trim 后非空；
+     * 每条 trim 后总长不超过 300 字符。返回 { lines } 或 { error }。
+     */
+    function parseConstitutionLines (raw) {
+      const lines = String(raw == null ? '' : raw).split(/\r?\n/).map((s) => s.trim()).filter(Boolean)
+      if (!lines.length) return { error: '至少保留 1 条宪法条目' }
+      if (lines.length > 24) return { error: '通用工作宪法最多 24 条' }
+      const out = []
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i]
+        const cn = line.indexOf('：')
+        const en = line.indexOf(':')
+        let idx = -1
+        if (cn >= 0 && en >= 0) idx = Math.min(cn, en)
+        else idx = cn >= 0 ? cn : en
+        if (idx < 0) return { error: `第 ${i + 1} 条缺少标题（格式：标题：描述）` }
+        const title = line.slice(0, idx).trim()
+        const desc = line.slice(idx + 1).trim()
+        if (!title) return { error: `第 ${i + 1} 条缺少标题（格式：标题：描述）` }
+        if (line.length > 300) return { error: `第 ${i + 1} 条超过 300 字上限` }
+        out.push(title + '：' + desc)
+      }
+      return { lines: out }
+    }
+
+    /**
+     * update_policy 仅在成功（res.ok===true）时用服务端 state 刷新数据与弹窗草稿；
+     * 失败或并发冲突（res.ok===false）时必须保留用户正在编辑的草稿，不能用旧策略覆盖。
+     * update_constitution / reset_constitution 同样仅在成功时应用服务端 state。
+     * 其它 action 保持原有响应处理不变。
+     */
+    function shouldApplyState (action, res) {
+      if (!res || !res.state) return false
+      if (action === 'update_policy') return res.ok === true
+      if (action === 'update_constitution' || action === 'reset_constitution') return res.ok === true
+      return true
+    }
+
+    /**
+     * update_policy 保存遇到乐观并发冲突时，返回用响应中最新 state.updatedAt 重试的基线；
+     * 仅自动重试一次（retried===true 后返回 null），其它错误/其它 action 不重试。
+     */
+    function nextConflictRetry (action, res, opts, retried) {
+      if (action !== 'update_policy' || !opts || opts.retryConflict !== true || retried) return null
+      if (!res || res.ok !== false || res.conflict !== true) return null
+      return (res.state && res.state.updatedAt) || null
+    }
+
     function Icon (props) {
       const edge = typeof props.size === 'number' && props.size > 0 ? props.size : 18
       return h('img', {
@@ -55,6 +252,7 @@ window.__ModuleLoader__.load({
 
     const zh = {
       'panel.label': '星阵',
+      'nav.timeout': '⏱ 超时策略',
       'nav.live': '实时编队',
       'nav.tasks': '任务板',
       'nav.blueprints': '蓝图与历史',
@@ -66,10 +264,28 @@ window.__ModuleLoader__.load({
       'nav.newTeam': '＋ 新建团队',
       'back': '返回对话',
       'refresh': '刷新',
-      'error': '加载失败，请重试'
+      'error': '加载失败，请重试',
+      'timeout.configFormTitle': '策略参数配置（来源：用户）',
+      'timeout.configFormHint': '编辑后点「保存」写入当前策略；新配置只作用于新计时；已开始的成员沿用原计时。',
+      'timeout.fieldTimeoutMinutes': '超时时长（1–120 整数分钟）',
+      'timeout.fieldWarningRatio': '即将超时阈值（50–95 百分比整数，已用占比）',
+      'timeout.fieldDisposeMinutes': '处置窗口（1–30 整数分钟）',
+      'timeout.unitMinutes': '分钟',
+      'timeout.unitPercent': '%',
+      'timeout.save': '保存',
+      'timeout.resetDefault': '恢复默认',
+      'timeout.invalidTimeoutMinutes': '超时时长需为 1–120 的整数分钟',
+      'timeout.invalidWarningRatio': '即将超时阈值需为 50–95 的百分比整数（如 80 表示已用 80% 即剩余 20% 进入预警）',
+      'timeout.invalidDisposeMinutes': '处置窗口需为 1–30 的整数分钟',
+      'timeout.configSaved': '来源：用户 · 超时策略参数已保存（新配置只作用于新计时）',
+      'timeout.configSaveFailed': '保存超时策略参数失败，请重试。',
+      'timeout.newOnlyNote': '新配置只作用于新计时；已开始的成员沿用原计时。',
+      'timeout.recoveryNote': '当前成员处于上下文超限暂停态：执行改派 / 延长 / 恢复计时将解除暂停并从当前时刻重新起算一个全新的计时周期。',
+      'timeout.linkageNote': '429 冷却与超时监控叠加（冷却中计时继续、状态日志照记，催促/升级提示冷却结束后一次性送达）；上下文超限与超时监控互斥（超限成员暂停监控并移出受监控与待处置队列，用户改派 / 延长 / 恢复计时后从恢复时刻重新起算）。'
     }
     const en = {
       'panel.label': 'Star Formation',
+      'nav.timeout': '⏱ Timeout Policy',
       'nav.live': 'Live Formation',
       'nav.tasks': 'Task Board',
       'nav.blueprints': 'Blueprints & History',
@@ -81,7 +297,24 @@ window.__ModuleLoader__.load({
       'nav.newTeam': '＋ New Team',
       'back': 'Back to chat',
       'refresh': 'Refresh',
-      'error': 'Failed to load, please retry'
+      'error': 'Failed to load, please retry',
+      'timeout.configFormTitle': 'Policy parameters (source: User)',
+      'timeout.configFormHint': 'Edit and click Save to apply; new settings apply to new timers only; running members keep their original timers.',
+      'timeout.fieldTimeoutMinutes': 'Timeout duration (integer 1–120 min)',
+      'timeout.fieldWarningRatio': 'Warning threshold (integer 50–95%, used share)',
+      'timeout.fieldDisposeMinutes': 'Disposal window (integer 1–30 min)',
+      'timeout.unitMinutes': 'min',
+      'timeout.unitPercent': '%',
+      'timeout.save': 'Save',
+      'timeout.resetDefault': 'Restore defaults',
+      'timeout.invalidTimeoutMinutes': 'Timeout must be an integer from 1 to 120 minutes',
+      'timeout.invalidWarningRatio': 'Warning threshold must be an integer percentage from 50 to 95 (e.g. 80 means warning at 80% used / 20% remaining)',
+      'timeout.invalidDisposeMinutes': 'Disposal window must be an integer from 1 to 30 minutes',
+      'timeout.configSaved': 'Source: User · Timeout policy saved (applies to new timers only)',
+      'timeout.configSaveFailed': 'Failed to save timeout policy parameters, please retry.',
+      'timeout.newOnlyNote': 'New settings apply to new timers only; running members keep their original timers.',
+      'timeout.recoveryNote': 'This member is paused due to context exhaustion: reassign / extend / restore clears the pause and starts a fresh timer from now.',
+      'timeout.linkageNote': '429 cooldown adds to timeout monitoring (timer continues and logs are kept; urge/escalation prompts are delivered once after cooldown); context exhaustion takes over timeout monitoring (paused member leaves monitored and pending queues, and reassign / extend / restore restarts the timer from recovery time).'
     }
 
     const CSS = `
@@ -178,6 +411,7 @@ window.__ModuleLoader__.load({
 .mt3-wrap{--mtp-bg:var(--surface-1,#fff);--mtp-line:var(--mt3-line);--mtp-text:var(--text-primary,#1f2937);
   --mtp-text2:var(--text-secondary,#6b7280);--mtp-gray-soft:var(--mt3-soft2);--mtp-accent:#10a37f;
   --mtp-blue:#2563eb;--mtp-amber:#d97706;--mtp-purple:#7c3aed;--mtp-red:#dc2626;
+  --mtp-text3:var(--text-tertiary,#8b94a3);
   --mtp-green-soft:rgba(16,163,127,.14);--mtp-blue-soft:rgba(37,99,235,.11);--mtp-amber-soft:rgba(217,119,6,.13);
   --mtp-purple-soft:rgba(124,58,237,.12);--mtp-red-soft:rgba(220,38,38,.11)}
 .mtp-spacer{flex:1}
@@ -340,13 +574,189 @@ window.__ModuleLoader__.load({
 .mtp-kv{display:flex;gap:8px;font-size:12px;line-height:1.7;padding:3px 0;flex-wrap:wrap}
 .mtp-kv .k{color:var(--mtp-text2);flex:0 0 72px}
 .mtp-kv .v{flex:1;min-width:0;word-break:break-word}
+
+/* ---------- 方法论库：pill 切换 + 两栏卡片化详情（对齐 prototype.html） ---------- */
+.mt3-wrap .pb-tabs{display:flex;gap:7px;flex-wrap:wrap;margin-bottom:12px}
+.mt3-wrap .pb-tab{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--mtp-line);
+  background:var(--mtp-bg);color:var(--mtp-text2);border-radius:20px;padding:5px 11px;font-size:12px;
+  line-height:1.5;transition:.15s}
+.mt3-wrap .pb-tab::before{content:attr(data-icon);font-size:13px;line-height:1}
+.mt3-wrap .pb-tab:hover{border-color:#b8e6d8;color:var(--mtp-text);background:#f4fbf8}
+.mt3-wrap .pb-tab.on{background:var(--mtp-accent);border-color:var(--mtp-accent);color:#fff;font-weight:650;
+  box-shadow:0 2px 8px rgba(16,163,127,.26)}
+.mt3-wrap .pb-tab.on:hover{background:var(--mtp-accent);border-color:var(--mtp-accent);color:#fff}
+.mt3-wrap .pb-tab-n,.mt3-wrap .pb-tab-flag{display:inline-flex;align-items:center;justify-content:center;
+  font-weight:600;line-height:16px;border-radius:10px;font-variant-numeric:tabular-nums}
+.mt3-wrap .pb-tab-n{font-size:10px;min-width:18px;padding:0 5px;background:var(--mtp-gray-soft);color:var(--mtp-text2)}
+.mt3-wrap .pb-tab-n::before{content:attr(data-n)}
+.mt3-wrap .pb-tab.on .pb-tab-n{background:rgba(255,255,255,.24);color:#fff}
+.mt3-wrap .pb-tab-flag{font-size:9px;line-height:15px;padding:0 5px;border-radius:8px;
+  background:var(--mtp-purple-soft);color:var(--mtp-purple)}
+.mt3-wrap .pb-tab-flag::before{content:attr(data-flag)}
+.mt3-wrap .pb-tab.on .pb-tab-flag{background:rgba(255,255,255,.24);color:#fff}
+.mt3-wrap .pb-detail{background:var(--mtp-bg);border:1px solid var(--mtp-line);border-radius:14px;
+  box-shadow:0 1px 2px rgba(16,24,40,.04),0 4px 16px rgba(16,24,40,.04);padding:16px 18px 18px}
+.mt3-wrap .pb-head{display:flex;align-items:flex-start;gap:11px;flex-wrap:wrap}
+.mt3-wrap .pb-icon{width:40px;height:40px;flex:none;border-radius:11px;display:grid;place-items:center;
+  font-size:19px;line-height:1;background:linear-gradient(135deg,var(--mtp-green-soft) 0%,var(--mtp-blue-soft) 100%)}
+.mt3-wrap .pb-head-main{flex:1;min-width:180px}
+.mt3-wrap .pb-name{margin:0;font-size:16px;font-weight:650;line-height:1.4;display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.mt3-wrap .pb-route{font-size:12px;color:var(--mtp-text2);margin-top:3px;line-height:1.5}
+.mt3-wrap .pb-arrow{color:var(--mtp-accent);font-weight:600;margin:0 2px}
+.mt3-wrap .pb-actions{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin-left:auto;padding-top:2px}
+.mt3-wrap .pb-actions .mt3-btn.sm{padding:5px 11px;font-size:12px}
+.mt3-wrap .pb-del{color:var(--mtp-red);border-color:rgba(220,38,38,.35);background:#fff}
+.mt3-wrap .pb-del:hover:not(:disabled){background:var(--mtp-red-soft);border-color:#eaa9a9}
+.mt3-wrap .pb-desc{margin:10px 0 9px;font-size:12px;color:var(--mtp-text2);line-height:1.65}
+.mt3-wrap .pb-kw{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:14px}
+.mt3-wrap .pb-kw .tag{font-size:11px;border-radius:20px;padding:2px 9px;background:var(--mtp-gray-soft);
+  border:1px solid var(--mtp-line);color:var(--mtp-text2)}
+.mt3-wrap .pb-kw .tag::before{content:"#";color:var(--mtp-accent);font-weight:600;margin-right:1px}
+.mt3-wrap .pb-grid{display:grid;grid-template-columns:minmax(250px,38%) minmax(0,1fr);gap:14px;align-items:start}
+.mt3-wrap .pb-side{display:flex;flex-direction:column;gap:10px;min-width:0}
+.mt3-wrap .pb-box{background:var(--mtp-gray-soft);border:1px solid var(--mtp-line);border-radius:10px;padding:11px 12px}
+.mt3-wrap .pb-box-h{display:flex;align-items:center;gap:6px;font-size:12px;font-weight:650;color:var(--mtp-text);margin-bottom:8px;line-height:1.4}
+.mt3-wrap .pb-box-ic{width:18px;height:18px;flex:none;border-radius:5px;display:grid;place-items:center;
+  font-size:10px;font-weight:700;background:var(--mtp-green-soft);color:var(--mtp-accent)}
+.mt3-wrap .pb-box-ic.blue{background:var(--mtp-blue-soft);color:var(--mtp-blue)}
+.mt3-wrap .pb-box-ic.amber{background:var(--mtp-amber-soft);color:var(--mtp-amber)}
+.mt3-wrap .pb-count{margin-left:auto;font-size:10px;font-weight:600;color:var(--mtp-text3);background:var(--mtp-bg);
+  border:1px solid var(--mtp-line);border-radius:10px;padding:0 7px;line-height:16px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.mt3-wrap .pb-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:7px}
+.mt3-wrap .pb-list li{position:relative;font-size:12px;color:var(--mtp-text2);line-height:1.6;padding-left:20px}
+.mt3-wrap .pb-list li b{color:var(--mtp-text);font-weight:600}
+.mt3-wrap .pb-num{counter-reset:pbp}
+.mt3-wrap .pb-num li{counter-increment:pbp}
+.mt3-wrap .pb-num li::before{content:counter(pbp);position:absolute;left:0;top:2px;width:15px;height:15px;
+  border-radius:50%;background:var(--mtp-green-soft);color:var(--mtp-accent);font-size:9px;font-weight:700;display:grid;place-items:center}
+.mt3-wrap .pb-check li::before{content:"✓";position:absolute;left:0;top:1px;width:15px;height:15px;
+  border-radius:4px;background:var(--mtp-blue-soft);color:var(--mtp-blue);font-size:9px;font-weight:700;display:grid;place-items:center}
+.mt3-wrap .pb-std{display:flex;gap:5px;flex-wrap:wrap}
+.mt3-wrap .pb-std .tag{font-size:10.5px;background:var(--mtp-bg);border:1px solid var(--mtp-line);
+  color:var(--mtp-text2);padding:2px 7px;line-height:1.5}
+.mt3-wrap .pb-roles{display:flex;flex-direction:column;gap:8px;min-width:0}
+.mt3-wrap .pb-col-h{display:flex;align-items:center;gap:8px;font-size:12px;font-weight:650;color:var(--mtp-text);line-height:1.4;padding:1px 2px}
+.mt3-wrap .pb-role{background:var(--mtp-gray-soft);border:1px solid var(--mtp-line);border-radius:10px;
+  padding:9px 11px 10px;transition:border-color .15s,background .15s,box-shadow .15s}
+.mt3-wrap .pb-role:hover{border-color:#b8e6d8;background:#f5fbf9;box-shadow:0 2px 10px rgba(16,163,127,.08)}
+.mt3-wrap .pb-role-top{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.mt3-wrap .pb-role-name{font-size:12.5px;font-weight:650;color:var(--mtp-text);line-height:1.4}
+.mt3-wrap .pb-role-id{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:10px;color:var(--mtp-text3);
+  background:var(--mtp-bg);border:1px solid var(--mtp-line);border-radius:5px;padding:0 5px;line-height:16px}
+.mt3-wrap .pb-role-top .mtp-pill{font-size:10px;padding:1px 7px}
+.mt3-wrap .pb-role-btn{margin-left:auto;background:var(--mtp-bg);border:1px solid var(--mtp-line);
+  color:var(--mtp-text2);border-radius:6px;padding:2px 8px;font-size:10px;line-height:1.5;cursor:pointer;transition:.15s}
+.mt3-wrap .pb-role-btn:hover{background:var(--mtp-blue-soft);border-color:#c7dbff;color:var(--mtp-blue)}
+.mt3-wrap .pb-role-rows{display:flex;flex-direction:column;gap:4px;margin-top:7px}
+.mt3-wrap .pb-row{display:flex;align-items:flex-start;gap:7px}
+.mt3-wrap .pb-row-k{flex:none;font-size:10px;font-weight:600;line-height:16px;padding:0 5px;border-radius:4px;min-width:32px;text-align:center}
+.mt3-wrap .pb-row-k.k-duty{background:var(--mtp-green-soft);color:var(--mtp-accent)}
+.mt3-wrap .pb-row-k.k-deliv{background:var(--mtp-blue-soft);color:var(--mtp-blue)}
+.mt3-wrap .pb-row-k.k-dod{background:var(--mtp-amber-soft);color:var(--mtp-amber)}
+.mt3-wrap .pb-row-v{flex:1;min-width:0;font-size:11.5px;color:var(--mtp-text2);line-height:1.6;word-break:break-word}
+
+/* ---------- v3.12 超时策略：对齐 prototype.html（小字使用 --mtp-text2 保证对比度） ---------- */
+.mt3-wrap .to3-card{--mtp-text3:var(--mtp-text2);background:var(--mtp-bg);border:1px solid var(--mtp-line);border-radius:12px;
+  box-shadow:0 1px 2px rgba(16,24,40,.04),0 4px 16px rgba(16,24,40,.04);padding:14px 15px;margin-bottom:16px;min-width:0}
+.mt3-wrap .to3-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.mt3-wrap .to3-title{display:flex;align-items:center;gap:9px;min-width:0;flex:1}
+.mt3-wrap .to3-ic{width:30px;height:30px;flex:none;border-radius:8px;background:var(--mtp-amber-soft);color:#92400e;
+  display:grid;place-items:center;font-size:15px}
+.mt3-wrap .to3-title strong{font-size:13px;line-height:1.45;color:var(--mtp-text)}
+.mt3-wrap .to3-sub{font-size:11px;color:var(--mtp-text2);line-height:1.5;margin-top:2px;overflow-wrap:anywhere}
+.mt3-wrap .to3-note{font-size:11px;color:var(--mtp-text2);line-height:1.5;overflow-wrap:anywhere}
+.mt3-wrap .to3-grid{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:12px;margin-top:12px;align-items:start}
+.mt3-wrap .to3-main,.mt3-wrap .to3-queue{min-width:0}
+.mt3-wrap .to3-subhead{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin-bottom:8px}
+.mt3-wrap .to3-subhead strong{font-size:12px;font-weight:650;color:var(--mtp-text)}
+.mt3-wrap .to3-member-list,.mt3-wrap .to3-queue-list{display:flex;flex-direction:column;gap:8px}
+.mt3-wrap .to3-member{border:1px solid var(--mtp-line);border-radius:10px;padding:9px 11px;background:var(--mtp-bg);min-width:0}
+.mt3-wrap .to3-member.state-warning{border-color:#f0cf9a;background:linear-gradient(180deg,#fffdf9 0%,var(--mtp-bg) 60%)}
+.mt3-wrap .to3-member.state-overdue{border-color:#f0a2a2;background:linear-gradient(180deg,#fffafa 0%,var(--mtp-bg) 60%)}
+.mt3-wrap .to3-member.state-requesting{border-color:#c7dbff;background:linear-gradient(180deg,#f8fbff 0%,var(--mtp-bg) 60%)}
+.mt3-wrap .to3-member.state-stopped{border-color:#b8e6d8;background:linear-gradient(180deg,#f7fdfb 0%,var(--mtp-bg) 60%)}
+.mt3-wrap .to3-member.state-screen{border-color:var(--mtp-line);background:var(--mtp-gray-soft)}
+.mt3-wrap .to3-member.state-paused{border-color:var(--mtp-line);background:var(--mtp-gray-soft)}
+.mt3-wrap .to3-cooldown-hint{color:#92400e;font-weight:600}
+.mt3-wrap .to3-member-top{display:flex;align-items:center;gap:7px;flex-wrap:wrap;min-width:0}
+.mt3-wrap .to3-member-top b{font-size:12px;font-weight:650}
+.mt3-wrap .to3-member-top .to3-stage{margin-left:auto}
+.mt3-wrap .to3-member-cap{display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin-top:5px;color:var(--mtp-text2);font-size:10.5px;line-height:1.5;overflow-wrap:anywhere}
+.mt3-wrap .to3-member-cap b{color:var(--mtp-text);font-weight:600}
+.mt3-wrap .to3-timer{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:7px;font-size:11px;color:var(--mtp-text2)}
+.mt3-wrap .to3-time{font-size:12.5px;font-weight:700;color:var(--mtp-text);font-variant-numeric:tabular-nums;white-space:nowrap}
+.mt3-wrap .to3-member.state-warning .to3-time{color:var(--mtp-amber)}
+.mt3-wrap .to3-member.state-overdue .to3-time{color:var(--mtp-red)}
+.mt3-wrap .to3-member.state-requesting .to3-time{color:var(--mtp-blue)}
+.mt3-wrap .to3-member.state-stopped .to3-time,.mt3-wrap .to3-member.state-screen .to3-time{color:#0b8062}
+.mt3-wrap .to3-bar{height:4px;margin-top:6px;border-radius:4px;background:var(--mtp-gray-soft);overflow:hidden}
+.mt3-wrap .to3-bar i{display:block;height:100%;border-radius:4px;background:var(--mtp-blue);transition:width .35s linear}
+.mt3-wrap .to3-member.state-warning .to3-bar i{background:var(--mtp-amber)}
+.mt3-wrap .to3-member.state-overdue .to3-bar i{background:var(--mtp-red)}
+.mt3-wrap .to3-member.state-stopped .to3-bar i{background:var(--mtp-accent)}
+.mt3-wrap .to3-member.state-screen .to3-bar i{background:var(--mtp-text2)}
+.mt3-wrap .to3-member-note{margin-top:7px;color:var(--mtp-text);font-size:11px;line-height:1.5;overflow-wrap:anywhere}
+.mt3-wrap .to3-member-note.warn{color:#92400e}
+.mt3-wrap .to3-member-note.danger{color:var(--mtp-red)}
+.mt3-wrap .to3-member-note.info{color:var(--mtp-blue)}
+.mt3-wrap .to3-member-actions{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:8px}
+.mt3-wrap .to3-cap-note{margin-top:9px;padding:8px 10px;border:1px solid var(--mtp-line);border-radius:8px;background:var(--mtp-gray-soft);
+  color:var(--mtp-text);font-size:10.5px;line-height:1.6;overflow-wrap:anywhere}
+.mt3-wrap .to3-cap-note b{color:var(--mtp-text);font-weight:600}
+.mt3-wrap .to3-queue-item{border:1px solid #f0cf9a;border-radius:9px;padding:9px 10px;background:#fffaf2;min-width:0}
+.mt3-wrap .to3-queue-top{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.mt3-wrap .to3-queue-top b{font-size:12px;font-weight:650;color:var(--mtp-text)}
+.mt3-wrap .to3-queue-elapsed{margin-left:auto;color:var(--mtp-red);font-size:11px;font-weight:650;font-variant-numeric:tabular-nums;white-space:nowrap}
+.mt3-wrap .to3-queue-item p{margin:5px 0 0;color:var(--mtp-text);font-size:11px;line-height:1.55;overflow-wrap:anywhere}
+.mt3-wrap .to3-queue-item .suggest{color:#92400e;font-weight:600}
+.mt3-wrap .to3-queue-actions{display:flex;gap:5px;flex-wrap:wrap;margin-top:8px}
+.mt3-wrap .to3-empty{padding:16px 10px;border:1px dashed var(--mtp-line);border-radius:9px;color:var(--mtp-text2);text-align:center;font-size:11px;line-height:1.6}
+.mt3-wrap .to3-priority{margin-top:9px;padding:8px 10px;border:1px solid #c7dbff;border-radius:8px;background:var(--mtp-blue-soft);
+  color:#1e40af;font-size:10.5px;line-height:1.6}
+.mt3-wrap .to3-rule-list{margin:0;padding-left:20px;font-size:12px;color:var(--mtp-text);line-height:1.75}
+.mt3-wrap .to3-rule-list li{margin-bottom:7px}
+.mt3-wrap .to3-rule-list b{color:var(--mtp-text);font-weight:650}
+.mt3-wrap .to3-rule-note{margin-top:12px;padding:9px 11px;border:1px solid #f0cf9a;border-radius:8px;background:#fffaf2;color:#92400e;font-size:11px;line-height:1.65}
+.mt3-wrap .to3-config-form{margin-top:12px;padding:10px 11px;border:1px solid var(--mtp-line);border-radius:9px;background:var(--mtp-gray-soft);min-width:0}
+.mt3-wrap .to3-config-title{font-size:12px;font-weight:650;color:var(--mtp-text);margin-bottom:3px}
+.mt3-wrap .to3-config-hint{margin-bottom:9px}
+.mt3-wrap .to3-config-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:7px;font-size:11.5px;color:var(--mtp-text)}
+.mt3-wrap .to3-config-row label{flex:1;min-width:130px;overflow-wrap:anywhere}
+.mt3-wrap .to3-config-row input.to3-input{width:82px;padding:5px 8px;border:1px solid var(--mtp-line);border-radius:7px;font-size:12px;background:var(--mtp-bg);color:var(--mtp-text);outline:none}
+.mt3-wrap .to3-config-row input.to3-input:focus{border-color:var(--mtp-blue)}
+.mt3-wrap .to3-config-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:11px}
+.mt3-wrap .to3-config-notice{margin-top:9px;padding:7px 9px;border:1px solid #b8e6d8;border-radius:7px;background:#f2fbf8;color:#0b8062;font-size:11px;line-height:1.55;overflow-wrap:anywhere}
+.mt3-wrap .to3-drawer-mask{justify-content:flex-end;padding:0}
+.mt3-wrap .to3-drawer{width:min(390px,100%);height:100%;max-height:100vh;border-radius:0;margin:0;padding:18px 18px 24px;
+  display:flex;flex-direction:column;overflow:auto}
+.mt3-wrap .to3-drawer-head{display:flex;align-items:flex-start;gap:8px;padding-bottom:12px;border-bottom:1px solid var(--mtp-line)}
+.mt3-wrap .to3-drawer-body{overflow:auto;flex:1;padding-top:12px}
+.mt3-wrap .to3-drawer-sec{margin-top:10px;padding:10px 11px;border:1px solid var(--mtp-line);border-radius:9px;background:var(--mtp-gray-soft)}
+.mt3-wrap .to3-drawer-sec h4{margin:0 0 4px;font-size:12px;font-weight:650;color:var(--mtp-text)}
+.mt3-wrap .to3-drawer-sec p{margin:0 0 8px;font-size:11px;color:var(--mtp-text2);line-height:1.55}
+.mt3-wrap .to3-drawer-sec .row{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.mt3-wrap .to3-drawer-sec input.to3-input{width:86px;padding:5px 8px;border:1px solid var(--mtp-line);border-radius:7px;font-size:12px;background:var(--mtp-bg);color:var(--mtp-text);outline:none}
+.mt3-wrap .to3-card .mt3-btn.sm,.mt3-wrap .to3-drawer .mt3-btn.sm{min-height:24px;padding:3px 8px}
 @media(max-width:1180px){.mtp-metrics{grid-template-columns:repeat(3,1fr)}}
+@media(max-width:1060px){.mt3-wrap .pb-grid{grid-template-columns:1fr}}
+@media(max-width:760px){.mt3-wrap .pb-actions{margin-left:0}}
 @media(max-width:980px){
   .mtp-main{flex-direction:column}
   .mtp-inspector{width:auto;flex:0 0 auto;max-height:320px;border-left:0;border-top:1px solid var(--mtp-line)}
   .mtp-grid{grid-template-columns:1fr}
 }
 @media(max-width:680px){.mtp-metrics{grid-template-columns:repeat(2,1fr)}}
+@media(max-width:1100px){.mt3-wrap .to3-grid{grid-template-columns:1fr}}
+@media(max-width:460px){
+  .mt3-wrap .to3-card{padding:11px 10px}
+  .mt3-wrap .to3-head{flex-direction:column;align-items:stretch}
+  .mt3-wrap .to3-title{width:100%;flex:none}
+  .mt3-wrap .to3-head .mtp-pill,.mt3-wrap .to3-head .mt3-btn{align-self:flex-start}
+  .mt3-wrap .to3-member{padding:8px 9px}
+  .mt3-wrap .to3-member-top .to3-stage{margin-left:0}
+  .mt3-wrap .to3-drawer{width:calc(100% - 14px);padding:14px 12px 20px}
+  .mt3-wrap .to3-rule-list{font-size:11.5px}
+}
 `
 
     function ensureStyle () {
@@ -444,11 +854,28 @@ window.__ModuleLoader__.load({
       switch (status) {
         case 'done': return { cls: 'green', text: '✓ 已完成', pulse: false }
         case 'running': return { cls: 'blue', text: '运行中', pulse: true }
+        case 'idle': return { cls: 'gray', text: '空闲', pulse: false }
         case 'waiting': return { cls: 'amber', text: '等待依赖', pulse: false }
         case 'planning': return { cls: 'purple', text: '规划中', pulse: true }
         case 'stopped': return { cls: 'gray', text: '已停止', pulse: false }
         default: return { cls: 'gray', text: status || '未知', pulse: false }
       }
+    }
+
+    /** v3.11 实时调度：成员卡的 429 冷却 / 上下文超限状态（优先于原始 status 展示）。 */
+    function memberSchedInfo (a, sched) {
+      if (!a || !sched || typeof sched !== 'object') return null
+      const name = String(a.name || '').trim()
+      if (!name) return null
+      const ctx = Array.isArray(sched.contextExhausted) ? sched.contextExhausted : []
+      if (ctx.some((ce) => ce && (ce.agent === name || ce.name === name || ce.member === name))) {
+        return { cls: 'amber', text: '上下文超限（不可复用）', pulse: false }
+      }
+      const cool = Array.isArray(sched.cooldowns) ? sched.cooldowns : []
+      if (cool.some((cd) => cd && (cd.agent === name || cd.name === name || cd.member === name))) {
+        return { cls: 'amber', text: '429 冷却', pulse: false }
+      }
+      return null
     }
 
     function taskStatusPill (status) {
@@ -665,6 +1092,24 @@ window.__ModuleLoader__.load({
     function Panel (props) {
       const t = props.t || ((k) => zh[k] || k)
       const backToConversation = props.backToConversation || (() => {})
+      // v3.11 会话归属：main 槽位是 root scope，宿主通过全局标准 prop `useSessions` 暴露当前选中会话
+      // （ui-layout 的 DocumentTitle 与 ui-workspace 的 mainView retainedBy 同源）；旧宿主可用注入的
+      // getCurrentSessionId 回退读取 uiSession.adapter.current。两者都拿不到时会话为空，请求保持旧全局兼容行为。
+      let sessionId = ''
+      try {
+        if (typeof props.useSessions === 'function') {
+          sessionId = props.useSessions((state) => {
+            const byId = state && state.byId && typeof state.byId === 'object' ? state.byId : {}
+            const rows = Object.keys(byId).map((k) => byId[k]).filter(Boolean)
+            const current = rows.find((row) => row.retainedBy && (row.retainedBy.mainView ?? 0) > 0)
+            return current && current.id ? String(current.id) : ''
+          })
+        }
+      } catch (e) { sessionId = '' }
+      if (!sessionId && typeof props.getCurrentSessionId === 'function') {
+        try { sessionId = props.getCurrentSessionId() || '' } catch (e) { sessionId = '' }
+      }
+      sessionId = String(sessionId || '').trim()
       const [data, setData] = useState(null)
       const [tab, setTab] = useState('live')
       const [busy, setBusy] = useState(false)
@@ -689,6 +1134,21 @@ window.__ModuleLoader__.load({
       const [modelsLoading, setModelsLoading] = useState(false)
       const [reportRun, setReportRun] = useState(null)
       const [agentModal, setAgentModal] = useState(null)
+      const [constitutionDraft, setConstitutionDraft] = useState(null)
+      const [constitutionError, setConstitutionError] = useState('')
+      const [constitutionBusy, setConstitutionBusy] = useState(false)
+      const [constitutionResetOpen, setConstitutionResetOpen] = useState(false)
+      const [constitutionResetError, setConstitutionResetError] = useState('')
+      const [timeoutRulesOpen, setTimeoutRulesOpen] = useState(false)
+      const [toConfigDraft, setToConfigDraft] = useState(null)
+      const [toConfigError, setToConfigError] = useState('')
+      const [toConfigNotice, setToConfigNotice] = useState('')
+      const [toConfigBusy, setToConfigBusy] = useState(false)
+      const [toDrawer, setToDrawer] = useState(null)
+      const [toCustomMinutes, setToCustomMinutes] = useState('10')
+      const [toError, setToError] = useState('')
+      const [clock, setClock] = useState(0)
+      const clockAnchorRef = useRef({ serverAt: 0, localAt: 0 })
       const importRef = useRef(null)
       const pendingRef = useRef(0)
       const policyRevRef = useRef('')
@@ -700,8 +1160,35 @@ window.__ModuleLoader__.load({
 
       useEffect(() => { ensureStyle() }, [])
 
+      // 超时监控进行中时每 1 秒刷新展示时钟：以服务端快照为基准、本地单调增量插值。
+      useEffect(() => {
+        if (!data || !data.timeout || !data.timeout.summary || data.timeout.summary.monitored < 1) return undefined
+        setClock((prev) => Math.max(prev, Date.now()))
+        const timer = setInterval(() => setClock((prev) => Math.max(prev, Date.now())), 1000)
+        return () => clearInterval(timer)
+      }, [!!(data && data.timeout && data.timeout.summary && data.timeout.summary.monitored > 0)])
+
+      // 新服务端快照到达时重置本地锚点，避免 serverAt 前进与本地增量重复累加。
+      useEffect(() => {
+        setClock((prev) => Math.max(prev, Date.now()))
+      }, [data && data.timeout && data.timeout.serverAt])
+
+      // 宪法编辑 / 恢复默认弹窗支持 Esc 取消（忙碌提交中不响应；与点击遮罩一致）。
+      useEffect(() => {
+        if (typeof document.addEventListener !== 'function') return undefined
+        const onKey = (e) => {
+          if (!e || e.key !== 'Escape' || constitutionBusy) return
+          if (constitutionDraft != null) { setConstitutionDraft(null); setConstitutionError('') }
+          if (constitutionResetOpen) { setConstitutionResetOpen(false); setConstitutionResetError('') }
+          if (toDrawer != null) closeToDrawer()
+        }
+        document.addEventListener('keydown', onKey)
+        return () => { document.removeEventListener('keydown', onKey) }
+        }, [constitutionDraft != null, constitutionResetOpen, constitutionBusy, toDrawer != null])
+
       function load () {
-        return fetch(ROUTE, { cache: 'no-store' })
+        const url = sessionId ? ROUTE + '?sessionId=' + encodeURIComponent(sessionId) : ROUTE
+        return fetch(url, { cache: 'no-store' })
           .then((r) => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json() })
           .then((d) => {
             setData(d)
@@ -710,7 +1197,8 @@ window.__ModuleLoader__.load({
               // 轮询只同步服务端新版本；策略弹窗打开时保留用户正在编辑的草稿，不能每 2.5 秒覆盖。
               if (!policyOpenRef.current) setPolicy(d.policy)
             }
-            setError('')
+            // 策略弹窗打开期间保留弹窗内的校验/保存错误，避免 2.5 秒轮询把错误提示清掉。
+            if (!policyOpenRef.current) setError('')
             return d
           })
           .catch((e) => setError(t('error') + ': ' + e.message))
@@ -735,18 +1223,21 @@ window.__ModuleLoader__.load({
           load()
         }, 2500)
         return () => clearInterval(timer)
-      }, [!!(data && data.runs && data.runs.some((r) => r.status === 'running'))])
+      }, [sessionId, !!(data && data.runs && data.runs.some((r) => r.status === 'running'))])
 
-      function api (action, extra) {
+      function api (action, extra, options) {
+        const opts = options || {}
         pendingRef.current += 1
         setBusy(true)
         setError('')
-        return fetch(ROUTE_TEAM, {
+        const send = (baseUpdatedAt, retried) => fetch(ROUTE_TEAM, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(Object.assign({ action, baseUpdatedAt: data && data.updatedAt }, extra || {}))
+          body: JSON.stringify(Object.assign({ action, baseUpdatedAt }, sessionId ? { sessionId } : {}, extra || {}))
         }).then((r) => r.json()).then((res) => {
-          if (res && res.state) {
+          const retryBase = nextConflictRetry(action, res, opts, retried)
+          if (retryBase) return send(retryBase, true)
+          if (shouldApplyState(action, res, opts)) {
             setData(res.state)
             if (action === 'update_policy' || action === 'reset' || action === 'import') {
               policyRevRef.current = res.state.updatedAt
@@ -756,7 +1247,9 @@ window.__ModuleLoader__.load({
           if (res && !res.ok) setError(res.message || '操作失败')
           else if (res && res.message) setCopied(res.message)
           return res
-        }).catch((e) => { setError('请求失败: ' + e.message); return null })
+        })
+        return send(data && data.updatedAt, false)
+          .catch((e) => { setError('请求失败: ' + e.message); return null })
           .finally(() => {
             pendingRef.current = Math.max(0, pendingRef.current - 1)
             setBusy(pendingRef.current > 0)
@@ -774,22 +1267,64 @@ window.__ModuleLoader__.load({
 
       const playbooks = (data && data.playbooks) || []
       const constitution = (data && data.constitution) || []
+      const constitutionModified = !!(data && data.constitutionModified)
       const runs = (data && data.runs) || []
-      const active = runs.find((r) => r.status === 'running') || runs[0] || null
       const roster = (data && data.roster) || null
-      const currentRunId = (data && data.currentRunId) || (active && active.status === 'running' ? active.id : null)
+      // 服务端已按当前会话/所选 run 统一给出 currentRunId 与 roster。显式 currentRunId=null
+      // （例如本会话尚无运行、或本会话运行已结束且其他会话在跑）不得回落到全局 running/runs[0]；
+      // 仅旧 state 缺少 currentRunId 字段时才做兼容回退。
+      const hasDataCurrentRun = !!(data && Object.prototype.hasOwnProperty.call(data, 'currentRunId'))
+      const hasRosterCurrentRun = !!(roster && Object.prototype.hasOwnProperty.call(roster, 'currentRunId'))
+      const explicitCurrentRun = hasDataCurrentRun || hasRosterCurrentRun
+      const currentRunId = explicitCurrentRun
+        ? (((data && data.currentRunId) || (roster && roster.currentRunId)) || null)
+        : null
+      const active = explicitCurrentRun
+        ? (currentRunId ? (runs.find((r) => r && r.id === currentRunId) || null) : null)
+        : (runs.find((r) => r && r.status === 'running') || runs[0] || null)
       const liveActive = !!(active && active.status === 'running')
-      const currentMembers = liveActive && Array.isArray(active.agents) ? active.agents : []
+      // 优先消费服务端 roster.currentMembers/historyMembers（选中本会话已结束 run 时其成员仍在 currentMembers）；
+      // 旧格式缺失 roster.currentMembers 时回退到 active.agents。
+      const currentMembers = roster && Array.isArray(roster.currentMembers)
+        ? roster.currentMembers
+        : (active && Array.isArray(active.agents) ? active.agents : [])
       const historyMembers = Array.isArray(roster && roster.historyMembers)
         ? roster.historyMembers
-        : runs.filter((r) => r && r.status !== 'running').flatMap((r) => (Array.isArray(r.agents) ? r.agents : []).map((a) => Object.assign({}, a, { runId: r.id, role: a.role, runStatus: r.status, goal: r.goal || '' })))
+        : runs.filter((r) => r && (!active || r.id !== active.id) && r.status !== 'running').flatMap((r) => (Array.isArray(r.agents) ? r.agents : []).map((a) => Object.assign({}, a, { runId: r.id, role: a.role, runStatus: r.status, goal: r.goal || '' })))
+      // 服务端 reusableMembers 已过滤 429 冷却/上下文超限成员；按名字建立可续接索引，
+      // 历史成员区优先列出可续接成员及其名字，便于主 Agent 直接 send_message 续接。
+      const reusableMembers = Array.isArray(data && data.reusableMembers) ? data.reusableMembers : []
+      const reusableByName = new Map(reusableMembers.filter((m) => m && m.name).map((m) => [String(m.name), m]))
+      const historyShown = [
+        ...reusableMembers.map((m) => ({
+          name: m.name,
+          role: m.role || '子 Agent',
+          runStatus: m.status || 'idle',
+          goal: '',
+          reusable: true
+        })),
+        ...historyMembers.filter((a) => !a || !a.name || !reusableByName.has(String(a.name))).map((a) =>
+          Object.assign({}, a, { reusable: false })
+        )
+      ]
       const p = (data && data.policy) || policy || { maxAgents: 8, maxConcurrent: 4, budgetK: 100, modelTiers: {} }
       const currentPb = playbooks.find((x) => x.id === pbId) || playbooks[0]
       const viewIsDemo = !!demo || (!runs.length && !demoTouchedRef.current)
       const view = demo || (runs.length ? null : autoDemoRef.current)
       const liveRun = deriveLiveView(view, active)
+      const sched = (!view && data && data.delegation && data.delegation.scheduling && typeof data.delegation.scheduling === 'object') ? data.delegation.scheduling : null
+      const schedNum = (v, d) => (typeof v === 'number' && Number.isFinite(v)) ? v : d
+      const schedBase = sched ? Math.max(1, schedNum(sched.baseConcurrency, Number(p.maxConcurrent) || 4)) : (Number(p.maxConcurrent) || 4)
+      const schedEff = sched ? Math.max(1, schedNum(sched.effectiveConcurrency, schedBase)) : schedBase
+      const schedCool = sched ? (Array.isArray(sched.cooldowns) ? sched.cooldowns.length : 0) : 0
+      const schedCtx = sched ? (Array.isArray(sched.contextExhausted) ? sched.contextExhausted.length : 0) : 0
+      const schedActive = sched ? Math.max(0, schedNum(sched.activeCount, 0)) : 0
+      const schedLine = '建议并发 ' + schedEff + '/' + schedBase +
+        (schedActive > 0 ? ' · 活动子 Agent ' + schedActive + ' 个' : '') +
+        ' · 429 冷却 ' + schedCool + ' 项 · 上下文超限 ' + schedCtx + ' 项' +
+        (schedActive > schedEff ? ' · 当前活动超过建议并发，请等待活动成员或先 list_agents 查空闲可续接成员并 send_message 续接，无匹配再新建' : '')
       const agentList = view ? (viewIsDemo ? Object.values(view.agents || {}) : (view.agents || [])) : []
-      const taskList = view ? (view.tasks || []) : []
+      const taskList = view ? (view.tasks || []) : (active && Array.isArray(active.tasks) ? active.tasks : [])
       const logList = view ? (view.logs || []) : []
       const viewStatus = deriveViewStatus(view, liveRun)
       const doneTasks = taskList.filter((x) => x.status === 'done').length
@@ -880,6 +1415,7 @@ window.__ModuleLoader__.load({
       }
 
       function openPolicy () {
+        setError('')
         setPolicy(Object.assign({}, p, { methodologyPolicy: policyValueOf(p), modelTiers: Object.assign({}, p.modelTiers || {}) }))
         policyOpenRef.current = true
         setPolicyOpen(true)
@@ -894,6 +1430,8 @@ window.__ModuleLoader__.load({
 
       function savePolicy () {
         const d = policy || p
+        const budgetErr = budgetErrorOf(d.budgetK)
+        if (budgetErr) { setError(budgetErr); return }
         const policyValue = policyValueOf(d)
         const catalogReady = !!(models && models.ok && Array.isArray(models.routes) && models.routes.length)
         api('update_policy', {
@@ -909,7 +1447,67 @@ window.__ModuleLoader__.load({
                 economy: resolveTierValue((d.modelTiers || {}).economy, models)
               }
             : (d.modelTiers || {})
-        }).then((res) => { if (res && res.ok) closePolicy() })
+        }, { preserveDraft: true, retryConflict: true }).then((res) => {
+          if (res && res.ok) closePolicy()
+        }).catch((e) => { setError('请求失败: ' + e.message) })
+      }
+
+      /* ---------- 通用工作宪法：编辑 / 恢复默认 ---------- */
+      function openConstitutionEditor () {
+        setConstitutionError('')
+        setConstitutionDraft(constitution.join('\n'))
+      }
+
+      function closeConstitutionEditor () {
+        if (constitutionBusy) return
+        setConstitutionDraft(null)
+        setConstitutionError('')
+      }
+
+      function saveConstitution () {
+        if (constitutionBusy || constitutionDraft == null) return
+        const parsed = parseConstitutionLines(constitutionDraft)
+        if (parsed.error) { setConstitutionError(parsed.error); return }
+        setConstitutionError('')
+        setConstitutionBusy(true)
+        api('update_constitution', { constitution: parsed.lines }).then((res) => {
+          if (res && res.ok) {
+            setConstitutionDraft(null)
+            setConstitutionError('')
+          } else {
+            setConstitutionError((res && res.message) || '保存通用工作宪法失败，请重试。')
+          }
+        }).catch((e) => {
+          setConstitutionError('请求失败: ' + ((e && e.message) || String(e)))
+        }).finally(() => { setConstitutionBusy(false) })
+      }
+
+      function openConstitutionReset () {
+        if (!constitutionModified) return
+        setConstitutionResetError('')
+        setConstitutionResetOpen(true)
+      }
+
+      function closeConstitutionReset () {
+        if (constitutionBusy) return
+        setConstitutionResetOpen(false)
+        setConstitutionResetError('')
+      }
+
+      function confirmConstitutionReset () {
+        if (constitutionBusy) return
+        setConstitutionResetError('')
+        setConstitutionBusy(true)
+        api('reset_constitution', {}).then((res) => {
+          if (res && res.ok) {
+            setConstitutionResetOpen(false)
+            setConstitutionResetError('')
+          } else {
+            setConstitutionResetError((res && res.message) || '恢复默认通用工作宪法失败，请重试。')
+          }
+        }).catch((e) => {
+          setConstitutionResetError('请求失败: ' + ((e && e.message) || String(e)))
+        }).finally(() => { setConstitutionBusy(false) })
       }
 
       function startRun (playbookId) {
@@ -936,7 +1534,7 @@ window.__ModuleLoader__.load({
       }
 
       function openRoleCard (pb, roleName) {
-        const activeRun = runs.find((r) => r.status === 'running') || runs[0]
+        const activeRun = active || runs.find((r) => r.status === 'running') || runs[0]
         api('role_card', {
           playbookId: pb ? pb.id : undefined,
           roleName,
@@ -953,11 +1551,327 @@ window.__ModuleLoader__.load({
         })
       }
 
+      /* ---------- v3.12 超时策略：真实状态、规则摘要与用户干预抽屉 ---------- */
+      const timeoutData = (data && data.timeout) || { config: TO3_DEFAULT, members: {}, queue: [], summary: { total: 0, monitored: 0, pending: 0 }, serverAt: 0 }
+      const timeoutConfig = timeoutData.config || TO3_DEFAULT
+      const timeoutServerAt = Number.isFinite(timeoutData.serverAt) && timeoutData.serverAt > 0 ? timeoutData.serverAt : 0
+      if (clockAnchorRef.current.serverAt !== timeoutServerAt) {
+        clockAnchorRef.current = { serverAt: timeoutServerAt, localAt: Date.now() }
+      }
+      const timeoutElapsed = Math.max(0, (Number(clock) || 0) - clockAnchorRef.current.localAt)
+      const timeoutNow = (clockAnchorRef.current.serverAt || clockAnchorRef.current.localAt) + timeoutElapsed
+      const timeoutMembers = Object.keys(timeoutData.members || {}).map((k) => to3MemberView(timeoutData.members[k], timeoutConfig, timeoutElapsed, timeoutNow, t))
+      const timeoutQueue = (timeoutData.queue || []).map((q) => Object.assign({}, q, {
+        overdueText: '已超时 ' + to3Fmt(Math.max(0, (q.overdueMs || 0) + timeoutElapsed)),
+        disposeText: (q.disposedByLead || q.userPriority)
+          ? '已处置 · 不再自动升级'
+          : ((q.disposeLeftMs || 0) - timeoutElapsed <= 0
+            ? '等待自动升级'
+            : '距自动升级 ' + to3Fmt(Math.max(0, (q.disposeLeftMs || 0) - timeoutElapsed)))
+      }))
+      const timeoutSummary = timeoutData.summary || { total: 0, monitored: 0, pending: 0 }
+      const toDrawerMember = toDrawer ? timeoutMembers.find((m) => m.name === toDrawer) || null : null
+
+      function closeToDrawer () {
+        setToDrawer(null)
+        setToCustomMinutes('10')
+        setToError('')
+      }
+
+      function openToDrawer (name) {
+        setToError('')
+        setToCustomMinutes('10')
+        setToDrawer(name)
+      }
+
+      function to3Act (name, op, extra) {
+        if (!active || active.status !== 'running') {
+          setError('当前没有进行中的团队运行，无法执行超时干预。')
+          return
+        }
+        const payload = Object.assign({ runId: active.id, name, op }, extra || {})
+        api('timeout_action', payload).then((res) => {
+          if (res && res.ok) {
+            if (op === 'cancel-monitor' || op === 'restore-monitor') closeToDrawer()
+            return
+          }
+          const msg = (res && res.message) || '超时干预失败，请稍后重试'
+          setToError(msg)
+          setError(msg)
+        }).catch((e) => {
+          const msg = '超时干预失败: ' + ((e && e.message) || '请求异常')
+          setToError(msg)
+          setError(msg)
+        })
+      }
+
+      function to3Custom (name) {
+        const raw = String(toCustomMinutes == null ? '' : toCustomMinutes).trim()
+        const n = Number(raw)
+        if (!raw || !Number.isFinite(n) || Math.floor(n) !== n || n < 1 || n > 120) {
+          setToError('请输入 1–120 的整数分钟')
+          return
+        }
+        setToError('')
+        to3Act(name, 'extend-custom', { minutes: n })
+      }
+
+      function openTimeoutRules () {
+        const rawPct = Math.round((timeoutConfig && timeoutConfig.warningRatio != null ? timeoutConfig.warningRatio : TO3_CONFIG_DEFAULT.warningRatioPct / 100) * 100)
+        setToConfigDraft(to3DraftOf(timeoutConfig))
+        setToConfigError(Number.isFinite(rawPct) && (rawPct < 50 || rawPct > 95)
+          ? t('timeout.invalidWarningRatio') + '（当前后端值 ' + rawPct + '%，已夹取到 50–95 以便保存）'
+          : '')
+        setToConfigNotice('')
+        setTimeoutRulesOpen(true)
+      }
+
+      function closeTimeoutRules () {
+        setTimeoutRulesOpen(false)
+        setToConfigError('')
+        setToConfigNotice('')
+      }
+
+      function setToConfigField (k, v) {
+        setToConfigDraft(Object.assign({}, toConfigDraft || to3DraftOf(timeoutConfig), { [k]: v }))
+        setToConfigError('')
+        setToConfigNotice('')
+      }
+
+      function saveTo3Config (restoreDefault) {
+        if (toConfigBusy) return
+        const d = restoreDefault
+          ? { timeoutMinutes: String(TO3_CONFIG_DEFAULT.timeoutMinutes), warningRatio: String(TO3_CONFIG_DEFAULT.warningRatioPct), disposeMinutes: String(TO3_CONFIG_DEFAULT.disposeMinutes) }
+          : (toConfigDraft || to3DraftOf(timeoutConfig))
+        const err = to3ConfigErrorOf(d, t)
+        if (err) { setToConfigError(err); setToConfigNotice(''); return }
+        const parsed = {
+          timeoutMinutes: to3Int(d.timeoutMinutes, 1, 120),
+          warningRatio: to3Int(d.warningRatio, 50, 95) / 100,
+          disposeMinutes: to3Int(d.disposeMinutes, 1, 30)
+        }
+        setToConfigError('')
+        setToConfigBusy(true)
+        api('timeout_config', parsed).then((res) => {
+          if (res && res.ok) {
+            const notice = t('timeout.configSaved')
+            setToConfigNotice(notice)
+            setCopied(notice)
+            setToConfigDraft(to3DraftOf(Object.assign({}, timeoutConfig, parsed)))
+          } else {
+            setToConfigNotice('')
+            setToConfigError((res && res.message) || t('timeout.configSaveFailed'))
+          }
+        }).catch((e) => {
+          setToConfigNotice('')
+          setToConfigError(t('timeout.configSaveFailed') + ' ' + ((e && e.message) || ''))
+        }).finally(() => { setToConfigBusy(false) })
+      }
+
+      function renderTimeoutSection () {
+        const pill = '共 ' + timeoutSummary.total + ' 名 · 受监控 ' + timeoutSummary.monitored + ' · 待处置 ' + timeoutSummary.pending
+        return h('div', { className: 'to3-card', 'data-role': 'timeout-section', 'aria-label': '超时策略' },
+          h('div', { className: 'to3-head' },
+            h('div', { className: 'to3-title' },
+              h('span', { className: 'to3-ic', 'aria-hidden': 'true' }, '⏱'),
+              h('div', null,
+                h('strong', null, '超时策略 · 主 Agent 主动干预 / 用户手动干预'),
+                h('div', { className: 'to3-sub', 'data-role': 'timeout-subtitle' }, '当前 ' + timeoutConfig.timeoutMinutes + ' 分钟超时 · ' + Math.round(timeoutConfig.warningRatio * 100) + '% 即将超时 · 超时后 ' + timeoutConfig.disposeMinutes + ' 分钟未处置自动升级 · 用户干预立即生效（' + t('timeout.newOnlyNote') + '）')
+              )
+            ),
+            h('span', { className: 'mtp-pill gray', 'data-role': 'timeout-summary' }, pill),
+            h('button', { className: 'mt3-btn sm', type: 'button', onClick: openTimeoutRules }, '规则摘要')
+          ),
+          h('div', { className: 'to3-grid' },
+            h('div', { className: 'to3-main' },
+              h('div', { className: 'to3-subhead' },
+                h('strong', null, '子 Agent 超时监控'),
+                h('span', { className: 'to3-note' }, '阶段标签 · 倒计时 · 后端能力差异')
+              ),
+              h('div', { className: 'to3-member-list' },
+                timeoutMembers.length
+                  ? timeoutMembers.map((m) => h('div', { key: m.name, className: 'to3-member state-' + m.stageCls, title: '超时监控：' + m.stageLabel + ' · ' + m.timeText },
+                      h('div', { className: 'to3-member-top' },
+                        h('b', null, m.name),
+                        m.role && h('span', { className: 'to3-note' }, m.role),
+                        h('span', { className: 'mtp-pill ' + m.stagePill + ' to3-stage' },
+                          (m.stage === 'overdue' || m.stage === 'warning') && h('span', { className: 'mtp-dot pulse' }),
+                          ' ', m.stageLabel
+                        )
+                      ),
+                      h('div', { className: 'to3-member-cap' },
+                        h('b', null, m.capLabel), '· ', m.capShort, '· ', m.capDetail,
+                        m.cooldownHint && h('span', { className: 'to3-cooldown-hint', 'data-role': 'timeout-cooldown-hint' }, ' · ', m.cooldownHint)
+                      ),
+                      h('div', { className: 'to3-timer' },
+                        h('span', null, '超时倒计时'),
+                        h('span', { className: 'to3-time', 'data-role': 'timeout-time' }, m.timeText),
+                        h('span', null, m.detail)
+                      ),
+                      h('div', { className: 'to3-bar' }, h('i', { style: { width: m.barWidth + '%' } })),
+                      h('div', { className: 'to3-member-note ' + (m.stage === 'overdue' ? 'danger' : m.stage === 'warning' ? 'warn' : m.stage === 'requesting' ? 'info' : '') }, m.note),
+                      h('div', { className: 'to3-member-actions' },
+                        h('span', { className: 'to3-note' }, '用户干预优先于主 Agent'),
+                        m.stage === 'stopped'
+                          ? h('button', { className: 'mt3-btn sm', type: 'button', disabled: true }, m.stageLabel)
+                          : m.monitorCanceled
+                            ? h('button', { className: 'mt3-btn sm', type: 'button', onClick: () => to3Act(m.name, 'restore-monitor') }, '恢复超时监控')
+                            : m.requestStatus === 'requesting'
+                              ? h('span', { className: 'mtp-pill blue' }, '已发送停止请求，等待宿主确认')
+                              : h('button', { className: 'mt3-btn sm', type: 'button', 'data-role': 'timeout-intervene', onClick: () => openToDrawer(m.name) }, '干预')
+                      )
+                    ))
+                  : h('div', { className: 'to3-empty' }, '本次运行尚未登记受监控的子 Agent；成员由主 Agent 通过 star_report report_agent 登记后自动开始计时。')
+              ),
+              h('div', { className: 'to3-cap-note' },
+                h('b', null, '后端能力差异：'),
+                '本地 spawn「可强制停止」，宿主确认后显示「已停止」；Codex / Claude Code 等外部后端「仅能请求停止，无法确认进程终止」，请求中显示「请求停止中」，宿主确认后显示「停止请求已处理」。'
+              )
+            ),
+            h('div', { className: 'to3-queue' },
+              h('div', { className: 'to3-subhead' },
+                h('strong', null, '待主 Agent 处置'),
+                h('span', { className: 'mtp-pill amber', 'data-role': 'timeout-queue-count' }, timeoutQueue.length + ' 条')
+              ),
+              h('div', { className: 'to3-queue-list' },
+                timeoutQueue.length
+                  ? timeoutQueue.map((q) => h('div', { key: q.name, className: 'to3-queue-item' },
+                      h('div', { className: 'to3-queue-top' },
+                        h('b', null, q.name),
+                        h('span', { className: 'mtp-pill ' + (q.capStrong ? 'green' : 'amber') }, q.backendLabel),
+                        h('span', { className: 'to3-queue-elapsed' }, q.overdueText)
+                      ),
+                      h('p', null, q.role, ' · ', h('span', { className: 'suggest' }, q.suggest)),
+                      h('p', null, q.capDetail),
+                      h('p', null, '处置窗口：', q.disposeText, '（超时后 ' + timeoutConfig.disposeMinutes + ' 分钟未处置自动升级）'),
+                      h('div', { className: 'to3-queue-actions' },
+                        h('button', { className: 'mt3-btn sm primary', type: 'button', onClick: () => to3Act(q.name, 'extend') }, '延长'),
+                        h('button', { className: 'mt3-btn sm', type: 'button', onClick: () => to3Act(q.name, 'urge') }, '催促'),
+                        h('button', { className: 'mt3-btn sm', type: 'button', onClick: () => to3Act(q.name, 'reassign') }, '改派'),
+                        h('button', { className: 'mt3-btn sm', type: 'button', onClick: () => to3Act(q.name, 'split') }, '拆分重试'),
+                        h('button', { className: 'mt3-btn sm danger', type: 'button', onClick: () => to3Act(q.name, 'stop') }, '请求停止')
+                      )
+                    ))
+                  : h('div', { className: 'to3-empty' }, '当前没有待处置的超时成员。')
+              ),
+              h('div', { className: 'to3-priority' }, '用户干预立即生效且优先于主 Agent 自动处置；处置项移出队列并写入决策日志（标注「来源：主 Agent」/「来源：用户」）。')
+            )
+          )
+        )
+      }
+
+      function renderTimeoutRulesModal () {
+        const d = toConfigDraft || to3DraftOf(timeoutConfig)
+        const warnPct = Math.round(timeoutConfig.warningRatio * 100)
+        const remainPct = 100 - warnPct
+        return h('div', { className: 'mtp-modal-mask', onClick: () => setTimeoutRulesOpen(false), 'data-role': 'timeout-rules-mask' },
+          h('div', { className: 'mtp-modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': '超时策略 · 规则摘要', onClick: (e) => e.stopPropagation(), 'data-role': 'timeout-rules-modal' },
+            h('h3', null, '⏱ 超时策略 · 规则摘要'),
+            h('p', { className: 'desc' }, '主 Agent 主动干预与用户手动干预并行；以下规则显示当前配置值，可在下方编辑（来源：用户）。'),
+            h('ol', { className: 'to3-rule-list' },
+              h('li', null, h('b', null, '当前 ' + timeoutConfig.timeoutMinutes + ' 分钟超时'), '（可配置，1–120 整数分钟）：子 Agent 从运行开始计时，使用当前配置值或用户自定义时长。'),
+              h('li', null, h('b', null, warnPct + '% 即将超时阈值'), '：剩余时间低于 ' + remainPct + '% 时标记「即将超时」（琥珀色），插件提示主 Agent，可延长、催促或改派。'),
+              h('li', null, h('b', null, '超时后 ' + timeoutConfig.disposeMinutes + ' 分钟未处置自动升级'), '：超时后进入「待主 Agent 处置」队列；主 Agent 选择延长 / 催促 / 改派 / 拆分重试 / 请求停止后条目移出并写入决策日志（来源：主 Agent）；超过 ' + timeoutConfig.disposeMinutes + ' 分钟未处置则自动升级提醒。'),
+              h('li', null, h('b', null, '用户干预立即生效'), '且优先于主 Agent 自动处置：成员卡片或监控条「干预」入口支持 +5 分钟、自定义分钟数、催促主 Agent、改派、拆分重试、请求停止、取消超时监控（恢复不限时），写入决策日志并标注「来源：用户」。'),
+              h('li', null, h('b', null, '后端能力差异：'), '本地 spawn「可强制停止」并可由宿主确认退出；Codex / Claude Code 等外部后端「仅能请求停止，无法确认进程终止」。'),
+              h('li', null, h('b', null, '停止请求与宿主确认分开：'), '发出停止后显示「已发送停止请求，等待宿主确认」；宿主确认停止事件后，本地 spawn 显示「已停止」，外部后端显示「停止请求已处理」（未确认进程终止）。'),
+              h('li', null, h('b', null, '联动口径：'), t('timeout.linkageNote'))
+            ),
+            h('div', { className: 'to3-rule-note', 'data-role': 'timeout-rules-note' }, '当前配置：超时 ' + timeoutConfig.timeoutMinutes + ' 分钟、预警阈值 ' + warnPct + '%（剩余 ' + remainPct + '%）、处置窗口 ' + timeoutConfig.disposeMinutes + ' 分钟；' + t('timeout.newOnlyNote')),
+            h('div', { className: 'to3-config-form', 'data-role': 'timeout-config-form' },
+              h('div', { className: 'to3-config-title' }, t('timeout.configFormTitle')),
+              h('div', { className: 'to3-config-hint to3-note' }, t('timeout.configFormHint')),
+              h('div', { className: 'to3-config-row' },
+                h('label', { htmlFor: 'mt3-to3-timeout-minutes' }, t('timeout.fieldTimeoutMinutes')),
+                h('input', { id: 'mt3-to3-timeout-minutes', className: 'to3-input', type: 'number', min: '1', max: '120', step: '1', value: d.timeoutMinutes, 'aria-label': t('timeout.fieldTimeoutMinutes'), 'data-role': 'to3-config-timeout', disabled: toConfigBusy, onChange: (e) => setToConfigField('timeoutMinutes', e.target.value) }),
+                h('span', null, t('timeout.unitMinutes'))
+              ),
+              h('div', { className: 'to3-config-row' },
+                h('label', { htmlFor: 'mt3-to3-warning-ratio' }, t('timeout.fieldWarningRatio')),
+                h('input', { id: 'mt3-to3-warning-ratio', className: 'to3-input', type: 'number', min: '50', max: '95', step: '1', value: d.warningRatio, 'aria-label': t('timeout.fieldWarningRatio'), 'data-role': 'to3-config-warning', disabled: toConfigBusy, onChange: (e) => setToConfigField('warningRatio', e.target.value) }),
+                h('span', null, t('timeout.unitPercent'))
+              ),
+              h('div', { className: 'to3-config-row' },
+                h('label', { htmlFor: 'mt3-to3-dispose-minutes' }, t('timeout.fieldDisposeMinutes')),
+                h('input', { id: 'mt3-to3-dispose-minutes', className: 'to3-input', type: 'number', min: '1', max: '30', step: '1', value: d.disposeMinutes, 'aria-label': t('timeout.fieldDisposeMinutes'), 'data-role': 'to3-config-dispose', disabled: toConfigBusy, onChange: (e) => setToConfigField('disposeMinutes', e.target.value) }),
+                h('span', null, t('timeout.unitMinutes'))
+              ),
+              toConfigError && h('div', { className: 'mt3-err mtp-modal-err', role: 'alert', 'data-role': 'to3-config-error' }, toConfigError),
+              toConfigNotice && h('div', { className: 'to3-config-notice', 'data-role': 'to3-config-notice' }, toConfigNotice),
+              h('div', { className: 'to3-config-actions' },
+                h('button', { className: 'mt3-btn primary', type: 'button', 'data-role': 'to3-config-save', disabled: toConfigBusy, onClick: () => saveTo3Config(false) }, t('timeout.save')),
+                h('button', { className: 'mt3-btn', type: 'button', 'data-role': 'to3-config-reset', disabled: toConfigBusy, onClick: () => saveTo3Config(true) }, t('timeout.resetDefault'))
+              )
+            ),
+            h('div', { className: 'mtp-modal-foot' },
+              h('button', { className: 'mt3-btn primary', type: 'button', onClick: closeTimeoutRules }, '知道了')
+            )
+          )
+        )
+      }
+
+      function renderToDrawer () {
+        const m = toDrawerMember
+        if (!m) return null
+        const dis = !!m.disabled
+        return h('div', { className: 'mtp-modal-mask to3-drawer-mask', onClick: closeToDrawer, 'data-role': 'timeout-drawer-mask' },
+          h('div', { className: 'mtp-modal to3-drawer', role: 'dialog', 'aria-modal': 'true', 'aria-label': '干预 · ' + m.name, onClick: (e) => e.stopPropagation(), 'data-role': 'timeout-drawer' },
+            h('div', { className: 'to3-drawer-head' },
+              h('div', { style: { minWidth: 0, flex: 1 } },
+                h('h3', null, '干预 · ' + m.name),
+                h('div', { className: 'to3-note' }, (m.role || '子 Agent') + ' · 用户手动干预 · ' + m.capLabel)
+              ),
+              h('button', { className: 'mt3-btn sm ghost', type: 'button', 'aria-label': '关闭干预面板', onClick: closeToDrawer }, '×')
+            ),
+            h('div', { className: 'to3-drawer-body' },
+              h('div', { className: 'to3-priority' }, '用户干预立即生效且优先于主 Agent 自动处置；所有操作写入右侧决策日志并标注「来源：用户」。'),
+              (m.stage === 'paused' || m.monitorPaused) && h('div', { className: 'to3-priority', 'data-role': 'timeout-recovery-note' }, t('timeout.recoveryNote')),
+              h('div', { className: 'to3-drawer-sec' },
+                h('h4', null, '延长超时'),
+                h('p', null, '在当前剩余时间上追加；已超时成员延长后回到正常监控。'),
+                h('div', { className: 'row' },
+                  h('button', { className: 'mt3-btn sm primary', type: 'button', disabled: dis, onClick: () => to3Act(m.name, 'extend') }, '+5 分钟'),
+                  h('input', { className: 'to3-input', type: 'number', min: '1', max: '120', step: '1', value: toCustomMinutes, 'aria-label': '自定义延长分钟数', 'data-role': 'to3-custom-minutes', disabled: dis, onChange: (e) => { setToCustomMinutes(e.target.value); setToError('') } }),
+                  h('button', { className: 'mt3-btn sm', type: 'button', disabled: dis, onClick: () => to3Custom(m.name) }, '自定义延长')
+                ),
+                toError && h('div', { className: 'mt3-err mtp-modal-err', role: 'alert', 'data-role': 'to3-error' }, toError)
+              ),
+              h('div', { className: 'to3-drawer-sec' },
+                h('h4', null, '催促主 Agent 处置'),
+                h('p', null, '立即提醒主 Agent 并写入用户来源日志；超时待处置条目移出队列。'),
+                h('button', { className: 'mt3-btn sm', type: 'button', disabled: dis, onClick: () => to3Act(m.name, 'urge') }, '催促主 Agent')
+              ),
+              h('div', { className: 'to3-drawer-sec' },
+                h('h4', null, '改派给新 Agent'),
+                h('p', null, '新 Agent 接手任务，按默认 15 分钟重新计时，保留原后端。'),
+                h('button', { className: 'mt3-btn sm', type: 'button', disabled: dis, onClick: () => to3Act(m.name, 'reassign') }, '改派')
+              ),
+              h('div', { className: 'to3-drawer-sec' },
+                h('h4', null, '拆分重试'),
+                h('p', null, '拆成 2 个子任务并重试，超时重新计时 15 分钟。'),
+                h('button', { className: 'mt3-btn sm', type: 'button', disabled: dis, onClick: () => to3Act(m.name, 'split') }, '拆分重试')
+              ),
+              h('div', { className: 'to3-drawer-sec' },
+                h('h4', null, '请求停止'),
+                h('p', null, m.capDetail + '；发出后先显示「已发送停止请求，等待宿主确认」，宿主确认停止事件后才更新阶段标签。'),
+                h('button', { className: 'mt3-btn sm danger', type: 'button', disabled: dis, onClick: () => to3Act(m.name, 'stop') }, m.capStrong ? '请求停止（本地 spawn 可强制终止）' : '仅请求停止')
+              ),
+              h('div', { className: 'to3-drawer-sec' },
+                h('h4', null, '取消超时监控'),
+                h('p', null, '恢复不限时运行，不再触发即将超时与超时告警。'),
+                h('button', { className: 'mt3-btn sm', type: 'button', disabled: dis, onClick: () => to3Act(m.name, 'cancel-monitor') }, m.monitorCanceled ? '已取消监控' : '取消超时监控（恢复不限时）')
+              ),
+              h('div', { className: 'to3-priority', style: { marginTop: 10 } }, '当前阶段：' + m.stageLabel + ' · ' + m.timeText)
+            )
+          )
+        )
+      }
+
       /* ---------- Live Formation (prototype layout) ---------- */
       function renderAgentCard (a, i) {
         const tier = tierOf(a)
         const pct = pctOf(a)
-        const info = agentStatusInfo(a.status)
+        const info = memberSchedInfo(a, view ? null : sched) || agentStatusInfo(a.status)
         const modelLabel = [a.model, a.effort].filter(Boolean).join(' · ') || '未指定模型'
         const barCls = a.status === 'done' ? 'green' : a.status === 'waiting' ? 'amber' : a.status === 'stopped' ? 'gray' : ''
         return h('div', { className: 'mtp-agent', key: (a.name || 'agent') + i },
@@ -965,7 +1879,7 @@ window.__ModuleLoader__.load({
             h('div', { className: 'mtp-avatar', style: { background: AGENT_COLORS[i % AGENT_COLORS.length] } }, agentIcon(a)),
             h('div', { style: { minWidth: 0 } },
               h('div', { className: 'mtp-agent-name' }, a.name || 'agent'),
-              h('div', { className: 'mtp-agent-role' }, (a.role || '子 Agent') + ' · 由主 Agent 实时创建')
+              h('div', { className: 'mtp-agent-role' }, (a.role || '子 Agent') + ' · 主 Agent 派发')
             ),
             h('span', { className: 'mtp-spacer' }),
             h('span', { className: 'mtp-pill ' + info.cls },
@@ -976,7 +1890,7 @@ window.__ModuleLoader__.load({
           h('div', { className: 'mtp-agent-task' },
             h('div', { className: 'l' },
               h('span', null, '分配任务'),
-              h('span', null, a.status === 'done' ? '已验收' : a.status === 'waiting' ? '阻塞中' : a.status === 'stopped' ? '已停止' : '执行中')
+              h('span', null, a.status === 'done' ? '已验收' : a.status === 'waiting' ? '阻塞中' : a.status === 'stopped' ? '已停止' : a.status === 'idle' ? '空闲' : '执行中')
             ),
             h('div', { className: 't' }, a.task || '等待派发任务…')
           ),
@@ -1003,12 +1917,12 @@ window.__ModuleLoader__.load({
       function renderLiveProto () {
         const maxAgents = Number(p.maxAgents) || 8
         const shownAgents = view ? agentList : currentMembers
-        const protoTasks = view ? taskList : (active && Array.isArray(active.tasks) ? active.tasks : [])
+        const protoTasks = taskList
         const protoDoneTasks = protoTasks.filter((x) => x && x.status === 'done').length
         const protoTotalK = shownAgents.reduce((s, a) => s + parseTokenK(a && a.tokens), 0)
         const protoTierCount = new Set(shownAgents.map((a) => tierOf(a))).size
         const showZeroAlert = !view && liveActive && currentMembers.length === 0
-        const showHistory = !view && historyMembers.length > 0
+        const showHistory = !view && historyShown.length > 0
         const runInfo = viewStatus === 'done'
           ? { cls: 'green', text: '✓ 已完成', pulse: false }
           : viewStatus === 'stopped'
@@ -1021,7 +1935,7 @@ window.__ModuleLoader__.load({
           : viewStatus === 'stopped'
             ? { cls: 'gray', text: '已停止' }
             : viewStatus === 'running'
-              ? { cls: 'blue', text: '编排中' }
+              ? (!view && liveActive && currentMembers.length === 0 ? { cls: 'gray', text: '待命' } : { cls: 'blue', text: '编排中' })
               : { cls: 'gray', text: '待命' }
         const metric = (label, value, small, pct, color) => h('div', { className: 'mtp-metric', key: label },
           h('div', { className: 'k' }, label),
@@ -1062,6 +1976,7 @@ window.__ModuleLoader__.load({
             metric('累计 Token', protoTotalK.toFixed(1), 'k tok', undefined, undefined),
             metric('预算消耗', budgetPct, '%', budgetPct, 'var(--mtp-amber)')
           ),
+          !view && sched && h('div', { className: 'mtp-note mtp-sched-summary', role: 'status' }, schedLine),
           h('div', { className: 'mtp-sec' },
             h('h2', null, '编队总控'),
             h('span', { className: 'mtp-pill blue' }, '主 Agent = 当前会话'),
@@ -1097,13 +2012,14 @@ window.__ModuleLoader__.load({
                   : '尚未启动编队。点击「＋ 新建团队」开始，或播放编队演示。'
             )
           ),
+          renderTimeoutSection(),
           h('div', { className: 'mtp-sec' },
             h('h2', null, '子 Agent 实时状态'),
             h('span', { className: 'mtp-note' }, '状态 · 分配任务 · 模型与推理强度 · 用量（数据由宿主投影实时推送，无需刷新）')
           ),
           showZeroAlert && h('div', { className: 'mtp-alert', role: 'alert' },
             h('b', null, '⚠ 本次运行尚未委派子 Agent（0 名）'),
-            h('span', null, '主 Agent 需先 star_report start_run，再在一条消息内并行派发 subagent；0 名子 Agent 的运行不能由主 Agent 直接 finish_run，历史成员不计入本次运行。')
+            h('span', null, '主 Agent 需先 star_report start_run，再按「先复用后新建」委派：先 list_agents 查空闲可续接成员，用 send_message 续接，无匹配或冷却中才新建 subagent；0 名子 Agent 的运行不能由主 Agent 直接 finish_run，历史成员不算本次团队。')
           ),
           h('div', { className: 'mtp-grid' },
             shownAgents.length
@@ -1111,7 +2027,7 @@ window.__ModuleLoader__.load({
               : h('div', { className: 'mtp-empty' },
                 h('div', { className: 'big' }, '◈'),
                 h('b', null, view ? '尚未创建子 Agent' : '本次运行尚未委派子 Agent'),
-                h('div', { style: { marginTop: 6 } }, view ? '主 Agent 将在拆解目标后实时创建所需成员，并为其分配分工与模型。' : '主 Agent 先 star_report start_run，再在同一会话内并行创建子 Agent；历史成员单独列示，不计入本次运行。'),
+                h('div', { style: { marginTop: 6 } }, view ? '主 Agent 将在拆解目标后优先复用空闲可续接成员，再按需派发子 Agent 并分配分工与模型。' : '主 Agent 先 star_report start_run，再先 list_agents 查空闲可续接成员，用 send_message 续接，无匹配或冷却中才新建 subagent；历史成员不算本次团队，但可优先复用。'),
                 (view || !liveActive) && h('div', { style: { marginTop: 12, display: 'flex', gap: 8, justifyContent: 'center', flexWrap: 'wrap' } },
                   h('button', { className: 'mt3-btn sm primary', onClick: playDemo }, '▶ 播放编队演示'),
                   h('button', { className: 'mt3-btn sm', onClick: () => openNewTeam('auto') }, '＋ 新建团队')
@@ -1120,12 +2036,13 @@ window.__ModuleLoader__.load({
           ),
           showHistory && h('div', { className: 'mtp-sec', style: { marginTop: 22 } },
             h('h2', null, '历史成员'),
-            h('span', { className: 'mtp-note' }, '历史成员（不计入本次运行）')
+            h('span', { className: 'mtp-note' }, '历史成员不算本次团队，但可优先复用：先 list_agents 查空闲可续接成员，用 send_message 续接，无匹配或冷却中才新建 subagent · 历史成员（不计入本次运行）')
           ),
           showHistory && h('div', { className: 'mtp-history-members' },
-            historyMembers.map((a, i) => h('div', { className: 'mtp-history-member', key: (a.runId || 'history') + ':' + (a.name || i) + ':' + i },
+            historyShown.map((a, i) => h('div', { className: 'mtp-history-member', key: (a.runId || 'history') + ':' + (a.name || i) + ':' + i },
               h('b', null, a.name || 'agent'),
-              h('span', null, (a.role || '子 Agent') + ' · ' + (a.runStatus === 'done' ? '已完成' : a.runStatus === 'stopped' ? '已停止' : '历史运行')),
+              a.reusable && h('span', { className: 'mtp-pill green' }, '空闲可续接'),
+              h('span', null, (a.role || '子 Agent') + ' · ' + (a.reusable ? '空闲可续接' : a.runStatus === 'done' ? '已完成' : a.runStatus === 'stopped' ? '已停止' : '历史运行')),
               a.goal && h('span', { className: 'meta' }, '· ' + a.goal)
             ))
           )
@@ -1376,14 +2293,15 @@ window.__ModuleLoader__.load({
           h('div', { className: 'mtp-modal', onClick: (e) => e.stopPropagation() },
             h('h3', null, '模型与预算策略'),
             h('p', { className: 'desc' }, '主 Agent 在白名单内自主选择模型；三档映射从 DSH 实际模型目录中选择。Host 启用子 Agent 模型选择时按白名单校验，未启用时仅保存为偏好。'),
+            error && h('div', { className: 'mt3-err mtp-modal-err', role: 'alert' }, error),
             h('div', { className: 'mtp-field' },
               h('label', null, '运行护栏'),
               h('div', { className: 'mtp-row' },
                 '最大子 Agent', h('input', { type: 'number', min: 1, max: 32, value: d.maxAgents, onChange: (e) => setField('maxAgents', e.target.value) }),
                 '最大并发', h('input', { type: 'number', min: 1, max: 8, value: d.maxConcurrent, onChange: (e) => setField('maxConcurrent', e.target.value) }),
-                '预算上限', h('input', { type: 'number', min: 5, max: 1000, value: d.budgetK, onChange: (e) => setField('budgetK', e.target.value) }), 'k token'
+                '预算上限', h('input', { type: 'number', min: 5, max: 1000, step: 1, 'aria-label': '预算上限（单位 k token，范围 5–1000 的整数）', value: d.budgetK, onChange: (e) => setField('budgetK', e.target.value) }), 'k token'
               ),
-              h('div', { className: 'mtp-hint' }, '预算上限按 k token 计，保存后立即生效。受 DSH 原生限制：默认最大活跃子 Agent 8、最大递归深度 1（星形编队）。')
+              h('div', { className: 'mtp-hint' }, '预算上限范围 5–1000，单位 k token（如 100 = 100k token = 100,000 token），须为整数，保存后立即生效。受 DSH 原生限制：默认最大活跃子 Agent 8、最大递归深度 1（星形编队）。')
             ),
             h('div', { className: 'mtp-field' },
               h('div', { className: 'mtp-tier-head' },
@@ -1437,7 +2355,7 @@ window.__ModuleLoader__.load({
             ),
             h('div', { className: 'mtp-modal-foot' },
               h('button', { className: 'mt3-btn', onClick: closePolicy }, '取消'),
-              h('button', { className: 'mt3-btn primary', disabled: busy || loading || blocking, onClick: savePolicy }, busy ? '保存中…' : '保存策略')
+              h('button', { className: 'mt3-btn primary', disabled: busy || blocking, onClick: savePolicy }, busy ? '保存中…' : '保存策略')
             )
           )
         )
@@ -1535,57 +2453,151 @@ window.__ModuleLoader__.load({
         return h('div', null,
           h('div', { className: 'mt3-card' },
             h('div', { className: 'mt3-bar', style: { justifyContent: 'space-between', marginBottom: 6 } },
-              h('h2', { style: { margin: 0 } }, '通用工作宪法 · 始终生效'),
-              h('span', { className: 'mt3-tag green' }, '自由编队同样适用')
+              h('div', { className: 'mt3-bar' },
+                h('h2', { style: { margin: 0 } }, '通用工作宪法 · 始终生效'),
+                h('span', { className: 'mt3-tag green' }, '自由编队同样适用'),
+                h('span', {
+                  className: 'mt3-tag ' + (constitutionModified ? 'amber' : 'green'),
+                  'data-role': 'constitution-state',
+                  title: constitutionModified ? '当前内容与默认的 8 条不同' : '当前为最初的 8 条默认宪法'
+                }, constitutionModified ? '已自定义' : '默认')
+              ),
+              h('div', { className: 'mt3-bar' },
+                h('button', {
+                  id: 'mt3-constitution-edit', className: 'mt3-btn sm', disabled: busy || constitutionBusy,
+                  title: '编辑通用工作宪法', onClick: openConstitutionEditor
+                }, '✎ 编辑宪法'),
+                h('button', {
+                  id: 'mt3-constitution-reset', className: 'mt3-btn sm', disabled: busy || constitutionBusy || !constitutionModified,
+                  title: constitutionModified ? '还原为最初的 8 条默认宪法' : '当前已是默认内容',
+                  onClick: openConstitutionReset
+                }, '↺ 恢复默认')
+              )
             ),
             h('p', { className: 'mt3-sub' }, '无论是否绑定方法论，所有子 Agent 的 prompt 都无条件包含以下原则；它是自由编队的最低行为契约。'),
+            h('p', { className: 'mt3-note', style: { marginTop: 4 } }, '修改保存到本机插件状态，对所有会话生效；可随时「恢复默认」逐字还原最初的 8 条默认宪法。'),
             h('ul', { className: 'mt3-list', style: { marginTop: 10 } }, constitution.map((c, i) => h('li', { key: i }, c)))
           ),
           h('div', { className: 'mt3-card' },
             h('h2', null, '方法论库（Playbooks）'),
             h('p', { className: 'mt3-sub' }, '主 Agent 根据目标自动匹配；未命中时自由编队。也可手动选用或生成角色卡查看注入内容。'),
-            h('div', { className: 'mt3-pills', style: { marginTop: 12 } }, playbooks.map((pb) =>
-              h('button', { key: pb.id, className: 'mt3-pill ' + (currentPb && currentPb.id === pb.id ? 'on' : ''), onClick: () => setPbId(pb.id) },
-                pb.name + (pb.builtin ? '' : ' · 自定义')
+            h('div', { className: 'pb-tabs', role: 'tablist', style: { marginTop: 12 } }, playbooks.map((pb) => {
+              const on = !!(currentPb && currentPb.id === pb.id)
+              return h('button', {
+                key: pb.id, type: 'button', role: 'tab', 'aria-selected': on,
+                className: 'pb-tab' + (on ? ' on' : ''),
+                'data-icon': pb.icon || '🧩',
+                title: pb.description || pb.name,
+                onClick: () => setPbId(pb.id)
+              },
+                h('span', null, pb.name),
+                h('span', { className: 'pb-tab-n', title: '推荐角色数', 'data-n': (pb.roles || []).length }),
+                !pb.builtin && h('span', { className: 'pb-tab-flag', 'data-flag': '自定义' })
               )
-            )),
-            currentPb && h('div', null,
-              h('div', { className: 'mt3-bar', style: { justifyContent: 'space-between' } },
-                h('h3', { style: { fontSize: 15 } }, currentPb.name),
-                h('div', { className: 'mt3-bar' },
-                  h('button', { className: 'mt3-btn sm ghost', onClick: () => openRoleCard(currentPb, currentPb.roles[0] && currentPb.roles[0].name) }, '预览角色卡'),
-                  h('button', { className: 'mt3-btn sm primary', disabled: busy, onClick: () => { setChosenPb(currentPb.id); openNewTeam(currentPb.id) } }, '选用此方法论')
-                )
-              ),
-              h('p', { className: 'mt3-sub', style: { margin: '6px 0 12px' } }, currentPb.description),
-              h('div', { className: 'mt3-chips', style: { marginBottom: 12 } },
-                (currentPb.keywords || []).slice(0, 12).map((k) => h('span', { key: k, className: 'mt3-tag' }, k))
-              ),
-              h('div', { className: 'mt3-grid' },
-                h('div', null,
-                  h('h3', null, '领域原则'),
-                  h('ul', { className: 'mt3-list' }, (currentPb.principles || []).map((x, i) => h('li', { key: i }, x))),
-                  h('h3', { style: { marginTop: 14 } }, '验收清单'),
-                  h('ul', { className: 'mt3-list' }, (currentPb.checklist || []).map((x, i) => h('li', { key: i }, x)))
+            })),
+            currentPb && (() => { const pb = currentPb
+              const roles = pb.roles || []
+              const principles = pb.principles || []
+              const checklist = (pb.checklist && pb.checklist.length)
+                ? pb.checklist
+                : roles.map((r) => (r.doD || []).join('；')).filter(Boolean)
+              const standards = (pb.standards && pb.standards.length) ? pb.standards : ['通用工作宪法']
+              const asList = (v, sep) => Array.isArray(v) ? v.join(sep) : (v ? String(v) : '')
+              const pbTierClass = (tier) => tier === 'strong' ? 'purple' : (tier === 'economy' ? 'green' : 'blue')
+              return h('div', { className: 'pb-detail', role: 'tabpanel', 'aria-label': pb.name + ' 详情' },
+                h('div', { className: 'pb-head' },
+                  h('div', { className: 'pb-icon', 'aria-hidden': 'true' }, pb.icon || '◈'),
+                  h('div', { className: 'pb-head-main' },
+                    h('h3', { className: 'pb-name' }, pb.name,
+                      h('span', { className: 'mtp-pill ' + (pb.builtin ? 'gray' : 'purple') }, pb.builtin ? '内置' : '自定义')
+                    ),
+                    pb.description && h('div', { className: 'pb-route' }, pb.description.split('→').map((s, i, arr) =>
+                      i === 0 ? s : [h('span', { className: 'pb-arrow', 'aria-hidden': 'true' }, '→'), s]
+                    ))
+                  ),
+                  h('div', { className: 'pb-actions' },
+                    !pb.builtin && h('button', {
+                      className: 'mt3-btn sm pb-del', disabled: busy,
+                      onClick: () => api('delete_playbook', { id: pb.id }).then(() => setPbId('software-engineering'))
+                    }, '删除此自定义方法论'),
+                    h('button', {
+                      className: 'mt3-btn sm ghost',
+                      onClick: () => openRoleCard(pb, roles[0] && roles[0].name)
+                    }, '预览角色卡'),
+                    h('button', {
+                      className: 'mt3-btn sm primary', disabled: busy,
+                      onClick: () => { setChosenPb(currentPb.id); openNewTeam(currentPb.id) }
+                    }, '选用此方法论')
+                  )
                 ),
-                h('div', null,
-                  h('h3', null, '角色分工与模型档位'),
-                  (currentPb.roles || []).map((r) =>
-                    h('div', { className: 'mt3-roleline', key: r.name },
-                      h('div', { className: 'mt3-bar' },
-                        h('b', null, r.role),
-                        h('span', { className: 'mt3-tag violet' }, TIER_LABEL[r.tier] || r.tier),
-                        h('button', { className: 'mt3-btn sm ghost', style: { marginLeft: 'auto' }, onClick: () => openRoleCard(currentPb, r.name) }, '角色卡')
+                h('p', { className: 'pb-desc' }, pb.description || ''),
+                h('div', { className: 'pb-kw' }, (pb.keywords || []).slice(0, 12).map((k) =>
+                  h('span', { key: k, className: 'tag' }, k)
+                )),
+                h('div', { className: 'pb-grid' },
+                  h('div', { className: 'pb-side' },
+                    h('section', { className: 'pb-box', 'data-pb': 'principles' },
+                      h('div', { className: 'pb-box-h' },
+                        h('span', { className: 'pb-box-ic', 'aria-hidden': 'true' }, '◆'), '领域原则',
+                        h('span', { className: 'pb-count' }, principles.length + ' 条')
                       ),
-                      h('p', { className: 'mt3-note' }, (r.responsibilities || []).join('；')),
-                      r.deliverables && r.deliverables.length && h('p', { className: 'mt3-note' }, '交付：' + r.deliverables.join(' / ')),
-                      r.doD && r.doD.length && h('p', { className: 'mt3-note' }, 'DoD：' + r.doD.join('；'))
+                      h('ol', { className: 'pb-list pb-num' }, principles.length
+                        ? principles.map((x, i) => h('li', { key: i }, x))
+                        : h('li', null, '遵循通用工作宪法。'))
+                    ),
+                    h('section', { className: 'pb-box', 'data-pb': 'checklist' },
+                      h('div', { className: 'pb-box-h' },
+                        h('span', { className: 'pb-box-ic blue', 'aria-hidden': 'true' }, '✓'), '验收清单',
+                        h('span', { className: 'pb-count' }, checklist.length + ' 项')
+                      ),
+                      h('ul', { className: 'pb-list pb-check' }, checklist.length
+                        ? checklist.map((x, i) => h('li', { key: i }, x))
+                        : h('li', null, '交付物经主 Agent 验收通过。'))
+                    ),
+                    h('section', { className: 'pb-box', 'data-pb': 'standards' },
+                      h('div', { className: 'pb-box-h' },
+                        h('span', { className: 'pb-box-ic amber', 'aria-hidden': 'true' }, '§'), '适用标准',
+                        h('span', { className: 'pb-count' }, standards.length + ' 条')
+                      ),
+                      h('div', { className: 'pb-std' }, standards.map((s, i) =>
+                        h('span', { key: i, className: 'tag' }, s)
+                      ))
                     )
+                  ),
+                  h('div', { className: 'pb-roles' },
+                    h('div', { className: 'pb-col-h' }, '角色分工与模型档位',
+                      h('span', { className: 'pb-count' }, roles.length + ' 个角色')
+                    ),
+                    roles.map((r, ri) => h('article', { key: r.name, className: 'pb-role', 'data-pb-role': ri },
+                      h('div', { className: 'pb-role-top' },
+                        h('b', { className: 'pb-role-name' }, r.role || r.name),
+                        h('span', { className: 'pb-role-id' }, r.name),
+                        h('span', { className: 'mtp-pill ' + pbTierClass(r.tier) }, (TIER_LABEL[r.tier] || r.tier || '标准') + '档'),
+                        h('button', {
+                          type: 'button', className: 'pb-role-btn',
+                          title: '查看 ' + r.name + ' 的角色卡',
+                          onClick: () => openRoleCard(pb, r.name)
+                        }, '角色卡 →')
+                      ),
+                      h('div', { className: 'pb-role-rows' },
+                        h('div', { className: 'pb-row' },
+                          h('span', { className: 'pb-row-k k-duty' }, '职责'),
+                          h('span', { className: 'pb-row-v' }, asList(r.responsibilities, '；') || (r.role || ''))
+                        ),
+                        h('div', { className: 'pb-row' },
+                          h('span', { className: 'pb-row-k k-deliv' }, '交付'),
+                          h('span', { className: 'pb-row-v' }, asList(r.deliverables, ' / ') || '按职责提交可验收产出')
+                        ),
+                        h('div', { className: 'pb-row' },
+                          h('span', { className: 'pb-row-k k-dod' }, 'DoD'),
+                          h('span', { className: 'pb-row-v' }, asList(r.doD, '；') || '交付物经主 Agent 验收通过')
+                        )
+                      )
+                    ))
                   )
                 )
-              ),
-              !currentPb.builtin && h('button', { className: 'mt3-btn sm danger', style: { marginTop: 10 }, disabled: busy, onClick: () => api('delete_playbook', { id: currentPb.id }).then(() => setPbId('software-engineering')) }, '删除此自定义方法论')
-            )
+              )
+            })()
           ),
           h('div', { className: 'mt3-card' },
             h('h2', null, '新建自定义方法论'),
@@ -1782,6 +2794,50 @@ window.__ModuleLoader__.load({
         )
       }
 
+      function renderConstitutionEditor () {
+        const draft = constitutionDraft == null ? '' : constitutionDraft
+        const count = draft.split(/\r?\n/).map((s) => s.trim()).filter(Boolean).length
+        return h('div', { className: 'mtp-modal-mask', 'data-role': 'constitution-editor-mask', onClick: closeConstitutionEditor },
+          h('div', { className: 'mtp-modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': '编辑通用工作宪法', 'data-role': 'constitution-editor', onClick: (e) => e.stopPropagation() },
+            h('h3', null, '编辑通用工作宪法'),
+            h('p', { className: 'desc' }, '每行一条，格式：标题：描述；1–24 条，每条不超过 300 字。保存后立即作用于通用宪法列表、角色卡预览与所有会话的提示词；可随时「恢复默认」逐字还原最初的 8 条。'),
+            constitutionError && h('div', { className: 'mt3-err mtp-modal-err', role: 'alert', 'data-role': 'constitution-error' }, constitutionError),
+            h('div', { className: 'mtp-field' },
+              h('label', { htmlFor: 'mt3-constitution-input' }, '宪法条目（每行一条）'),
+              h('textarea', {
+                id: 'mt3-constitution-input', 'data-role': 'constitution-input', className: 'mt3-textarea', rows: 12,
+                style: { minHeight: 220, lineHeight: 1.7, fontFamily: 'inherit' },
+                value: draft, disabled: constitutionBusy,
+                placeholder: '先读后改：改前先读现状与约定，不凭猜测覆盖。\n最小变更：只做范围内必要改动，不擅自扩大或引入无关依赖。',
+                onChange: (e) => {
+                  setConstitutionDraft(e.target.value)
+                  if (constitutionError) setConstitutionError('')
+                }
+              }),
+              h('div', { className: 'mtp-hint', 'data-role': 'constitution-count' }, `当前 ${count} 条（1–24 条，每条不超过 300 字）`)
+            ),
+            h('div', { className: 'mtp-modal-foot' },
+              h('button', { id: 'mt3-constitution-cancel', className: 'mt3-btn', disabled: constitutionBusy, onClick: closeConstitutionEditor }, '取消'),
+              h('button', { id: 'mt3-constitution-save', className: 'mt3-btn primary', disabled: constitutionBusy, onClick: saveConstitution }, constitutionBusy ? '保存中…' : '保存宪法')
+            )
+          )
+        )
+      }
+
+      function renderConstitutionResetModal () {
+        return h('div', { className: 'mtp-modal-mask', 'data-role': 'constitution-reset-mask', onClick: closeConstitutionReset },
+          h('div', { className: 'mtp-modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': '恢复默认通用工作宪法', 'data-role': 'constitution-reset-modal', onClick: (e) => e.stopPropagation() },
+            h('h3', null, '恢复默认通用工作宪法？'),
+            h('p', { className: 'desc' }, '将把通用工作宪法逐字还原为最初的 8 条默认内容，当前自定义的内容会被覆盖，且无法撤销。'),
+            constitutionResetError && h('div', { className: 'mt3-err mtp-modal-err', role: 'alert', 'data-role': 'constitution-reset-error' }, constitutionResetError),
+            h('div', { className: 'mtp-modal-foot' },
+              h('button', { id: 'mt3-constitution-reset-cancel', className: 'mt3-btn', disabled: constitutionBusy, onClick: closeConstitutionReset }, '取消'),
+              h('button', { id: 'mt3-constitution-reset-confirm', className: 'mt3-btn danger', disabled: constitutionBusy, onClick: confirmConstitutionReset }, constitutionBusy ? '恢复中…' : '恢复默认')
+            )
+          )
+        )
+      }
+
       return h('div', { className: 'mt3-wrap' },
         h('div', { className: 'mtp-top' },
           h('div', { className: 'mtp-brand' },
@@ -1797,6 +2853,7 @@ window.__ModuleLoader__.load({
           h('span', { className: 'mtp-spacer' }),
           copied && h('span', { className: 'mtp-pill green' }, copied),
           h('button', { className: 'mt3-btn sm', onClick: openPolicy }, '⚙ 模型与预算'),
+          h('button', { className: 'mt3-btn sm', onClick: openTimeoutRules }, t('nav.timeout')),
           h('button', { className: 'mt3-btn sm primary', onClick: () => openNewTeam('auto') }, '＋ 新建团队'),
           h('button', { className: 'mt3-btn sm ghost', onClick: load }, t('refresh')),
           h('button', { className: 'mt3-btn sm ghost', onClick: backToConversation }, '← ' + t('back'))
@@ -1828,8 +2885,12 @@ window.__ModuleLoader__.load({
         ),
         newTeamOpen && renderNewTeamModal(),
         policyOpen && renderPolicyModal(),
+        timeoutRulesOpen && renderTimeoutRulesModal(),
+        toDrawerMember && renderToDrawer(),
         reportRun && renderReportModal(),
-        agentModal && renderAgentModal()
+        agentModal && renderAgentModal(),
+        constitutionDraft != null && renderConstitutionEditor(),
+        constitutionResetOpen && renderConstitutionResetModal()
       )
     }
 
@@ -1860,7 +2921,18 @@ window.__ModuleLoader__.load({
         try {
           ctx.slots.inject('main', () => ctx.slots.register({
             name: 'main', key: PANEL_ID,
-            inject: () => ({ t, backToConversation })
+            inject: () => ({
+              t,
+              backToConversation,
+              getCurrentSessionId: () => {
+                try {
+                  const uiSession = softGet('uiSession')
+                  const source = uiSession && uiSession.adapter && uiSession.adapter.current
+                  const binding = source && typeof source.getSnapshot === 'function' ? source.getSnapshot() : null
+                  return binding && binding.key ? String(binding.key) : ''
+                } catch (e) { return '' }
+              }
+            })
           }, Panel))
         } catch (e) { console.error('[my-teams] main panel failed:', e) }
       }

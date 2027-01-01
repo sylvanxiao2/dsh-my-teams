@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>星阵 · 重设计交互原型 v2</title>
+<title>星阵 · 重设计交互原型（对齐实现 v3.11.0 验收修复，已提交 424f7e7，66/66）</title>
 <style>
   :root{
     --bg:#f5f6f8; --panel:#ffffff; --soft:#f9fafb; --line:#e6e8ec; --line-strong:#d5d9e0;
@@ -240,6 +240,10 @@
   .constitution{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:15px 17px;box-shadow:var(--shadow)}
   .constitution h3{margin:0 0 4px;font-size:13px}
   .constitution .sub{font-size:11px;color:var(--text-3);margin-bottom:10px}
+  .constitution .con-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:4px}
+  .constitution .con-head h3{margin:0;font-size:13px}
+  .constitution .con-head .spacer{flex:1}
+  .constitution .con-head .btn:disabled{opacity:.45;cursor:not-allowed;background:var(--soft)}
   .principles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:repeat(3,auto);grid-auto-flow:column;gap:7px 18px;margin:0;padding:0;list-style:none;counter-reset:pr}
   .principles li{counter-increment:pr;position:relative;padding-left:24px;font-size:12px;color:var(--text-2);line-height:1.6}
   .principles li::before{content:counter(pr);position:absolute;left:0;top:1px;width:17px;height:17px;border-radius:50%;background:var(--accent-soft);color:#0b8062;font-size:10px;font-weight:700;display:grid;place-items:center}
@@ -273,6 +277,8 @@
   .field input[type=number]:focus,.field select:focus,.field input[type=text]:focus,.field textarea:focus{border-color:var(--blue);box-shadow:0 0 0 3px var(--blue-soft)}
   .field input[type=number]{width:68px}
   .field .hint{font-size:11px;color:var(--text-3);margin-top:5px;line-height:1.5}
+  .policy-err{margin:0 0 12px;padding:8px 10px;border:1px solid #f3c6c6;border-radius:8px;background:var(--red-soft);color:var(--red);font-size:12px;line-height:1.55}
+  .policy-err[hidden]{display:none}
   .tier-row{display:flex;align-items:center;gap:8px;margin-bottom:7px;font-size:12px}
   .tier-row .name{width:74px;color:var(--text-2);flex:none}
   .tier-row select{flex:1;min-width:0}
@@ -322,6 +328,112 @@
   .guardrail-hint{display:flex;gap:6px;flex-wrap:wrap;font-size:11px;color:var(--text-3);margin-top:6px}
   .guardrail-hint span{background:var(--gray-soft);border-radius:5px;padding:2px 7px}
 
+  /* v3.11 实现版：调度状态行 / 原型演示控件 / 本次成员与历史成员 */
+  .schedule-bar{display:flex;gap:12px;align-items:flex-start;flex-wrap:wrap;background:var(--panel);border:1px solid var(--line);border-left:4px solid var(--blue);border-radius:12px;padding:12px 14px;margin-bottom:16px;box-shadow:var(--shadow)}
+  .schedule-bar.has-warn{border-left-color:var(--amber)}
+  .schedule-bar.has-danger{border-left-color:var(--red)}
+  .schedule-icon{width:28px;height:28px;flex:none;border-radius:8px;background:var(--blue-soft);color:var(--blue);display:grid;place-items:center;font-size:14px}
+  .schedule-main{flex:1;min-width:220px}
+  .schedule-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .schedule-head strong{font-size:12px}
+  .schedule-head .note{font-size:10.5px;color:var(--text-3);line-height:1.5}
+  .schedule-line{font-size:14px;font-weight:650;margin-top:6px;line-height:1.5;font-variant-numeric:tabular-nums}
+  .schedule-line b{font-weight:700;color:var(--text)}
+  .schedule-line .sep{color:var(--text-3);font-weight:400}
+  .schedule-detail{font-size:11px;color:var(--text-2);line-height:1.6;margin-top:4px}
+  .schedule-detail code{font-size:10.5px}
+  .demo-panel{flex:0 0 auto;display:flex;flex-direction:column;gap:6px;align-items:flex-end;border-left:1px dashed var(--line);padding-left:12px}
+  .demo-panel .demo-label{font-size:10px;color:#92400e;background:var(--amber-soft);border:1px solid #f0cf9a;border-radius:5px;padding:2px 7px;font-weight:600;line-height:1.5}
+  .demo-panel .demo-btns{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+  .demo-panel .demo-note{font-size:10px;color:var(--text-3);line-height:1.55;text-align:right;max-width:280px}
+  .agent-card.state-cooldown{border-color:#f0cf9a;background:linear-gradient(180deg,#fffdf9 0%,#ffffff 60%)}
+  .agent-card.state-context{border-color:#f3c6c6;background:linear-gradient(180deg,#fffafa 0%,#ffffff 60%)}
+  .agent-note{margin-top:9px;padding:7px 9px;border-radius:7px;font-size:11px;line-height:1.55}
+  .agent-note.warn{background:var(--amber-soft);color:#92400e}
+  .agent-note.danger{background:var(--red-soft);color:#991b1b}
+  .members-wrap{display:flex;flex-direction:column;gap:10px;margin-bottom:12px}
+  .members-group{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+  .members-group.history{background:#fbfcfd;border-style:dashed}
+  .members-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:7px}
+  .members-head h3{margin:0;font-size:12px;font-weight:650}
+  .members-head .note{font-size:10.5px;color:var(--text-3);line-height:1.5}
+  .member-strip{display:flex;gap:6px;flex-wrap:wrap}
+  .member-chip.current,.member-chip.history{display:inline-flex;align-items:center;gap:4px;line-height:1.5;cursor:default}
+  .member-chip.current{background:var(--blue-soft);border-color:#c7dbff;color:#1e40af;font-size:11px;font-weight:600}
+  .member-chip.current .ms{font-weight:500;opacity:.85}
+  .member-chip.current.amber{background:var(--amber-soft);border-color:#f0cf9a;color:#92400e}
+  .member-chip.current.red{background:var(--red-soft);border-color:#f3c6c6;color:#991b1b}
+  .member-chip.current.green{background:var(--accent-soft);border-color:#b8e6d8;color:#0b8062}
+  .member-chip.current.gray{background:var(--gray-soft);border-color:var(--line);color:var(--text-2)}
+  .member-chip.history{background:#fff;border:1px dashed var(--line-strong);color:var(--text-3);cursor:default;font-size:11px}
+  .member-chip.history .ms{color:var(--text-3);opacity:.9}
+  .protocol-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px 14px;margin:0;padding:0;list-style:none}
+  .protocol-grid li{font-size:12px;color:var(--text-2);line-height:1.6;padding-left:17px;position:relative}
+  .protocol-grid li::before{content:"◆";position:absolute;left:0;top:0;color:var(--accent);font-size:10px}
+  .protocol-grid li b{color:var(--text)}
+  .six-elements{display:flex;gap:6px;flex-wrap:wrap;margin-top:9px}
+  .six-elements .tag{font-size:11px;background:var(--blue-soft);color:#1e40af;padding:3px 8px;border-radius:5px;line-height:1.5}
+
+  /* 方法论库：pill 切换 + 两栏详情 */
+  .pb-tabs{display:flex;gap:7px;flex-wrap:wrap;margin-bottom:12px}
+  .pb-tab{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);background:var(--panel);color:var(--text-2);border-radius:20px;padding:5px 11px;font-size:12px;line-height:1.5;transition:.15s}
+  .pb-tab:hover{border-color:#b8e6d8;color:var(--text);background:#f4fbf8}
+  .pb-tab.on{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:650;box-shadow:0 2px 8px rgba(16,163,127,.26)}
+  .pb-tab.on:hover{background:var(--accent);border-color:var(--accent);color:#fff}
+  .pb-tab-n{font-size:10px;font-weight:600;line-height:16px;min-width:18px;padding:0 5px;border-radius:10px;text-align:center;background:var(--gray-soft);color:var(--text-2);font-variant-numeric:tabular-nums}
+  .pb-tab.on .pb-tab-n{background:rgba(255,255,255,.24);color:#fff}
+  .pb-tab-flag{font-size:9px;font-weight:600;line-height:15px;padding:0 5px;border-radius:8px;background:var(--purple-soft);color:var(--purple)}
+  .pb-tab.on .pb-tab-flag{background:rgba(255,255,255,.24);color:#fff}
+  .pb-detail{background:var(--panel);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow);padding:16px 18px 18px;animation:fadeUp .2s ease}
+  .pb-head{display:flex;align-items:flex-start;gap:11px;flex-wrap:wrap}
+  .pb-icon{width:40px;height:40px;flex:none;border-radius:11px;background:linear-gradient(135deg,var(--accent-soft) 0%,var(--blue-soft) 100%);display:grid;place-items:center;font-size:19px;line-height:1}
+  .pb-head-main{flex:1;min-width:180px}
+  .pb-name{margin:0;font-size:16px;font-weight:650;line-height:1.4;display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+  .pb-route{font-size:12px;color:var(--text-2);margin-top:3px;line-height:1.5}
+  .pb-arrow{color:var(--accent);font-weight:600;margin:0 2px}
+  .pb-actions{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin-left:auto;padding-top:2px}
+  .pb-actions .btn.sm{padding:5px 11px;font-size:12px}
+  .pb-del{color:var(--red);border-color:#f3c6c6;background:#fff}
+  .pb-del:hover:not(:disabled){background:var(--red-soft);border-color:#eaa9a9}
+  .pb-desc{margin:10px 0 9px;font-size:12px;color:var(--text-2);line-height:1.65}
+  .pb-kw{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:14px}
+  .pb-kw .tag{font-size:11px;border-radius:20px;padding:2px 9px;background:var(--soft);border:1px solid var(--line);color:var(--text-2)}
+  .pb-kw .tag::before{content:"#";color:var(--accent);font-weight:600;margin-right:1px}
+  .pb-grid{display:grid;grid-template-columns:minmax(250px,38%) minmax(0,1fr);gap:14px;align-items:start}
+  .pb-side{display:flex;flex-direction:column;gap:10px;min-width:0}
+  .pb-box{background:var(--soft);border:1px solid var(--line);border-radius:10px;padding:11px 12px}
+  .pb-box-h{display:flex;align-items:center;gap:6px;font-size:12px;font-weight:650;color:var(--text);margin-bottom:8px;line-height:1.4}
+  .pb-box-ic{width:18px;height:18px;flex:none;border-radius:5px;display:grid;place-items:center;font-size:10px;font-weight:700;background:var(--accent-soft);color:#0b8062}
+  .pb-box-ic.blue{background:var(--blue-soft);color:var(--blue)}
+  .pb-box-ic.amber{background:var(--amber-soft);color:var(--amber)}
+  .pb-count{margin-left:auto;font-size:10px;font-weight:600;color:var(--text-3);background:#fff;border:1px solid var(--line);border-radius:10px;padding:0 7px;line-height:16px;white-space:nowrap;font-variant-numeric:tabular-nums}
+  .pb-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:7px}
+  .pb-list li{position:relative;font-size:12px;color:var(--text-2);line-height:1.6;padding-left:20px}
+  .pb-list li b{color:var(--text);font-weight:600}
+  .pb-num{counter-reset:pbp}
+  .pb-num li{counter-increment:pbp}
+  .pb-num li::before{content:counter(pbp);position:absolute;left:0;top:2px;width:15px;height:15px;border-radius:50%;background:var(--accent-soft);color:#0b8062;font-size:9px;font-weight:700;display:grid;place-items:center}
+  .pb-check li::before{content:"✓";position:absolute;left:0;top:1px;width:15px;height:15px;border-radius:4px;background:var(--blue-soft);color:var(--blue);font-size:9px;font-weight:700;display:grid;place-items:center}
+  .pb-std{display:flex;gap:5px;flex-wrap:wrap}
+  .pb-std .tag{font-size:10.5px;background:#fff;border:1px solid var(--line);color:var(--text-2);padding:2px 7px;line-height:1.5}
+  .pb-roles{display:flex;flex-direction:column;gap:8px;min-width:0}
+  .pb-col-h{display:flex;align-items:center;gap:8px;font-size:12px;font-weight:650;color:var(--text);line-height:1.4;padding:1px 2px}
+  .pb-role{background:var(--soft);border:1px solid var(--line);border-radius:10px;padding:9px 11px 10px;transition:border-color .15s,background .15s,box-shadow .15s}
+  .pb-role:hover{border-color:#b8e6d8;background:#f5fbf9;box-shadow:0 2px 10px rgba(16,163,127,.08)}
+  .pb-role-top{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+  .pb-role-name{font-size:12.5px;font-weight:650;color:var(--text);line-height:1.4}
+  .pb-role-id{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:10px;color:var(--text-3);background:#fff;border:1px solid var(--line);border-radius:5px;padding:0 5px;line-height:16px}
+  .pb-role-top .pill{font-size:10px;padding:1px 7px}
+  .pb-role-btn{margin-left:auto;background:#fff;border:1px solid var(--line-strong);color:var(--text-2);border-radius:6px;padding:2px 8px;font-size:10px;line-height:1.5;transition:.15s}
+  .pb-role-btn:hover{background:var(--blue-soft);border-color:#c7dbff;color:var(--blue)}
+  .pb-role-rows{display:flex;flex-direction:column;gap:4px;margin-top:7px}
+  .pb-row{display:flex;align-items:flex-start;gap:7px}
+  .pb-row-k{flex:none;font-size:10px;font-weight:600;line-height:16px;padding:0 5px;border-radius:4px;min-width:32px;text-align:center}
+  .pb-row-k.k-duty{background:var(--accent-soft);color:#0b8062}
+  .pb-row-k.k-deliv{background:var(--blue-soft);color:var(--blue)}
+  .pb-row-k.k-dod{background:var(--amber-soft);color:#b45309}
+  .pb-row-v{flex:1;min-width:0;font-size:11.5px;color:var(--text-2);line-height:1.6;word-break:break-word}
+
   /* Toast */
   .toast-wrap{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;gap:8px;z-index:80;pointer-events:none}
   .toast{background:#1c2028;color:#fff;border-radius:9px;padding:9px 13px;font-size:12px;line-height:1.5;box-shadow:0 8px 28px rgba(16,24,40,.25);display:flex;align-items:center;gap:8px;max-width:340px;animation:toastIn .22s ease}
@@ -342,6 +454,9 @@
     .metrics{grid-template-columns:repeat(3,minmax(0,1fr))}
     .blueprints{grid-template-columns:repeat(2,minmax(0,1fr))}
   }
+  @media (max-width:1060px){
+    .pb-grid{grid-template-columns:1fr}
+  }
   @media (max-width:980px){
     .rail{display:none}
     .inspector{width:250px;flex-basis:250px}
@@ -356,6 +471,132 @@
     .search input{width:100%}
     .form-grid{grid-template-columns:1fr}
     .report-kpis{grid-template-columns:repeat(2,1fr)}
+    .demo-panel{border-left:0;border-top:1px dashed var(--line);padding-left:0;padding-top:8px;align-items:flex-start;flex:1 1 100%}
+    .demo-panel .demo-btns{justify-content:flex-start}
+    .demo-panel .demo-note{text-align:left}
+    .protocol-grid{grid-template-columns:1fr}
+    .pb-actions{margin-left:0}
+  }
+
+  /* 超时策略：主 Agent 主动干预 / 用户手动干预（原型演示） */
+  #timeoutSection,#toDrawerMask,#timeoutRulesMask{--text-3:var(--text-2)}
+  .to-card{background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);padding:14px 15px;margin-bottom:16px}
+  .to-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+  .to-title{display:flex;align-items:center;gap:9px;min-width:0;flex:1}
+  .to-ic{width:30px;height:30px;flex:none;border-radius:8px;background:var(--amber-soft);color:#92400e;display:grid;place-items:center;font-size:15px}
+  .to-title strong{font-size:13px;line-height:1.45}
+  .to-sub{font-size:11px;color:var(--text-3);line-height:1.5;margin-top:2px}
+  .to-scenarios{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:12px;padding:9px 10px;border:1px dashed var(--line-strong);border-radius:9px;background:var(--soft)}
+  .to-label{font-size:11px;font-weight:650;color:var(--text-2);flex:none}
+  .to-scenario-row{display:flex;gap:5px;flex-wrap:wrap}
+  .to-scenario{border:1px solid var(--line);background:#fff;color:var(--text-2);border-radius:20px;padding:4px 9px;font-size:11px;line-height:1.5;transition:.15s}
+  .to-scenario:hover{border-color:#c7dbff;background:var(--blue-soft);color:var(--blue)}
+  .to-scenario.active{border-color:var(--blue);background:var(--blue);color:#fff;font-weight:600}
+  .to-note{font-size:10.5px;color:var(--text-3);line-height:1.5;overflow-wrap:anywhere}
+  .to-grid{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:12px;margin-top:12px;align-items:start}
+  .to-main,.to-queue{min-width:0}
+  .to-subhead{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin-bottom:8px}
+  .to-subhead strong{font-size:12px;font-weight:650}
+  .to-member-list,.to-queue-list{display:flex;flex-direction:column;gap:8px}
+  .to-member{border:1px solid var(--line);border-radius:10px;padding:9px 11px;background:#fff;min-width:0}
+  .to-member.state-normal{border-color:var(--line)}
+  .to-member.state-warning{border-color:#f0cf9a;background:linear-gradient(180deg,#fffdf9 0%,#fff 60%)}
+  .to-member.state-overdue{border-color:#f0a2a2;background:linear-gradient(180deg,#fffafa 0%,#fff 60%)}
+  .to-member.state-requesting{border-color:#c7dbff;background:linear-gradient(180deg,#f8fbff 0%,#fff 60%)}
+  .to-member.state-stopped{border-color:#b8e6d8;background:linear-gradient(180deg,#f7fdfb 0%,#fff 60%)}
+  .to-member.state-screen{border-color:var(--line-strong);background:var(--soft)}
+  .to-member-top{display:flex;align-items:center;gap:7px;flex-wrap:wrap;min-width:0}
+  .to-member-top b{font-size:12px;font-weight:650}
+  .to-member-top .to-stage{margin-left:auto}
+  .to-member-meta{font-size:10.5px;color:var(--text-3)}
+  .to-member-cap{display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin-top:5px;color:var(--text-3);font-size:10.5px;line-height:1.5;overflow-wrap:anywhere}
+  .to-member-cap b{color:var(--text-2);font-weight:600}
+  .to-timer{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:7px;font-size:11px;color:var(--text-3)}
+  .to-time{font-size:12.5px;font-weight:700;color:var(--text-2);font-variant-numeric:tabular-nums;white-space:nowrap}
+  .to-member.state-warning .to-time{color:var(--amber)}
+  .to-member.state-overdue .to-time{color:var(--red)}
+  .to-member.state-requesting .to-time{color:var(--blue)}
+  .to-member.state-stopped .to-time,.to-member.state-screen .to-time{color:#0b8062}
+  .to-bar{height:4px;margin-top:6px;border-radius:4px;background:var(--gray-soft);overflow:hidden}
+  .to-bar i{display:block;height:100%;border-radius:4px;background:var(--blue);transition:width .35s linear}
+  .to-member.state-warning .to-bar i{background:var(--amber)}
+  .to-member.state-overdue .to-bar i{background:var(--red)}
+  .to-member.state-stopped .to-bar i{background:var(--accent)}
+  .to-member.state-screen .to-bar i{background:var(--text-3)}
+  .to-member-note{margin-top:7px;color:var(--text-2);font-size:11px;line-height:1.5;overflow-wrap:anywhere}
+  .to-member-note.warn{color:#92400e}
+  .to-member-note.danger{color:var(--red)}
+  .to-member-note.info{color:var(--blue)}
+  .to-member-actions{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:8px}
+  .to-cap-note{margin-top:9px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--soft);color:var(--text-3);font-size:10.5px;line-height:1.6;overflow-wrap:anywhere}
+  .to-cap-note b{color:var(--text-2);font-weight:600}
+  .to-queue-item{border:1px solid #f0cf9a;border-radius:9px;padding:9px 10px;background:#fffaf2;min-width:0}
+  .to-queue-top{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+  .to-queue-top b{font-size:12px;font-weight:650}
+  .to-queue-elapsed{margin-left:auto;color:var(--red);font-size:11px;font-weight:650;font-variant-numeric:tabular-nums;white-space:nowrap}
+  .to-queue-item p{margin:5px 0 0;color:var(--text-2);font-size:11px;line-height:1.55;overflow-wrap:anywhere}
+  .to-queue-item .suggest{color:#92400e;font-weight:600}
+  .to-queue-actions{display:flex;gap:5px;flex-wrap:wrap;margin-top:8px}
+  .to-empty{padding:16px 10px;border:1px dashed var(--line-strong);border-radius:9px;color:var(--text-3);text-align:center;font-size:11px;line-height:1.6}
+  .to-priority{margin-top:9px;padding:8px 10px;border:1px solid #c7dbff;border-radius:8px;background:var(--blue-soft);color:#1e40af;font-size:10.5px;line-height:1.6}
+  .to-inline{margin-top:10px;padding:8px 10px;border:1px solid var(--line);border-radius:9px;background:var(--soft);min-width:0}
+  .to-inline-head{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:10.5px;color:var(--text-3)}
+  .to-inline-time{margin-left:auto;font-size:12px;font-weight:700;color:var(--text-2);font-variant-numeric:tabular-nums;white-space:nowrap}
+  .agent-card.state-to-warning{border-color:#f0cf9a}
+  .agent-card.state-to-warning .to-inline-time{color:var(--amber)}
+  .agent-card.state-to-overdue{border-color:#f0a2a2}
+  .agent-card.state-to-overdue .to-inline-time{color:var(--red)}
+  .agent-card.state-to-requesting{border-color:#c7dbff}
+  .agent-card.state-to-requesting .to-inline-time{color:var(--blue)}
+  .agent-card.state-to-stopped{border-color:#b8e6d8}
+  .agent-card.state-to-screen{border-color:var(--line-strong)}
+  .agent-card.state-to-warning:hover{border-color:#e0b473}
+  .agent-card.state-to-overdue:hover{border-color:#e88e8e}
+  .agent-card.state-to-requesting:hover{border-color:#a9c8ff}
+  .agent-card.state-to-stopped:hover{border-color:#98dcc7}
+  .agent-card.state-to-screen:hover{border-color:#bcc3ce}
+  .to-inline-cap{margin-top:4px;color:var(--text-3);font-size:10px;line-height:1.5;overflow-wrap:anywhere}
+  .to-inline-foot{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:6px}
+  .to-inline-note{flex:1;min-width:100px;color:var(--text-3);font-size:10px;line-height:1.5;overflow-wrap:anywhere}
+  .to-strip{margin-left:4px;font-size:10px;font-weight:600;color:var(--text-2);font-variant-numeric:tabular-nums;white-space:nowrap}
+  .to-rule-list{margin:0;padding-left:20px;font-size:12px;color:var(--text-2);line-height:1.75}
+  .to-rule-list li{margin-bottom:7px}
+  .to-rule-list b{color:var(--text);font-weight:650}
+  .to-rule-note{margin-top:12px;padding:9px 11px;border:1px solid #f0cf9a;border-radius:8px;background:#fffaf2;color:#92400e;font-size:11px;line-height:1.65}
+  .to-config-form{margin-top:12px;padding:10px 11px;border:1px solid var(--line);border-radius:9px;background:var(--soft);min-width:0}
+  .to-config-title{font-size:12px;font-weight:650;color:var(--text);margin-bottom:3px}
+  .to-config-hint{font-size:10.5px;color:var(--text-3);line-height:1.55;margin-bottom:8px}
+  .to-config-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:7px;font-size:11.5px;color:var(--text-2)}
+  .to-config-row label{flex:1;min-width:130px;overflow-wrap:anywhere}
+  .to-config-row .input{width:82px;padding:5px 8px;border:1px solid var(--line-strong);border-radius:7px;font-size:12px;background:#fff;outline:none}
+  .to-config-row .input:focus{border-color:var(--blue);box-shadow:0 0 0 3px var(--blue-soft)}
+  .to-config-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:11px}
+  .to-config-notice{margin-top:8px;padding:7px 9px;border:1px solid #b8e6d8;border-radius:7px;background:#f2fbf8;color:#0b8062;font-size:11px;line-height:1.55;overflow-wrap:anywhere}
+  .to-config-error{margin-top:8px;padding:7px 9px;border:1px solid #f3c6c6;border-radius:7px;background:var(--red-soft);color:var(--red);font-size:11px;line-height:1.55}
+  .to-config-error[hidden],.to-config-notice[hidden]{display:none}
+  #toDrawerMask{justify-content:flex-end;padding:0}
+  #toDrawerMask .to-drawer{width:min(390px,100%);height:100vh;max-height:100vh;border-radius:0;margin:0;padding:18px 18px 24px;display:flex;flex-direction:column}
+  .to-drawer-head{display:flex;align-items:flex-start;gap:8px;padding-bottom:12px;border-bottom:1px solid var(--line)}
+  .to-drawer-body{overflow:auto;flex:1;padding-top:12px}
+  .to-drawer-intro{margin:0 0 10px;font-size:12px;color:var(--text-2);line-height:1.6}
+  .to-drawer-sec{margin-top:10px;padding:10px 11px;border:1px solid var(--line);border-radius:9px;background:var(--soft)}
+  .to-drawer-sec h4{margin:0 0 4px;font-size:12px;font-weight:650}
+  .to-drawer-sec p{margin:0 0 8px;font-size:11px;color:var(--text-3);line-height:1.55}
+  .to-drawer-sec .row{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+  .to-drawer-sec .input{width:86px;padding:5px 8px;border:1px solid var(--line-strong);border-radius:7px;font-size:12px;background:#fff;outline:none}
+  .to-drawer-sec .input:focus{border-color:var(--blue);box-shadow:0 0 0 3px var(--blue-soft)}
+  .to-card .btn.xs,#toDrawerMask .btn.xs{min-height:24px;padding:3px 8px}
+  @media (max-width:1100px){.to-grid{grid-template-columns:1fr}}
+  @media (max-width:460px){
+    .to-card{padding:11px 10px}
+    .to-head{flex-direction:column;align-items:stretch}
+    .to-title{width:100%;flex:none}
+    .to-head .pill,.to-head .btn{align-self:flex-start}
+    .to-member{padding:8px 9px}
+    .to-scenario{padding:4px 8px;font-size:10.5px}
+    .to-member-top .to-stage,.to-inline-time{margin-left:0}
+    #toDrawerMask .to-drawer{width:calc(100% - 14px);padding:14px 12px 20px}
+    .to-rule-list{font-size:11.5px}
   }
 </style>
 </head>
@@ -380,7 +621,7 @@
   <!-- 主内容 -->
   <div class="main">
     <header class="topbar">
-      <div class="title-wrap"><h1>星阵</h1><span class="sub">动态编队 · 实时可观测</span></div>
+      <div class="title-wrap"><h1>星阵</h1><span class="sub">动态编队 · 实时可观测</span><span class="pill purple" id="versionBadge" title="当前实现 v3.11.0 验收修复（已提交 424f7e7，已推送 origin/release/v3.7.0；package 3.11.0；主干 66/66 = regression 28 + delegation-gate 37 + finish-attribution 1；历史提交 4aff96b）；本页为原型演示">对齐实现 v3.11.0</span></div>
       <span class="spacer"></span>
       <div class="tabs" role="tablist">
         <button class="tab active" data-view="live" role="tab">实时编队</button>
@@ -392,6 +633,8 @@
       </div>
       <div class="top-actions">
         <button class="btn sm" id="btnPolicy" title="模型与预算策略">⚙ 模型与预算</button>
+        <button class="btn sm" id="btnProtocol" title="查看 v3.11 高效调度与多会话隔离协议要点（已实现）">📜 协作协议</button>
+        <button class="btn sm" id="btnTimeout" title="查看超时策略规则摘要（主 Agent 主动干预 / 用户手动干预）">⏱ 超时策略</button>
         <button class="btn primary sm" id="btnNew">＋ 新建团队</button>
       </div>
     </header>
@@ -409,6 +652,30 @@
                 <div class="goal-meta" id="goalMeta"></div>
               </div>
               <span id="runStatus"><span class="pill green"><span class="dot pulse"></span> 执行中</span></span>
+            </div>
+          </div>
+
+          <!-- v3.11 实现版：调度状态行 + 原型演示控件 -->
+          <div class="schedule-bar" id="scheduleBar" role="status" aria-live="polite" aria-label="v3.11 调度状态（实现对齐；原型演示；多会话隔离修复已落地）">
+            <div class="schedule-icon" aria-hidden="true">⟳</div>
+            <div class="schedule-main">
+              <div class="schedule-head">
+                <strong>调度状态</strong>
+                <span class="pill blue" id="scheduleMode">待命</span>
+                <span class="tag-plan" style="font-size:10px;color:var(--purple);background:var(--purple-soft);border-radius:5px;padding:1px 6px;font-weight:600">v3.11 已实现</span>
+                <span class="note">上限 = policy.maxConcurrent（1–8，默认 4）· 进程级、跨会话共享（A/B 各 1 个子 Agent 共享同一额度）· WorkBuddy 路由有效并发不超过 2 · 预算 5–1000 整数 k token · 多会话严格归属与并发预约修复已验收（提交 424f7e7，66/66；历史 36d8b15 61/61、4aff96b 54/54）</span>
+              </div>
+              <div class="schedule-line" id="scheduleLine">建议并发 —/4 · 429 冷却 0 项 · 上下文超限 0 项</div>
+              <div class="schedule-detail" id="scheduleDetail">待命：主 Agent 尚未创建本次成员；历史成员不计入本次团队。</div>
+            </div>
+            <div class="demo-panel" role="group" aria-label="原型演示控件（仅演示，不进入实现）">
+              <span class="demo-label">仅原型演示，不进入实现</span>
+              <div class="demo-btns">
+                <button class="btn xs" id="btnSim429" type="button" title="仅原型演示：模拟模型层 429，按路由冷却 60s 并降低建议并发">模拟 429 冷却</button>
+                <button class="btn xs" id="btnSimCtx" type="button" title="仅原型演示：模拟上下文超限（不可复用，TTL 30 分钟或至 finish_run）">模拟上下文超限</button>
+                <button class="btn xs" id="btnSimReset" type="button" title="仅原型演示：清除全部模拟标记并恢复演示快照">重置演示</button>
+              </div>
+              <span class="demo-note" id="demoCaliberNote">演示口径：建议并发 = min(有效并发上限, 本次成员中未处于 429 冷却 / 上下文超限者)，含 done / waiting，非真实插件 <code>delegation.scheduling</code> 的实现口径；原型不消费外部 state 的 <code>scheduling</code> 字段（缺省由内部演示数据兜底），旧 state 兼容性由 PANEL-02 自动化覆盖；同成员 429 + 上下文超限双记录由 GATE-15 自动化验证，本原型不演示。</span>
             </div>
           </div>
 
@@ -443,9 +710,59 @@
             <div class="lead-decision" id="leadDecision"><b>当前决策：</b>等待开始演示。点击「播放编队演示」，观察主 Agent 如何按任务动态创建子 Agent 并分配模型。</div>
           </div>
 
+          <!-- 超时策略区块：演示场景 / 超时监控 / 待主 Agent 处置队列 -->
+          <div class="to-card" id="timeoutSection" aria-label="超时策略">
+            <div class="to-head">
+              <div class="to-title">
+                <span class="to-ic" aria-hidden="true">⏱</span>
+                <div>
+                  <strong>超时策略 · 主 Agent 主动干预 / 用户手动干预</strong>
+                  <div class="to-sub" id="toSub">当前 15 分钟超时 · 80% 即将超时 · 超时后 2 分钟未处置自动升级 · 用户干预立即生效（新配置只作用于新计时；已开始的成员沿用原计时）</div>
+                </div>
+              </div>
+              <span class="pill gray" id="toStageSummary">共 4 名 · 受监控 4 · 待处置 0</span>
+              <button class="btn sm" id="toRulesOnline" type="button">规则摘要</button>
+            </div>
+            <div class="to-scenarios" aria-label="超时策略演示场景">
+              <span class="to-label">演示场景</span>
+              <div class="to-scenario-row" id="toScenarioRow" role="group" aria-label="切换超时演示场景"></div>
+              <span class="to-note">倒计时逐秒更新 · 停止请求与宿主确认分离 · 决策日志见右侧「编队决策日志」</span>
+            </div>
+            <div class="to-grid">
+              <div class="to-main">
+                <div class="to-subhead"><strong>子 Agent 超时监控</strong><span class="to-note">阶段标签 · 倒计时 · 后端能力差异</span></div>
+                <div class="to-member-list" id="toMemberList"></div>
+                <div class="to-cap-note"><b>后端能力差异：</b>本地 spawn「可强制停止」，宿主确认后显示「已停止」；Codex / Claude Code 等外部后端「仅能请求停止，无法确认进程终止」，请求中显示「请求停止中」，宿主确认后显示「停止请求已处理」。</div>
+              </div>
+              <div class="to-queue">
+                <div class="to-subhead"><strong>待主 Agent 处置</strong><span class="pill amber" id="toQueueCount">0 条</span></div>
+                <div class="to-queue-list" id="toQueueList"></div>
+                <div class="to-priority">用户干预立即生效且优先于主 Agent 自动处置；处置项移出队列并写入决策日志（标注「来源：主 Agent」/「来源：用户」）。</div>
+              </div>
+            </div>
+          </div>
+
           <div class="section-head">
             <h2>子 Agent 实时状态</h2>
-            <span class="note">状态 · 分配任务 · 模型与推理强度 · 用量（数据由宿主投影实时推送，无需刷新）</span>
+            <span class="note">状态 · 分配任务 · 模型与推理强度 · 用量（数据由宿主投影实时推送，无需刷新；成员状态如实上报 idle / running / 429 冷却 / 上下文超限）</span>
+          </div>
+          <div class="members-wrap" aria-label="本次成员与历史成员">
+            <div class="members-group">
+              <div class="members-head">
+                <h3>本次成员</h3>
+                <span class="pill blue" id="currentMemberCount">0 名 · 计入调度</span>
+                <span class="note">仅统计本次运行已创建并绑定的成员；0 名子 Agent 不能 finish_run。</span>
+              </div>
+              <div class="member-strip" id="currentMemberStrip"></div>
+            </div>
+            <div class="members-group history">
+              <div class="members-head">
+                <h3>历史成员</h3>
+                <span class="pill gray" id="historyMemberCount">0 名 · 不计入本次</span>
+                <span class="note">来自已归档运行，不计入本次团队与并发；仅当明确绑定为本次成员且空闲（idle）时才可复用。</span>
+              </div>
+              <div class="member-strip" id="historyMemberStrip"></div>
+            </div>
           </div>
           <div class="grid" id="agentGrid"></div>
         </section>
@@ -502,16 +819,33 @@
 
         <!-- ============ 视图 5：方法论库 ============ -->
         <section id="view-methods" class="view hidden">
+          <div class="section-head"><h2>v3.11 高效调度协议（已实现）</h2><span class="note">当前实现为验收修复 v3.11.0（已提交 424f7e7，已推送 origin/release/v3.7.0；package 3.11.0；主干 66/66）；以下要点已落地，本页为原型演示</span></div>
+          <div class="constitution" id="protocolSummary" style="margin-bottom:14px">
+            <h3>高效调度要点 <span class="pill purple" style="margin-left:6px">v3.11 已实现</span></h3>
+            <div class="sub">先拆 DAG 再并行发起独立批次；按护栏与健康状态调度。完整协议可在顶栏「协作协议」查看。</div>
+            <ul class="protocol-grid" id="protocolPoints"></ul>
+            <div class="six-elements" id="sixElements" aria-label="委派简报六要素"></div>
+            <div class="card-foot" style="margin-top:11px">
+              <span class="muted">最大并发 1–8，默认 4；WorkBuddy 路由有效并发不超过 2 · 预算 5–1000 k token（整数） · 0 名子 Agent 不能 finish_run</span>
+              <span class="spacer"></span>
+              <button class="btn sm" id="btnProtocolInline" type="button">查看完整协议</button>
+            </div>
+          </div>
           <div class="section-head"><h2>通用工作宪法</h2><span class="note">无论匹配到哪套方法论，以下原则始终生效</span></div>
-          <div class="constitution">
-            <h3>通用工作宪法</h3>
-            <div class="sub">主 Agent 与所有子 Agent 共同遵守；方法论只在其上叠加领域做法。</div>
+          <div class="constitution" id="constitutionCard">
+            <div class="con-head">
+              <h3>通用工作宪法</h3>
+              <span class="pill green" id="constitutionState">默认</span>
+              <span class="spacer"></span>
+              <button class="btn sm" id="btnEditConstitution" type="button" title="编辑通用工作宪法">✎ 编辑宪法</button>
+              <button class="btn sm" id="btnResetConstitution" type="button" title="当前已是默认内容" disabled>↺ 恢复默认</button>
+            </div>
+            <div class="sub">主 Agent 与所有子 Agent 共同遵守；方法论只在其上叠加领域做法。修改仅作用于本原型演示（内存态，刷新页面后恢复默认）。</div>
             <ul class="principles" id="principlesList"></ul>
           </div>
-          <div class="section-head"><h2>内置方法论</h2><span class="note">按目标关键词自动匹配；置信度不足时回退到自由编队</span></div>
-          <div class="card-grid" id="pbGrid"></div>
-          <div class="section-head"><h2>自定义方法论</h2><span class="note">沉淀团队自己的打法，匹配逻辑与内置方法论一致</span><span class="spacer"></span><button class="btn sm" id="btnNewMethod">＋ 新建方法论</button></div>
-          <div class="card-grid" id="customPbList"></div>
+          <div class="section-head"><h2>方法论库</h2><span class="note">智能模式按目标匹配；未命中或置信度不足时回退到自由编队 · 点击标签切换，角色可点开角色卡预览</span><span class="spacer"></span><button class="btn sm" id="btnNewMethod">＋ 新建方法论</button></div>
+          <div class="pb-tabs" id="pbTabs" role="tablist" aria-label="方法论切换"></div>
+          <div id="pbDetail"></div>
         </section>
 
         <!-- ============ 视图 6：静态名册 ============ -->
@@ -556,13 +890,14 @@
     <button class="close-x" data-close="policyMask" aria-label="关闭">×</button>
     <h3 id="policyTitle">模型与预算策略</h3>
     <div class="desc">主 Agent 只在实际可用路由内选择模型；档位映射保存前由 <code>list_subagent_models</code> 校验可用性。角色 / 成员偏好只指定档位，不绑定精确模型 ID；保存后即时作用于下一次派发与当前运行。</div>
+    <div class="policy-err" id="policyError" role="alert" hidden></div>
     <div class="field"><label>运行护栏</label>
       <div class="row">
         <span>最大子 Agent <input type="number" id="cfgMax" value="8" min="1" max="32"></span>
-        <span>最大并发 <input type="number" id="cfgConcurrent" value="4" min="1" max="8"></span>
-        <span>预算上限 <input type="number" id="cfgBudget" value="100" min="5" max="1000"> k token</span>
+        <span>最大并发 <input type="number" id="cfgConcurrent" value="4" min="1" max="8" step="1" aria-label="最大并发（1–8，默认 4；WorkBuddy 路由有效并发不超过 2）"></span>
+        <span>预算上限 <input type="number" id="cfgBudget" value="100" min="5" max="1000" step="1" aria-label="预算上限（单位 k token，范围 5–1000 的整数）"> k token</span>
       </div>
-      <div class="hint">受 DSH 原生限制：默认最大活跃子 Agent 8、最大递归深度 1（星形编队）。</div>
+      <div class="hint" id="cfgBudgetHint"><b>最大并发 1–8，默认 4；WorkBuddy 路由有效并发不超过 2。</b> 预算上限范围 5–1000，单位 k token（如 100 = 100k token = 100,000 token），须为整数，保存后立即生效。受 DSH 原生限制：默认最大活跃子 Agent 8、最大递归深度 1（星形编队）；不新增运行护栏字段。</div>
     </div>
     <div class="field"><label>全局三档映射（保留，需通过可用性校验）</label>
       <div class="tier-row"><span class="name">强推理档</span><select id="tierReasoner"></select></div>
@@ -599,10 +934,89 @@
       <div class="hint">预算按已上报 token 估算。达到预警阈值记录告警；达到 100% 时按所选动作处理，并在决策日志中留痕。原型在演示中模拟，真实插件由主 Agent 执行并上报。</div>
     </div>
     <div class="field"><label for="cfgDefaultMethod">默认方法论策略</label>
-      <select id="cfgDefaultMethod" style="width:100%"></select>
-      <div class="hint">自动匹配：先按关键词匹配内置 / 自定义方法论，未命中时使用自由编队。</div>
+      <select id="cfgDefaultMethod" style="width:100%">
+        <option value="smart">智能模式（根据任务情况智能选择）</option>
+        <option value="free">自由编队（不强制绑定，宪法生效）</option>
+        <option value="bind">每次运行必须选一套方法论</option>
+      </select>
+      <div class="hint" id="cfgMethodHint">智能模式：主 Agent 根据任务目标、复杂度与跨角色协作需要，智能选择匹配方法论或自由编队；自动匹配命中则绑定，未命中回退自由编队，不牵强套用，也不要求用户选择。</div>
     </div>
     <div class="modal-foot"><button class="btn" data-close="policyMask">取消</button><button class="btn primary" id="btnSavePolicy">保存策略</button></div>
+  </div>
+</div>
+
+<!-- 协作协议 v3.11 已实现弹窗（原型演示） -->
+<div class="mask" id="protocolMask">
+  <div class="modal wide" role="dialog" aria-modal="true" aria-labelledby="protocolTitle">
+    <button class="close-x" data-close="protocolMask" aria-label="关闭">×</button>
+    <h3 id="protocolTitle">星阵协作协议 · v3.11 高效调度与多会话隔离（已实现）</h3>
+    <div class="desc">v3.11.0 已实现（提交链 <code>1ef14e7</code> → <code>a50efa0</code> → <code>cee5368</code> → <code>4aff96b</code> → <code>36d8b15</code> → <code>424f7e7</code>，package 3.11.0）；验收修复已提交 <code>424f7e7</code> 并推送 <code>origin/release/v3.7.0</code>（主干 66/66 = regression 28 + delegation-gate 37 + finish-attribution 1），以下为已落地的高效调度与多会话运行隔离规则，本页仅作原型可视化演示（不调用真实插件接口）。不新增运行护栏字段，预算上限仍为 5–1000 整数（k token），默认方法论策略仍为 smart / free / bind 三选项（默认 smart）；既有锚点保留：智能模式三选项、并发与预算字段、委派简报五要素。</div>
+    <div class="section-label">一、调度规则（高效调度）</div>
+    <ul class="role-list" id="protocolDetailList"></ul>
+    <div class="section-label">二、委派简报六要素（保留旧五要素，新增回报格式）</div>
+    <div class="hint" style="margin:6px 0 0">既有五要素（保留）：具体任务 / 验收标准 / 写入范围 / 交付物 / 背景与输入（文件路径）；v3.11 新增第六项：<b>回报格式</b>（产出、依据、未完成或风险、待确认）。</div>
+    <div class="six-elements" id="protocolSixElements" aria-label="委派简报六要素"></div>
+    <div class="section-label">三、状态与护栏（如实上报）</div>
+    <ul class="role-list">
+      <li><b>状态如实上报：</b>成员状态为 <code>idle</code> 空闲（可续接）、<code>running</code> 执行中、<code>429 冷却</code>、<code>上下文超限</code>（不可复用）；空闲成员不得被静默标为执行中。</li>
+      <li><b>护栏：</b>最大并发 = <code>policy.maxConcurrent</code>（1–8，默认 4）；WorkBuddy 路由（<code>workbuddy</code> / <code>workbuddy-global</code>）有效并发不超过 2；预算上限 5–1000 的整数（单位 k token）；不新增运行护栏字段。</li>
+      <li><b>P0 / P1 已实现范围：</b><code>report_agent</code> 接受并持久化 <code>idle</code>；<code>starReportText</code> 成功摘要精简（不返回完整 readiness / cooldowns JSON）；事件驱动接入 <code>session/event</code>、<code>subagent/start</code>、<code>subagent/end</code>、<code>agent/request-finish</code> 与 <code>tools/result</code> 兼容兜底，覆盖 turn 级委派门禁与严格会话归属、运行时并发上限（WorkBuddy 有效并发 <code>min(maxConcurrent, 2)</code>）、模型层 429 冷却 60s、<code>CONTEXT_WINDOW_EXCEEDED</code> 30 分钟 TTL、name↔childId 配对，失败/事件缺失 fail-open；验收修复（已提交 <code>424f7e7</code>、已推送 <code>origin/release/v3.7.0</code>）：<code>readinessRunForSession</code>/<code>recordDelegationStart</code> 严格 sessionId、<code>turnGate</code>、<code>pullLiveBoardTasks</code>、<code>sectionInterventionRun</code>/失败 runId 归属、<code>consumeSubagentSlot</code> 按 childSession 防抢预约、<code>pendingSlots</code> 2 分钟预约、active 30 分钟 TTL+宿主存活保护、<code>finish_run</code> 只清本 run/session、<code>GATE-16~19</code>、<code>RUN-02/03</code>、<code>HIGH-1/LOW-1</code>；<code>SCHED-01</code> 超并发时向 <code>hint</code> 解释并含待启动预约数；<code>PROMPT-02</code> 固定 fixture 9813→7729（21.24%，≤7850）与 <code>PROTOCOL-CONTRACT</code> 旧版本断言参数化。<code>424f7e7</code> 主干隔离实跑 <strong>66/66</strong>（regression 28 + delegation-gate 37 + finish-attribution 1/UNOWNED-01）；新增 GATE-14/15 fixture 归属、SCHED-02、SESS-CONC-01/02/PANEL、UNOWNED-01；历史提交 <code>36d8b15</code> 61/61、<code>4aff96b</code> 54/54（25+29；<code>cee5368</code> 50/50）。</li>
+      <li><b>原型演示口径：</b>建议并发为演示启发式（min(有效并发上限, 本次成员中非异常者)，含 done / waiting），不等同于真实插件 <code>delegation.scheduling</code> 的实现口径；真实插件中 <code>maxConcurrent</code>、活动/预约计数与 429 冷却是插件进程级、跨会话共享（不按会话拆分，A/B 各 1 个子 Agent 共享上限；<code>SESS-CONC-01/02/PANEL</code>；<code>UNOWNED-01</code> 无归属失败不猜 currentRun、A finish 不误清 B，<code>SCHED-02</code> trimMap 过期优先淘汰并保护未过期预约，<code>GATE-14/15</code> fixture 按 <code>parentSessionId</code> 归属）；原型不消费外部 state 的 <code>scheduling</code> 字段（缺省由内部演示数据兜底），旧 state 兼容性由 PANEL-02 自动化覆盖；429 冷却（60s）与上下文超限（TTL 30 分钟）在原型中各自到期清理并恢复成员状态；同一成员双记录并存由 GATE-15 自动化验证，本原型不演示。</li>
+      <li><b>实现边界：</b>v3.11.0 验收修复（已提交 <code>424f7e7</code>、已推送 <code>origin/release/v3.7.0</code>；主干自动化 66/66 通过，历史提交 <code>36d8b15</code> 61/61、<code>4aff96b</code> 54/54；PROMPT-02 固定 fixture 提示段 7729 字符 / 87 行，较干净 fixture 基线 9813 字符 / 84 行降 2084 字符 / 21.24%，≤7850、≤9000、降幅 ≥20% 均通过；历史 live 观测 9876 非基线）；本页控件仅作原型演示，不替代真实插件与自动化验收，真实浏览器/会话走查仍为探索项。</li>
+      <li><b>验收：</b>小任务只派 1 名；0 名子 Agent 不能 <code>finish_run</code>；不得把库外未核实的标准当作既定约束。</li>
+    </ul>
+    <div class="modal-foot"><button class="btn primary" data-close="protocolMask">知道了</button></div>
+  </div>
+</div>
+
+<!-- 超时策略规则摘要弹窗 -->
+<div class="mask" id="timeoutRulesMask">
+  <div class="modal wide" role="dialog" aria-modal="true" aria-labelledby="timeoutRulesTitle">
+    <button class="close-x" data-close="timeoutRulesMask" aria-label="关闭">×</button>
+    <h3 id="timeoutRulesTitle">⏱ 超时策略 · 规则摘要</h3>
+    <div class="desc">主 Agent 主动干预与用户手动干预并行；以下规则显示当前配置值，可在下方编辑（来源：用户）。本页仅演示交互，不改动插件实现代码、不发网络请求。</div>
+    <ol class="to-rule-list" id="toRuleList"></ol>
+    <div class="to-rule-note" id="toRuleNote"></div>
+    <div class="to-config-form" data-role="timeout-config-form">
+      <div class="to-config-title">策略参数配置（来源：用户）</div>
+      <div class="to-config-hint">编辑后点「保存」写入当前策略；新配置只作用于新计时；已开始的成员沿用原计时。</div>
+      <div class="to-config-row">
+        <label for="toConfigTimeout">超时时长（1–120 整数分钟）</label>
+        <input class="input" id="toConfigTimeout" type="number" min="1" max="120" step="1" aria-label="超时时长（1–120 整数分钟）">
+        <span>分钟</span>
+      </div>
+      <div class="to-config-row">
+        <label for="toConfigWarning">即将超时阈值（50–95 百分比整数，已用占比）</label>
+        <input class="input" id="toConfigWarning" type="number" min="50" max="95" step="1" aria-label="即将超时阈值（50–95 百分比整数，已用占比）">
+        <span>%</span>
+      </div>
+      <div class="to-config-row">
+        <label for="toConfigDispose">处置窗口（1–30 整数分钟）</label>
+        <input class="input" id="toConfigDispose" type="number" min="1" max="30" step="1" aria-label="处置窗口（1–30 整数分钟）">
+        <span>分钟</span>
+      </div>
+      <div class="to-config-error" id="toConfigError" role="alert" hidden></div>
+      <div class="to-config-notice" id="toConfigNotice" hidden></div>
+      <div class="to-config-actions">
+        <button class="btn primary" id="toConfigSave" type="button">保存</button>
+        <button class="btn" id="toConfigReset" type="button">恢复默认</button>
+      </div>
+    </div>
+    <div class="modal-foot"><button class="btn primary" data-close="timeoutRulesMask">知道了</button></div>
+  </div>
+</div>
+
+<!-- 用户手动干预抽屉（.mask.open） -->
+<div class="mask" id="toDrawerMask">
+  <div class="modal to-drawer" role="dialog" aria-modal="true" aria-labelledby="toDrawerTitle">
+    <div class="to-drawer-head">
+      <div style="min-width:0;flex:1">
+        <h3 id="toDrawerTitle">干预</h3>
+        <div class="to-note" id="toDrawerSub">用户手动干预</div>
+      </div>
+      <button class="close-x" data-close="toDrawerMask" aria-label="关闭干预面板">×</button>
+    </div>
+    <div class="to-drawer-body" id="toDrawerBody"></div>
   </div>
 </div>
 
@@ -611,13 +1025,13 @@
   <div class="modal" role="dialog" aria-modal="true" aria-labelledby="newTeamTitle">
     <button class="close-x" data-close="newTeamMask" aria-label="关闭">×</button>
     <h3 id="newTeamTitle">新建团队运行</h3>
-    <div class="desc">描述要让 AI 团队完成的目标。主 Agent 会拆解任务、按需创建子 Agent 并分配模型；方法论与行业标准会自动匹配。</div>
+    <div class="desc">描述要让 AI 团队完成的目标。主 Agent 会拆解任务、按需创建子 Agent 并分配模型；方法论策略默认「智能模式」，行业标准会自动匹配。</div>
     <div class="field"><label for="newGoal">目标</label>
       <textarea class="textarea" id="newGoal" rows="3" placeholder="例如：重新设计「星阵」插件，并给出可运行版本"></textarea>
     </div>
     <div class="field"><label for="newMethod">方法论</label>
       <select id="newMethod" style="width:100%"></select>
-      <div class="hint" id="newMethodHint">将根据目标自动匹配方法论与行业标准；未命中时由自由编队，通用工作宪法始终生效。</div>
+      <div class="hint" id="newMethodHint">智能模式：主 Agent 将根据目标、复杂度与协作需要匹配方法论与行业标准；命中则绑定，未命中回退自由编队，通用工作宪法始终生效。</div>
     </div>
     <div class="field"><label>快速目标</label>
       <div class="quick-goals">
@@ -666,6 +1080,21 @@
       <textarea class="textarea" id="mPrinciples" rows="3" placeholder="先事实后判断&#10;每个结论至少两个来源"></textarea>
     </div>
     <div class="modal-foot"><button class="btn" data-close="methodMask">取消</button><button class="btn primary" id="btnSaveMethod">保存方法论</button></div>
+  </div>
+</div>
+
+<!-- 编辑通用工作宪法弹窗 -->
+<div class="mask" id="constitutionMask">
+  <div class="modal wide" role="dialog" aria-modal="true" aria-labelledby="constitutionTitle">
+    <button class="close-x" data-close="constitutionMask" aria-label="关闭">×</button>
+    <h3 id="constitutionTitle">编辑通用工作宪法</h3>
+    <div class="desc">每行一条，格式为「标题：描述」。保存后立即作用于通用宪法列表与所有角色卡预览；默认基线始终保留，可随时「恢复默认」。</div>
+    <div class="form-field" style="margin-top:10px">
+      <label for="constitutionInput">宪法条目（每行一条，当前 <span id="constitutionCount">8</span> 条，最多 24 条，每条不超过 300 字）</label>
+      <textarea class="textarea" id="constitutionInput" rows="12" style="line-height:1.7" placeholder="先读后改：改前先读现状与约定，不凭猜测覆盖。&#10;最小变更：只做范围内必要改动，不擅自扩大或引入无关依赖。"></textarea>
+      <div class="hint">用中文冒号「：」或英文冒号「:」分隔标题与描述（以首个冒号切分）；只写标题时描述留空即可；留空行会被忽略。至少保留 1 条，标题不能为空。</div>
+    </div>
+    <div class="modal-foot"><button class="btn" data-close="constitutionMask">取消</button><button class="btn primary" id="btnSaveConstitution">保存宪法</button></div>
   </div>
 </div>
 
@@ -738,13 +1167,45 @@ let routeCheckedAt = '';
 /* ============================================================
    领域数据
    ============================================================ */
+/* 原始默认基线：逐字对应生产默认的 8 条「通用工作宪法」提示词（见 index.js DEFAULT CONSTITUTION，按首个中文冒号拆为 [标题, 描述]）。
+   此常量只读，不随编辑修改；编辑后的当前态存于 constitution，「恢复默认」从 CONSTITUTION_DEFAULT 深拷贝还原。 */
 const CONSTITUTION = [
-  ['目标先行', '先复述目标与验收标准，再拆解任务；目标不清时先澄清。'],
-  ['单一总控', '只有主 Agent 可以创建、调度与验收子 Agent（星形编队，递归深度 1）。'],
-  ['最小充分编队', '按任务并行度与能力缺口扩编，不为每个步骤预设角色。'],
-  ['写范围隔离', '并行成员不得写入同一文件范围；越界写入需主 Agent 重新分配。'],
-  ['证据验收', '任务完成以可验证产出为准，不以口头声明为准。'],
-  ['预算与护栏', '不得超过最大子 Agent、并发与预算上限；接近上限时先收敛范围。']
+  ['先读后改', '改前先读现状与约定，不凭猜测覆盖。'],
+  ['最小变更', '只做范围内必要改动，不擅自扩大或引入无关依赖。'],
+  ['严格边界', '只在指定 write_scopes 内写；跨范围先回报。'],
+  ['事实与推断分离', '结论可溯源，不确定标「待验证」，不臆造。'],
+  ['结构化汇报', '交付给「产出 / 依据 / 未完成或风险 / 待确认项」。'],
+  ['阻塞即上报', '权限/依赖/信息缺失立即回报，不静默硬编。'],
+  ['可追溯可回滚', '决策与改动留痕；高风险先确认、可回退。'],
+  ['遵循平台原生能力', '复用 subagent、共享任务板与投影，不重复造调度器。']
+];
+const CONSTITUTION_DEFAULT = JSON.parse(JSON.stringify(CONSTITUTION));
+function cloneConstitution(list){ return list.map(([t, d]) => [String(t), String(d)]); }
+let constitution = cloneConstitution(CONSTITUTION_DEFAULT);
+function isConstitutionModified(){ return JSON.stringify(constitution) !== JSON.stringify(CONSTITUTION_DEFAULT); }
+
+/* v3.11 实现版：高效调度协议要点（仅原型展示，演示控件不进入实现） */
+const SIX_ELEMENTS = [
+  '具体任务', '验收标准', '写入范围', '交付物', '背景与输入（文件路径）', '回报格式（产出、依据、未完成或风险、待确认）'
+];
+const PROTOCOL_POINTS = [
+  ['DAG 并行', '先拆解任务依赖图（DAG）；同一条助手消息内一次性并行发起所有独立批次，存在依赖的批次等待前置完成。'],
+  ['六要素委派简报', '保留既有五要素（具体任务 / 验收标准 / 写入范围 / 交付物 / 背景与输入（文件路径）），新增第六项「回报格式（产出、依据、未完成或风险、待确认）」。'],
+  ['复用边界', '优先复用明确绑定为本次成员且空闲（idle）的成员；历史成员不算本次团队，不占并发，重新绑定为本次成员且空闲后才可复用。'],
+  ['429 冷却', '模型层 RATE_LIMIT / 429 按路由冷却 60s；冷却中 send_message 受影响成员被拒，新 subagent 放行但提示降并发 / 改档；不重复唤醒同一失败 Agent。'],
+  ['上下文超限不重试', 'CONTEXT_WINDOW_EXCEEDED 标记该成员上下文超限（TTL 30 分钟或至 finish_run）；禁止再 send_message 同一失败 Agent，改派新 subagent 并携带精简简报。'],
+  ['单写者', '同一文件同一时间只允许一个写入者；并行成员写范围隔离，避免覆盖与冲突。'],
+  ['上下文卫生', '用文件路径引用代替粘贴大段日志 / 文件内容；委派与回报保持精简，避免上下文膨胀。'],
+  ['最小充分编队', '小任务只派 1 名，避免过度编队；0 名子 Agent 不能 finish_run。状态如实上报（idle / running / 429 冷却 / 上下文超限）。'],
+  ['多会话运行隔离', 'normalizeSessionId（trim+clip 120）写/读/比较同源；runBelongsToSession 兼容遗留 null/\'\'；resolveTeamRun/selectViewRun 仅回落无 sessionId 的遗留 run，绝不回落到其他会话 run（C 无自有 run 不能改/结束 A 的 run）；面板用 useSessions/getCurrentSessionId 取当前会话，GET 带 ?sessionId=、body 带 sessionId、start_run 带 sessionId/runId；roster.currentMembers 优先消费（旧格式回退 active.agents）；LEGACY_PROTOCOL_VERSIONS 加入 3.11（RUN-01/RUN-02/RUN-03/HIGH-1/LOW-1）。'],
+  ['并发提示（SCHED-01）', '活动子 Agent 数超过建议并发时，schedulingSnapshot.hint 追加中文提示（当前活动 N 个、超过建议并发 M，请等待/复用/降并发）；不改上限字段、不弱化门禁，既有 429/WorkBuddy/上下文/额度提示保留（5>4 非空、等值不提示）。']
+];
+
+/* 历史成员：仅展示，绝不计入本次成员、并发或调度 */
+const HISTORY_MEMBERS = [
+  { name:'ui-verify', role:'交互验收', from:'重设计 v3.10', status:'idle' },
+  { name:'researcher', role:'行业研究', from:'PRD V0.18 核验', status:'done' },
+  { name:'reviewer', role:'代码评审', from:'代码审查插件改造', status:'done' }
 ];
 
 const PLAYBOOKS = [
@@ -1025,7 +1486,7 @@ let industryOverride = null;
 let industry = { ...SOFTWARE_INDUSTRY };
 let roster = clone(DEFAULT_ROSTER);
 let policy = {
-  maxAgents:8, maxConcurrent:4, budget:100, defaultMethod:'auto',
+  maxAgents:8, maxConcurrent:4, budget:100, methodologyPolicy:'smart',
   tiers: {
     strong:   'deepseek-reasoner · high',
     standard: 'deepseek-chat · medium',
@@ -1041,12 +1502,174 @@ let budgetGuardState = 'ok';
 let budgetGuardAction = 'pause';
 let confirmCb = null;
 
+/* v3.11 实现版：调度状态演示（仅原型演示，演示控件不进入实现） */
+const SCHEDULE_DEMO = { cooldownMs: 60000, contextTtlMs: 30 * 60 * 1000 };
+let scheduleDemo = { cooldowns:{}, contextExceeded:{}, prevStatus:{} };
+let scheduleTimer = null;
+
+/* 超时策略（原型演示）：主 Agent 主动干预 / 用户手动干预 */
+const TO_RULES = { defaultTimeoutMs: 15 * 60 * 1000, warningRatio: 0.8, disposeMinutes: 2, tickMs: 1000 };
+const TO_RULES_DEFAULTS = { timeoutMinutes: 15, warningRatioPct: 80, disposeMinutes: 2 };
+const TO_CAP = {
+  spawn:  { label:'本地 spawn',  short:'可强制停止',   detail:'本地 spawn 进程，可强制停止并确认退出', strong:true },
+  codex:  { label:'Codex',       short:'仅能请求停止', detail:'Codex 外部后端，仅能请求停止，无法确认进程终止', strong:false },
+  claude: { label:'Claude Code', short:'仅能请求停止', detail:'Claude Code 外部后端，仅能请求停止，无法确认进程终止', strong:false }
+};
+const TO_STAGE = {
+  normal:     { label:'正常',       cls:'normal',     pill:'gray' },
+  warning:    { label:'即将超时',   cls:'warning',    pill:'amber' },
+  overdue:    { label:'已超时',     cls:'overdue',    pill:'red' },
+  requesting: { label:'请求停止中', cls:'requesting', pill:'blue' },
+  stopped:    { label:'已停止',     cls:'stopped',    pill:'green' },
+  screen:     { label:'监控已取消', cls:'screen',     pill:'gray' }
+};
+const TO_SCENARIOS = [
+  { id:'normal', label:'正常' },
+  { id:'warning', label:'即将超时' },
+  { id:'overdue', label:'已超时待处置' },
+  { id:'requesting', label:'停止请求中' },
+  { id:'stopped', label:'已确认停止' },
+  { id:'reset', label:'重置超时演示' }
+];
+let timeoutState = { members:[], activeScenario:'normal', drawerId:null };
+
 const STATUS_PILL = {
-  running: '<span class="pill blue"><span class="dot pulse"></span> 运行中</span>',
+  running: '<span class="pill blue"><span class="dot pulse"></span> 执行中</span>',
   waiting: '<span class="pill amber"><span class="dot"></span> 等待依赖</span>',
+  idle:    '<span class="pill gray"><span class="dot"></span> 空闲（可续接）</span>',
+  cooldown:'<span class="pill amber"><span class="dot"></span> 429 冷却</span>',
+  context: '<span class="pill red"><span class="dot"></span> 上下文超限（不可复用）</span>',
   done:    '<span class="pill green">✓ 已完成</span>',
   stopped: '<span class="pill gray">已停止</span>'
 };
+const STATUS_LABELS = {
+  idle:'idle 空闲（可续接）',
+  running:'running 执行中',
+  waiting:'waiting 等待依赖',
+  cooldown:'429 冷却',
+  context:'上下文超限（不可复用）',
+  done:'done 已完成',
+  stopped:'已停止'
+};
+
+function isWorkBuddyRoute(label){ return /workbuddy/i.test(String(label || '')); }
+function remainingCooldownSeconds(key){
+  const c = scheduleDemo.cooldowns[key];
+  if(!c) return 0;
+  return Math.max(0, Math.ceil((c.until - Date.now()) / 1000));
+}
+function activeCooldownKeys(){
+  const now = Date.now();
+  return Object.keys(scheduleDemo.cooldowns).filter(k => scheduleDemo.cooldowns[k] && scheduleDemo.cooldowns[k].until > now);
+}
+function activeContextKeys(){
+  const now = Date.now();
+  return Object.keys(scheduleDemo.contextExceeded).filter(k => scheduleDemo.contextExceeded[k] && scheduleDemo.contextExceeded[k].until > now && visible.includes(k) && agents[k]);
+}
+function statusLabelOf(status){ return STATUS_LABELS[status] || status || '待命'; }
+function statusPillOf(a, key){
+  if(!a) return '';
+  if(a.status === 'cooldown'){
+    const left = remainingCooldownSeconds(key);
+    return `<span class="pill amber" title="status: 429 cooldown"><span class="dot"></span> 429 冷却 · <span data-cd-for="${esc(key)}">${left}s</span></span>`;
+  }
+  return STATUS_PILL[a.status] || '';
+}
+
+function resetScheduleDemo(reRender = true){
+  if(scheduleTimer){ clearInterval(scheduleTimer); scheduleTimer = null; }
+  Object.keys(scheduleDemo.cooldowns).forEach(k => {
+    const a = agents[k];
+    if(a && a.status === 'cooldown' && scheduleDemo.prevStatus[k]) a.status = scheduleDemo.prevStatus[k];
+  });
+  Object.keys(scheduleDemo.contextExceeded).forEach(k => {
+    const a = agents[k];
+    if(a && a.status === 'context' && scheduleDemo.prevStatus[k]) a.status = scheduleDemo.prevStatus[k];
+  });
+  scheduleDemo = { cooldowns:{}, contextExceeded:{}, prevStatus:{} };
+  if(reRender) renderAll();
+}
+
+function ensureScheduleTimer(){
+  if(!scheduleTimer) scheduleTimer = setInterval(tickSchedule, 1000);
+}
+
+function tickSchedule(){
+  const now = Date.now();
+  let changed = false;
+  Object.keys(scheduleDemo.cooldowns).forEach(k => {
+    const c = scheduleDemo.cooldowns[k];
+    if(!c || c.until > now) return;
+    delete scheduleDemo.cooldowns[k];
+    const a = agents[k];
+    if(a && a.status === 'cooldown'){
+      const prev = scheduleDemo.prevStatus[k];
+      /* 冷却结束不代表任务自动继续：成员恢复为空闲（可续接），除已完成成员外不自动回到 running */
+      a.status = prev === 'done' ? 'done' : 'idle';
+    }
+    delete scheduleDemo.prevStatus[k];
+    addLog(`<code>${esc(k)}</code> 429 冷却结束（路由 <b>${esc(c.route)}</b>，已过 60s）；恢复为 <b>${esc(statusLabelOf(a ? a.status : 'idle'))}</b>，建议并发回升。`, 'system');
+    changed = true;
+  });
+  Object.keys(scheduleDemo.contextExceeded).forEach(k => {
+    const c = scheduleDemo.contextExceeded[k];
+    if(!c || c.until > now) return;
+    delete scheduleDemo.contextExceeded[k];
+    const a = agents[k];
+    if(a && a.status === 'context'){
+      const prev = scheduleDemo.prevStatus[k];
+      /* TTL 到期恢复成员原状态；若原状态本身是异常态则回落为 idle */
+      a.status = prev && prev !== 'context' && prev !== 'cooldown' ? prev : 'idle';
+    }
+    if(!scheduleDemo.cooldowns[k]) delete scheduleDemo.prevStatus[k];
+    addLog(`<code>${esc(k)}</code> 上下文超限标记到期（TTL 30 分钟已到）；已清除「不可复用」标记并恢复为 <b>${esc(statusLabelOf(a ? a.status : 'idle'))}</b>，可供后续重新评审复用。`, 'system');
+    changed = true;
+  });
+  const hasPending = Object.keys(scheduleDemo.cooldowns).some(k => scheduleDemo.cooldowns[k] && scheduleDemo.cooldowns[k].until > now)
+    || Object.keys(scheduleDemo.contextExceeded).some(k => scheduleDemo.contextExceeded[k] && scheduleDemo.contextExceeded[k].until > now);
+  if(!hasPending && scheduleTimer){ clearInterval(scheduleTimer); scheduleTimer = null; }
+  if(changed) renderAll();
+  else {
+    renderSchedule();
+    activeCooldownKeys().forEach(k => {
+      const left = remainingCooldownSeconds(k);
+      document.querySelectorAll(`[data-cd-for="${k}"]`).forEach(el => { el.textContent = `${left}s`; });
+    });
+  }
+}
+
+function simulate429(){
+  tickSchedule();
+  if(!visible.length){ toast('当前没有本次成员，请先播放编队演示', 'warn'); return; }
+  const eligible = visible.filter(k => agents[k] && !scheduleDemo.cooldowns[k] && !scheduleDemo.contextExceeded[k]);
+  if(!eligible.length){ toast('当前成员均已标记异常，请点击「重置演示」', 'info'); return; }
+  const target = eligible.find(k => agents[k].status === 'running') || eligible.find(k => agents[k].status === 'waiting') || eligible.find(k => agents[k].status === 'idle') || eligible[0];
+  const a = agents[target];
+  const route = (a.model && a.model.label) || (policy.tiers && policy.tiers.strong) || 'deepseek-reasoner · high';
+  scheduleDemo.prevStatus[target] = a.status;
+  scheduleDemo.cooldowns[target] = { route, until: Date.now() + SCHEDULE_DEMO.cooldownMs, at: Date.now() };
+  a.status = 'cooldown';
+  addLog(`【原型演示·仅演示】模拟模型层 429（RATE_LIMIT / 429）：<code>${esc(target)}</code> 路由 <b>${esc(route)}</b> 进入 60s 冷却；冷却中 send_message 受影响成员将被拒绝，新 subagent 放行但提示降并发 / 改档；建议并发下调。`, 'warn');
+  ensureScheduleTimer();
+  renderAll();
+  toast(`${target} 进入 429 冷却（约 60s）`, 'warn');
+}
+
+function simulateContextOverflow(){
+  tickSchedule();
+  if(!visible.length){ toast('当前没有本次成员，请先播放编队演示', 'warn'); return; }
+  const eligible = visible.filter(k => agents[k] && !scheduleDemo.cooldowns[k] && !scheduleDemo.contextExceeded[k]);
+  if(!eligible.length){ toast('当前成员均已标记异常，请点击「重置演示」', 'info'); return; }
+  const target = eligible.find(k => agents[k].status === 'waiting') || eligible.find(k => agents[k].status === 'idle') || eligible.find(k => agents[k].status === 'running') || eligible[0];
+  const a = agents[target];
+  scheduleDemo.prevStatus[target] = a.status;
+  scheduleDemo.contextExceeded[target] = { at: Date.now(), until: Date.now() + SCHEDULE_DEMO.contextTtlMs };
+  a.status = 'context';
+  addLog(`【原型演示·仅演示】模拟 CONTEXT_WINDOW_EXCEEDED：<code>${esc(target)}</code> 标记为「上下文超限（不可复用）」（TTL 30 分钟或至 finish_run）；禁止再 send_message 同一失败 Agent，应改派新 subagent 并携带精简简报。`, 'warn');
+  ensureScheduleTimer();
+  renderAll();
+  toast(`${target} 上下文超限（不可复用）`, 'warn');
+}
 
 /* ============================================================
    Toast / 弹窗 / 复制
@@ -1325,26 +1948,119 @@ function adjustMemberPref(key, pref){
   toast(`${a.name} 档位偏好已保存`, 'success');
 }
 
+function agentNoteHtml(key, a){
+  if(!a) return '';
+  if(a.status === 'cooldown'){
+    const c = scheduleDemo.cooldowns[key] || {};
+    return `<div class="agent-note warn"><b>429 冷却</b>路由 ${esc(c.route || (a.model && a.model.label) || '—')}；冷却中向该成员 send_message 将被拒绝，新 subagent 放行但会提示降低并发 / 改档；不重复唤醒同一失败 Agent。</div>`;
+  }
+  if(a.status === 'context'){
+    return `<div class="agent-note danger"><b>上下文超限（不可复用）</b>CONTEXT_WINDOW_EXCEEDED；TTL 30 分钟或至 finish_run；禁止再 send_message 同一失败 Agent，应改派新 subagent 并携带精简简报。</div>`;
+  }
+  if(a.status === 'idle'){
+    return `<div class="agent-note"><b>idle 空闲（可续接）</b>可复用承接新任务（需明确绑定为本次成员）；空闲不计为运行中并发，历史成员仍不算本次团队。</div>`;
+  }
+  return '';
+}
+
+/* v3.11 实现版：live 调度状态行（仅原型演示，读取演示标记与当前策略） */
+function renderSchedule(){
+  const bar = $('scheduleBar'), line = $('scheduleLine'), detail = $('scheduleDetail'), mode = $('scheduleMode');
+  if(!bar || !line || !detail || !mode) return;
+  const cap = policy.maxConcurrent;
+  const cdKeys = activeCooldownKeys();
+  const ctxKeys = activeContextKeys();
+  const routes = visible.map(k => agents[k] && agents[k].model && agents[k].model.label).filter(Boolean);
+  const hasWb = routes.some(isWorkBuddyRoute);
+  const routeLimit = hasWb ? Math.min(cap, 2) : cap;
+  const abnormal = new Set([...cdKeys, ...ctxKeys]);
+  const normalCount = visible.filter(k => agents[k] && !abnormal.has(k)).length;
+  const runCount = visible.filter(k => agents[k] && agents[k].status === 'running').length;
+  const idleCount = visible.filter(k => agents[k] && agents[k].status === 'idle').length;
+  const doneCount = visible.filter(k => agents[k] && agents[k].status === 'done').length;
+  const suggested = visible.length ? Math.min(routeLimit, normalCount) : '—';
+  line.innerHTML = `建议并发 <b>${suggested}</b>/${cap} · 429 冷却 <b>${cdKeys.length}</b> 项 · 上下文超限 <b>${ctxKeys.length}</b> 项`;
+  bar.classList.toggle('has-danger', ctxKeys.length > 0);
+  bar.classList.toggle('has-warn', cdKeys.length > 0 && ctxKeys.length === 0);
+  if(ctxKeys.length){ mode.className = 'pill red'; mode.textContent = '上下文保护'; }
+  else if(cdKeys.length){ mode.className = 'pill amber'; mode.textContent = '429 冷却中'; }
+  else if(visible.length){ mode.className = 'pill blue'; mode.textContent = '正常调度'; }
+  else { mode.className = 'pill gray'; mode.textContent = '待命'; }
+  if(!visible.length){
+    detail.textContent = '待命：主 Agent 尚未创建本次成员；历史成员不计入本次团队与并发。';
+    return;
+  }
+  let text = `本次成员 ${visible.length} 名（running ${runCount} · idle ${idleCount} · done ${doneCount} · 其他 ${visible.length - runCount - idleCount - doneCount}）；未处于 429 冷却 / 上下文超限的成员 ${normalCount} 名${hasWb ? `；路由含 WorkBuddy → 有效并发上限 ${routeLimit}（maxConcurrent 与 2 取小）` : ''}；历史成员 ${HISTORY_MEMBERS.length} 名不计入。`;
+  if(cdKeys.length) text += ` 429 冷却：${cdKeys.join('、')}（send_message 被拒，不重复唤醒）。`;
+  if(ctxKeys.length) text += ` 上下文超限：${ctxKeys.join('、')}（不可复用、不重试，改派新 subagent）。`;
+  detail.textContent = text;
+}
+
+function memberChipHtml(k, a){
+  if(!a) return '';
+  const st = a.status === 'cooldown' ? `429 冷却 ${remainingCooldownSeconds(k)}s`
+    : a.status === 'context' ? '上下文超限（不可复用）'
+    : a.status === 'idle' ? '空闲（可续接）'
+    : a.status === 'done' ? '已完成'
+    : a.status === 'running' ? '执行中'
+    : a.status === 'waiting' ? '等待依赖' : a.status;
+  const cls = a.status === 'cooldown' ? 'amber' : (a.status === 'context' ? 'red' : (a.status === 'done' ? 'green' : (a.status === 'idle' ? 'gray' : 'blue')));
+  const to = toMemberOf(k);
+  const toLabelText = to ? toStageLabel(to, toStage(to)) : '';
+  const toHtml = to ? `<span class="to-strip" data-to-strip-time="${esc(k)}">${esc(toLabelText)} · ${esc(toTimeText(to, toStage(to)))}</span>` : '';
+  return `<span class="member-chip current ${cls}" data-to-chip="${esc(k)}" title="本次成员：${esc(a.role)} · ${esc(a.task)}${to ? ' · 超时监控：' + esc(toLabelText) + ' · ' + esc(toTimeText(to, toStage(to))) : ''}"><b>${esc(a.name)}</b><span class="ms">${esc(a.role)} · ${esc(st)}</span>${toHtml}</span>`;
+}
+
+function renderMembers(){
+  const cur = $('currentMemberStrip'), his = $('historyMemberStrip');
+  if(cur){
+    cur.innerHTML = visible.length ? visible.map(k => memberChipHtml(k, agents[k])).join('')
+      : '<span class="muted">暂无本次成员；历史成员不会被计入本次团队、并发或调度。</span>';
+  }
+  if($('currentMemberCount')) $('currentMemberCount').textContent = `${visible.length} 名 · 计入调度`;
+  if(his){
+    his.innerHTML = HISTORY_MEMBERS.map(h => `<span class="member-chip history" title="来自「${esc(h.from)}」；历史成员不计入本次，明确绑定为本次成员且空闲（idle）后才可复用"><b>${esc(h.name)}</b><span class="ms">${esc(h.role)} · ${h.status === 'idle' ? '空闲（可续接）' : '已完成'} · 来自 ${esc(h.from)}</span></span>`).join('');
+  }
+  if($('historyMemberCount')) $('historyMemberCount').textContent = `${HISTORY_MEMBERS.length} 名 · 不计入本次`;
+}
+
+function renderProtocol(){
+  const pts = $('protocolPoints');
+  if(pts) pts.innerHTML = PROTOCOL_POINTS.map(([t, d]) => `<li><b>${esc(t)}</b>${esc(d)}</li>`).join('');
+  const detail = $('protocolDetailList');
+  if(detail) detail.innerHTML = PROTOCOL_POINTS.map(([t, d]) => `<li><b>${esc(t)}：</b>${esc(d)}</li>`).join('');
+  const six = SIX_ELEMENTS.map((el, i) => `<span class="tag">${i + 1}. ${esc(el)}</span>`).join('');
+  if($('sixElements')) $('sixElements').innerHTML = six;
+  if($('protocolSixElements')) $('protocolSixElements').innerHTML = six;
+}
+
 function renderAgents(){
   const grid = $('agentGrid');
   if(!visible.length){
     grid.innerHTML = `<div class="empty"><div class="big">◈</div><b>尚未创建子 Agent</b>主 Agent 将在拆解目标后实时创建所需成员，并为其分配分工与模型。<br><br><button class="btn primary sm" id="emptyPlay">▶ 播放编队演示</button></div>`;
     const ep = $('emptyPlay');
     if(ep) ep.onclick = play;
+    renderSchedule();
+    renderMembers();
     return;
   }
   grid.innerHTML = visible.map(k => {
     const a = agents[k];
     if(!a) return '';
-    const bar = a.status === 'done' ? '' : (a.status === 'waiting' ? 'amber' : 'blue');
-    const taskState = a.status === 'done' ? '已验收' : a.status === 'waiting' ? '阻塞中' : '执行中';
-    return `<div class="agent-card" data-open-agent="${k}" tabindex="0" role="button" aria-label="查看 ${esc(a.name)} 详情">
+    const isCooldown = a.status === 'cooldown', isContext = a.status === 'context';
+    const bar = (a.status === 'done' || isContext) ? '' : ((a.status === 'waiting' || isCooldown) ? 'amber' : (a.status === 'running' ? 'blue' : ''));
+    const taskState = a.status === 'done' ? '已验收' : isContext ? '不可复用' : isCooldown ? '冷却中' : a.status === 'waiting' ? '阻塞中' : a.status === 'idle' ? '待派发' : '执行中';
+    const cardCls = isCooldown ? ' state-cooldown' : (isContext ? ' state-context' : '');
+    const note = agentNoteHtml(k, a);
+    return `<div class="agent-card${cardCls}" data-open-agent="${k}" tabindex="0" role="button" aria-label="查看 ${esc(a.name)} 详情">
       <div class="agent-top">
         <div class="agent-avatar" style="background:${a.color}">${esc(a.icon)}</div>
         <div><div class="agent-name">${esc(a.name)}</div><div class="agent-role">${esc(a.role)} · 由主 Agent 实时创建</div></div>
-        <span class="spacer"></span>${STATUS_PILL[a.status] || ''}
+        <span class="spacer"></span><span class="pill gray" title="本次成员">本次成员</span>${statusPillOf(a, k)}
       </div>
       <div class="agent-task"><div class="t-label"><span>分配任务</span><span>${taskState}</span></div><div class="t-title">${esc(a.task)}</div></div>
+      ${note}
+      ${toCardHtml(k, a)}
       <div class="agent-meta">
         <span class="model-tag" title="当前实际路由"><span class="tier ${a.model.cls}">${a.model.tier}</span>${a.model.label}</span>
         <span class="stat">${a.tok} tok · ${a.time}</span>
@@ -1407,10 +2123,10 @@ function renderMetrics(){
 function renderGoal(){
   $('goalTitle').textContent = '目标：' + activeGoal;
   $('goalDesc').textContent = scenario.desc;
-  $('goalMeta').innerHTML = `<span class="pill">方法论 ${esc(activeMethodologyLabel)}</span><span class="pill">行业 ${esc(industry.name)}</span><span class="pill">护栏 ${policy.maxAgents} 子 Agent / ${policy.maxConcurrent} 并发 / ${policy.budget}k token</span>`;
+  $('goalMeta').innerHTML = `<span class="pill">方法论 ${esc(activeMethodologyLabel)}</span><span class="pill">策略 ${esc(METHOD_POLICY_LABELS[policyMethodology(policy)])}</span><span class="pill">行业 ${esc(industry.name)}</span><span class="pill">护栏 ${policy.maxAgents} 子 Agent / ${policy.maxConcurrent} 并发 / ${policy.budget}k token</span>`;
 }
 
-function renderAll(){ renderAgents(); renderTasks(); renderMetrics(); }
+function renderAll(){ renderSchedule(); renderMembers(); renderAgents(); renderTasks(); renderMetrics(); }
 
 /* ============================================================
    演示引擎
@@ -1437,6 +2153,7 @@ function updateControls(){
 function loadScenario(id, snapshot, keepIndustry){
   clearInterval(timer);
   timer = null;
+  resetScheduleDemo(false);
   playing = false;
   paused = false;
   pausedExpansion = false;
@@ -1503,6 +2220,7 @@ function applyStep(silentModel){
   }
   if(s.finish){
     tasks.forEach(t => { t.status = 'done'; });
+    resetScheduleDemo(false);
     visible.forEach(k => { if(agents[k]){ agents[k].status = 'done'; agents[k].pct = 100; } });
     setRunStatus('done');
     setLeadStatus('done');
@@ -1574,7 +2292,7 @@ function renderBlueprints(){
   </div>`).join('');
   const free = `<div class="bp free">
     <div class="bp-icon">⚡</div>
-    <h3>自由编队（默认）</h3>
+    <h3>自由编队</h3>
     <p>不预设任何角色，完全由主 Agent 根据目标实时决定人数、分工与模型。</p>
     <div class="roles"><span>无预设角色</span><span>仅受预算与并发护栏约束</span></div>
     <button class="btn sm" data-use-bp="free">使用自由编队</button>
@@ -1717,28 +2435,157 @@ $('btnAddStd').onclick = () => {
    ============================================================ */
 function allPlaybooks(){ return PLAYBOOKS.concat(CUSTOM_PLAYBOOKS); }
 function tierClass(tier){ return tier === '经济' ? 'eco' : (tier === '标准' ? 'std' : ''); }
-function renderMethods(){
-  $('principlesList').innerHTML = CONSTITUTION.map(([t, d]) => `<li><b>${esc(t)}：</b>${esc(d)}</li>`).join('');
-  const pbCard = (pb, custom) => `<div class="card">
-    <div class="card-head">
-      <div style="min-width:0"><h3>${pb.icon} ${esc(pb.name)}</h3><div class="muted" style="margin-top:3px">${esc(pb.title || '')}</div></div>
-      <span class="spacer"></span>${custom ? '<span class="pill purple">自定义</span>' : '<span class="pill gray">内置</span>'}
+let currentPbId = 'software';
+function pbTierPill(tier){
+  const cls = tier === '强推理' ? 'purple' : (tier === '经济' ? 'green' : 'blue');
+  return `<span class="pill ${cls}">${esc(tier || '标准')}档</span>`;
+}
+function pbDetailHtml(pb){
+  const roles = pb.roles || [];
+  const principles = pb.principles || [];
+  const checklist = roles.map(r => ({ role: r.role || r.name, text: r.dod || '交付物经主 Agent 验收通过' }));
+  const standards = pb.standards && pb.standards.length ? pb.standards : ['通用工作宪法'];
+  const route = esc(pb.title || '').replace(/\s*→\s*/g, ' <span class="pb-arrow" aria-hidden="true">→</span> ');
+  const firstRole = roles[0] ? roles[0].name : '';
+  return `<div class="pb-detail" role="tabpanel" aria-label="${esc(pb.name)} 详情">
+    <div class="pb-head">
+      <div class="pb-icon" aria-hidden="true">${esc(pb.icon || '🧩')}</div>
+      <div class="pb-head-main">
+        <h3 class="pb-name">${esc(pb.name)} ${pb.custom ? '<span class="pill purple">自定义</span>' : '<span class="pill gray">内置</span>'}</h3>
+        <div class="pb-route">${route}</div>
+      </div>
+      <div class="pb-actions">
+        ${pb.custom ? `<button type="button" class="btn sm pb-del" data-pb-del="${esc(pb.id)}">删除</button>` : ''}
+        ${firstRole ? `<button type="button" class="btn sm" data-role-card="${esc(pb.id)}:${esc(firstRole)}">预览角色卡</button>` : ''}
+        <button type="button" class="btn primary sm" data-use-bp="${esc(pb.id)}">选用此方法论</button>
+      </div>
     </div>
-    <p>${esc(pb.scenario)}</p>
-    <div class="tag-row">${(pb.keywords || []).map(k => `<span class="tag">#${esc(k)}</span>`).join('')}</div>
-    <div class="roles" style="display:flex;gap:5px;flex-wrap:wrap;margin-top:10px">${pb.roles.map(r => `<span class="tag" title="点击预览角色卡"><button class="member-chip" data-role-card="${pb.id}:${esc(r.name)}">${esc(r.name)} · ${esc(r.tier)}</button></span>`).join('')}</div>
-    <div class="card-foot">
-      <span class="muted">${pb.roles.length} 个推荐角色${pb.standards && pb.standards.length ? ' · 关联标准 ' + pb.standards.length + ' 条' : ''}</span>
-      <span class="spacer"></span>
-      ${custom ? `<button class="btn sm" data-pb-del="${pb.id}">删除</button>` : ''}
-      <button class="btn sm" data-use-bp="${pb.id}">使用此方法论</button>
+    <p class="pb-desc">${esc(pb.scenario || '')}</p>
+    <div class="pb-kw">${(pb.keywords || []).map(k => `<span class="tag">${esc(k)}</span>`).join('')}</div>
+    <div class="pb-grid">
+      <div class="pb-side">
+        <section class="pb-box">
+          <div class="pb-box-h"><span class="pb-box-ic" aria-hidden="true">◆</span>领域原则<span class="pb-count">${principles.length} 条</span></div>
+          <ol class="pb-list pb-num">${principles.map(p => `<li>${esc(p)}</li>`).join('') || '<li>遵循通用工作宪法。</li>'}</ol>
+        </section>
+        <section class="pb-box">
+          <div class="pb-box-h"><span class="pb-box-ic blue" aria-hidden="true">✓</span>验收清单<span class="pb-count">${checklist.length} 项</span></div>
+          <ul class="pb-list pb-check">${checklist.map(c => `<li><b>${esc(c.role)}：</b>${esc(c.text)}</li>`).join('') || '<li>交付物经主 Agent 验收通过。</li>'}</ul>
+        </section>
+        <section class="pb-box">
+          <div class="pb-box-h"><span class="pb-box-ic amber" aria-hidden="true">§</span>适用标准<span class="pb-count">${standards.length} 条</span></div>
+          <div class="pb-std">${standards.map(s => `<span class="tag">${esc(s)}</span>`).join('')}</div>
+        </section>
+      </div>
+      <div class="pb-roles">
+        <div class="pb-col-h"><span>角色分工与模型档位</span><span class="pb-count">${roles.length} 个角色</span></div>
+        ${roles.map(r => `<article class="pb-role">
+          <div class="pb-role-top">
+            <b class="pb-role-name">${esc(r.role || r.name)}</b>
+            <span class="pb-role-id">${esc(r.name)}</span>
+            ${pbTierPill(r.tier)}
+            <button type="button" class="btn xs pb-role-btn" data-role-card="${esc(pb.id)}:${esc(r.name)}" title="查看 ${esc(r.name)} 的角色卡">角色卡 →</button>
+          </div>
+          <div class="pb-role-rows">
+            <div class="pb-row"><span class="pb-row-k k-duty">职责</span><span class="pb-row-v">${esc(r.duty || r.role || '')}</span></div>
+            <div class="pb-row"><span class="pb-row-k k-deliv">交付</span><span class="pb-row-v">${esc(r.deliverable || '按职责提交可验收产出')}</span></div>
+            <div class="pb-row"><span class="pb-row-k k-dod">DoD</span><span class="pb-row-v">${esc(r.dod || '交付物经主 Agent 验收通过')}</span></div>
+          </div>
+        </article>`).join('')}
+      </div>
     </div>
   </div>`;
-  $('pbGrid').innerHTML = PLAYBOOKS.map(pb => pbCard(pb, false)).join('');
-  $('customPbList').innerHTML = CUSTOM_PLAYBOOKS.length ? CUSTOM_PLAYBOOKS.map(pb => pbCard(pb, true)).join('')
-    : `<div class="empty sm" style="grid-column:1/-1"><b>还没有自定义方法论</b>把团队自己的打法沉淀下来，匹配逻辑与内置方法论一致。<br><br><button class="btn primary sm" id="emptyNewMethod">＋ 新建方法论</button></div>`;
-  const em = $('emptyNewMethod');
-  if(em) em.onclick = openMethodModal;
+}
+/* ============================================================
+   通用工作宪法：渲染 / 编辑 / 恢复默认
+   ============================================================ */
+function constitutionLineHtml([t, d]){
+  return `<li><b>${esc(t)}${d ? '：' : ''}</b>${d ? esc(d) : ''}</li>`;
+}
+function renderConstitution(){
+  const listEl = $('principlesList');
+  if(listEl) listEl.innerHTML = constitution.map(constitutionLineHtml).join('');
+  const modified = isConstitutionModified();
+  const state = $('constitutionState');
+  if(state){
+    state.className = 'pill ' + (modified ? 'amber' : 'green');
+    state.textContent = modified ? '已自定义' : '默认';
+    state.title = modified ? '当前内容与默认的 8 条不同' : '当前为最初的 8 条默认宪法';
+  }
+  const resetBtn = $('btnResetConstitution');
+  if(resetBtn){
+    resetBtn.disabled = !modified;
+    resetBtn.title = modified ? '还原为最初的 8 条默认宪法' : '当前已是默认内容';
+  }
+}
+function parseConstitutionLines(raw){
+  const lines = String(raw == null ? '' : raw).split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+  if(!lines.length) return { error: '至少保留 1 条宪法条目' };
+  if(lines.length > 24) return { error: '通用工作宪法最多 24 条' };
+  const entries = [];
+  for(let i = 0; i < lines.length; i++){
+    const line = lines[i];
+    const cn = line.indexOf('：');
+    const en = line.indexOf(':');
+    let idx = -1;
+    if(cn >= 0 && en >= 0) idx = Math.min(cn, en);
+    else idx = cn >= 0 ? cn : en;
+    const title = (idx >= 0 ? line.slice(0, idx) : line).trim();
+    const desc = (idx >= 0 ? line.slice(idx + 1) : '').trim();
+    if(!title) return { error: `第 ${i + 1} 条缺少标题（格式：标题：描述）` };
+    if(title.length + desc.length > 300) return { error: `第 ${i + 1} 条超过 300 字上限` };
+    entries.push([title, desc]);
+  }
+  return { entries };
+}
+function openConstitutionEditor(){
+  $('constitutionInput').value = constitution.map(([t, d]) => d ? `${t}：${d}` : t).join('\n');
+  $('constitutionCount').textContent = constitution.length;
+  openModal('constitutionMask');
+  try { $('constitutionInput').focus(); } catch(e){}
+}
+function saveConstitutionFromEditor(){
+  const parsed = parseConstitutionLines($('constitutionInput').value);
+  if(parsed.error){ toast(parsed.error, 'warn'); return; }
+  constitution = parsed.entries;
+  closeModal('constitutionMask');
+  renderConstitution();
+  addLog(`用户修改通用工作宪法（当前 ${constitution.length} 条）。`, 'user');
+  toast('已保存通用工作宪法', 'success');
+}
+function resetConstitution(){
+  if(!isConstitutionModified()){ toast('当前已是默认通用工作宪法', 'info'); return; }
+  confirmAction({
+    title: '恢复默认通用工作宪法？',
+    body: '将丢弃当前自定义内容，逐字还原为最初的 8 条默认宪法；此操作不可撤销。',
+    confirmText: '恢复默认',
+    onConfirm(){
+      constitution = cloneConstitution(CONSTITUTION_DEFAULT);
+      renderConstitution();
+      addLog('用户将通用工作宪法恢复为默认（8 条原始内容）。', 'user');
+      toast('已恢复默认通用工作宪法', 'success');
+    }
+  });
+}
+$('btnEditConstitution').onclick = openConstitutionEditor;
+$('btnSaveConstitution').onclick = saveConstitutionFromEditor;
+$('btnResetConstitution').onclick = resetConstitution;
+
+function renderMethods(){
+  renderConstitution();
+  const all = allPlaybooks();
+  if(!all.some(p => p.id === currentPbId)) currentPbId = all.length ? all[0].id : '';
+  $('pbTabs').innerHTML = all.map(pb => {
+    const on = pb.id === currentPbId;
+    return `<button type="button" class="pb-tab${on ? ' on' : ''}" role="tab" aria-selected="${on}" data-pb-tab="${esc(pb.id)}" title="${esc(pb.title || pb.scenario || '')}">
+      <span>${esc(pb.icon || '🧩')} ${esc(pb.name)}</span>
+      <span class="pb-tab-n" title="推荐角色数">${(pb.roles || []).length}</span>
+      ${pb.custom ? '<span class="pb-tab-flag">自定义</span>' : ''}
+    </button>`;
+  }).join('');
+  const pb = all.find(p => p.id === currentPbId);
+  $('pbDetail').innerHTML = pb ? pbDetailHtml(pb)
+    : `<div class="empty sm"><b>还没有方法论</b>点击右上角「＋ 新建方法论」，把团队自己的打法沉淀下来。</div>`;
 }
 
 function openRoleCard(pbId, roleName){
@@ -1767,7 +2614,7 @@ function openRoleCard(pbId, roleName){
     <div class="section-label">方法论原则</div>
     <ul class="role-list">${(pb.principles || []).map(p => `<li>${esc(p)}</li>`).join('') || '<li>遵循通用工作宪法。</li>'}</ul>
     <div class="section-label">通用宪法约束</div>
-    <ul class="role-list"><li>${esc(CONSTITUTION[0][0])}：${esc(CONSTITUTION[0][1])}</li><li>${esc(CONSTITUTION[3][0])}：${esc(CONSTITUTION[3][1])}</li><li>${esc(CONSTITUTION[4][0])}：${esc(CONSTITUTION[4][1])}</li></ul>
+    <ul class="role-list" id="roleConstitutionList">${constitution.map(constitutionLineHtml).join('')}</ul>
     <div class="modal-foot"><button class="btn" data-close="roleMask">关闭</button><button class="btn primary" data-use-bp="${pb.id}">使用此方法论</button></div>`;
   openModal('roleMask');
 }
@@ -1795,6 +2642,7 @@ $('btnSaveMethod').onclick = () => {
     keywords:[name], standards:[], principles:principles.length ? principles : ['遵循通用工作宪法'], roles, custom:true
   };
   CUSTOM_PLAYBOOKS.push(pb);
+  currentPbId = pb.id;
   closeModal('methodMask');
   addLog(`用户新建自定义方法论 <b>${esc(name)}</b>（${roles.length} 个推荐角色）。`, 'user');
   renderMethods();
@@ -1807,6 +2655,7 @@ function deleteCustomPlaybook(id){
     title:'删除自定义方法论？', body:`「${pb.name}」将被删除，已归档的历史运行不受影响。`, confirmText:'删除',
     onConfirm(){
       CUSTOM_PLAYBOOKS = CUSTOM_PLAYBOOKS.filter(p => p.id !== id);
+      if(currentPbId === id) currentPbId = PLAYBOOKS.length ? PLAYBOOKS[0].id : '';
       addLog(`用户删除自定义方法论 <b>${esc(pb.name)}</b>。`, 'user');
       renderMethods();
       toast('已删除方法论', 'info');
@@ -1886,15 +2735,55 @@ $('btnResetRoster').onclick = () => confirmAction({
 /* ============================================================
    弹窗：策略 / 新建团队 / 子 Agent
    ============================================================ */
+const METHOD_POLICIES = ['smart', 'free', 'bind'];
+const METHOD_POLICY_LABELS = { smart:'智能模式', free:'自由编队', bind:'绑定方法论' };
+function policyMethodology(p){
+  if(p && METHOD_POLICIES.includes(p.methodologyPolicy)) return p.methodologyPolicy;
+  // 兼容旧状态：缺省 methodologyPolicy 时 bindPlaybookByDefault===true 视为 bind，否则默认 smart
+  return p && p.bindPlaybookByDefault === true ? 'bind' : 'smart';
+}
+function methodPolicyHintText(v){
+  if(v === 'free') return '自由编队：未指定方法论时默认不自动匹配（除非显式开启自动匹配），直接自由编队，通用工作宪法始终生效。';
+  if(v === 'bind') return '绑定模式：每次运行必须绑定一套方法论；未指定时先自动匹配，匹配不到（或关闭自动匹配且未显式指定）则拒绝运行，并提示选择方法论或调整策略。';
+  return '智能模式：主 Agent 根据任务目标、复杂度与跨角色协作需要，智能选择匹配方法论或自由编队；自动匹配命中则绑定，未命中回退自由编队，不牵强套用，也不要求用户选择。';
+}
+function newTeamAutoHint(v){
+  if(v === 'free') return '自由编队：当前策略下默认不自动匹配方法论，直接自由编队，通用工作宪法始终生效；仍可在上方显式选择一套方法论。';
+  if(v === 'bind') return '绑定模式：每次运行必须绑定一套方法论；保持「自动匹配」时由系统先匹配，匹配不到需在上方显式选择方法论或调整默认策略。';
+  return '智能模式：主 Agent 将根据目标、复杂度与协作需要匹配方法论与行业标准；命中则绑定，未命中回退自由编队，通用工作宪法始终生效。';
+}
+function syncMethodPolicyHint(){
+  const el = $('cfgMethodHint');
+  if(el) el.textContent = methodPolicyHintText($('cfgDefaultMethod').value);
+}
 function fillMethodOptions(selectId, selected){
   const sel = $(selectId);
-  const opts = ['<option value="auto">自动匹配（推荐）</option>']
+  const pm = policy ? policyMethodology(policy) : 'smart';
+  const autoLabel = pm === 'free'
+    ? '自动匹配（自由编队：不自动匹配）'
+    : pm === 'bind'
+      ? '自动匹配（绑定：未命中则拒绝运行）'
+      : '自动匹配（智能模式推荐）';
+  const opts = [`<option value="auto">${autoLabel}</option>`]
     .concat(allPlaybooks().map(p => `<option value="${esc(p.name)}">${esc(p.icon)} ${esc(p.name)}</option>`));
   sel.innerHTML = opts.join('');
   if(selected) sel.value = selected;
 }
+function budgetErrorOf(value){
+  const msg = '预算上限需为 5–1000 的整数（单位 k token，如 100 = 100k token = 100,000 token）。';
+  if(value === '' || value == null) return msg;
+  const n = typeof value === 'number' ? value : Number(String(value).trim());
+  return Number.isInteger(n) && n >= 5 && n <= 1000 ? '' : msg;
+}
+function setPolicyError(msg){
+  const el = $('policyError');
+  if(!el) return;
+  el.textContent = msg || '';
+  el.hidden = !msg;
+}
 function openPolicy(){
   policyDraft = clone(policy);
+  setPolicyError('');
   policyDraft.modelScope = policyDraft.modelScope || { mode:'all', models:[] };
   policyDraft.budgetGuard = policyDraft.budgetGuard || { warnAt:80, action:'pause' };
   policyDraft.tiers = policyDraft.tiers || {
@@ -1907,7 +2796,8 @@ function openPolicy(){
   $('cfgBudget').value = policy.budget;
   $('cfgWarnAt').value = policyDraft.budgetGuard.warnAt;
   $('cfgBudgetAction').value = policyDraft.budgetGuard.action;
-  fillMethodOptions('cfgDefaultMethod', policy.defaultMethod === 'auto' ? 'auto' : policy.defaultMethod);
+  $('cfgDefaultMethod').value = policyMethodology(policyDraft);
+  syncMethodPolicyHint();
   routeCheckedAt = nowTime();
   renderRouteOptions();
   renderRolePrefs();
@@ -1915,6 +2805,7 @@ function openPolicy(){
   openModal('policyMask');
 }
 $('btnPolicy').onclick = openPolicy;
+$('cfgDefaultMethod').onchange = syncMethodPolicyHint;
 $('btnRecheckRoutes').onclick = () => {
   routeCheckedAt = nowTime();
   refreshRouteCheck(true);
@@ -1929,6 +2820,13 @@ document.querySelectorAll('[data-scope-mode]').forEach(btn => {
 });
 $('btnSavePolicy').onclick = () => {
   if(!policyDraft) return;
+  const budgetErr = budgetErrorOf($('cfgBudget').value);
+  if(budgetErr){
+    setPolicyError(budgetErr);
+    $('cfgBudget').focus();
+    return;
+  }
+  setPolicyError('');
   routeCheckedAt = nowTime();
   const issues = refreshRouteCheck(false);
   if(issues.length){
@@ -1937,11 +2835,12 @@ $('btnSavePolicy').onclick = () => {
   }
   const maxAgents = Math.max(1, Math.min(32, parseInt($('cfgMax').value, 10) || 8));
   const maxConcurrent = Math.max(1, Math.min(8, parseInt($('cfgConcurrent').value, 10) || 4));
-  const budget = Math.max(5, Math.min(1000, parseInt($('cfgBudget').value, 10) || 100));
+  const budget = Number($('cfgBudget').value);
   const warnAt = Math.max(10, Math.min(100, parseInt($('cfgWarnAt').value, 10) || 80));
   const budgetAction = $('cfgBudgetAction').value;
+  const methodologyPolicy = policyMethodology({ methodologyPolicy: $('cfgDefaultMethod').value });
   policy = {
-    maxAgents, maxConcurrent, budget, defaultMethod:$('cfgDefaultMethod').value,
+    maxAgents, maxConcurrent, budget, methodologyPolicy, bindPlaybookByDefault: methodologyPolicy === 'bind',
     tiers: clone(policyDraft.tiers),
     rolePrefs: clone(policyDraft.rolePrefs || {}),
     memberPrefs: clone(policyDraft.memberPrefs || {}),
@@ -1954,7 +2853,7 @@ $('btnSavePolicy').onclick = () => {
   renderAll();
   renderGoal();
   const scopeLabel = policy.modelScope.mode === 'all' ? '不限制' : policy.modelScope.mode === 'allow' ? `仅允许 ${policy.modelScope.models.join(' / ') || '（未勾选）'}` : `禁用 ${policy.modelScope.models.join(' / ') || '（未勾选）'}`;
-  addLog(`用户更新模型与预算策略（已通过可用性校验）：最大子 Agent <code>${maxAgents}</code>，最大并发 <code>${maxConcurrent}</code>，预算上限 <code>${budget}k tok</code>，预警 <code>${warnAt}%</code>，超限动作 <b>${actionLabel(budgetAction)}</b>，默认方法论 <b>${esc(policy.defaultMethod === 'auto' ? '自动匹配' : policy.defaultMethod)}</b>；三档映射 ${esc(policy.tiers.strong)} / ${esc(policy.tiers.standard)} / ${esc(policy.tiers.economy)}；模型范围：<b>${esc(scopeLabel)}</b>。`, 'user');
+  addLog(`用户更新模型与预算策略（已通过可用性校验）：最大子 Agent <code>${maxAgents}</code>，最大并发 <code>${maxConcurrent}</code>，预算上限 <code>${budget}k tok</code>，预警 <code>${warnAt}%</code>，超限动作 <b>${actionLabel(budgetAction)}</b>，默认方法论策略 <b>${esc(METHOD_POLICY_LABELS[policyMethodology(policy)])}</b>；三档映射 ${esc(policy.tiers.strong)} / ${esc(policy.tiers.standard)} / ${esc(policy.tiers.economy)}；模型范围：<b>${esc(scopeLabel)}</b>。`, 'user');
   if(changes.length) addLog(`主 Agent 执行并上报模型策略：<code>${changes.map(esc).join('；')}</code>。`, 'system');
   else addLog('主 Agent 已确认模型策略；当前成员档位无需变化。', 'system');
   toast('策略已保存', 'success');
@@ -1965,8 +2864,8 @@ function openNewTeam(presetMethod){
   if(!$('newGoal').value) $('newGoal').value = activeGoal;
   $('newMethodHint').textContent = presetMethod && presetMethod !== 'auto'
     ? `已带入方法论「${presetMethod}」，主 Agent 将以此为参考，仍可按目标实时增删子 Agent。`
-    : '将根据目标自动匹配方法论与行业标准；未命中时由自由编队，通用工作宪法始终生效。';
-  $('newGuardrail').innerHTML = `<span>最大子 Agent ${policy.maxAgents}</span><span>最大并发 ${policy.maxConcurrent}</span><span>预算 ${policy.budget}k token</span><span>星形编队 · 递归深度 1</span>`;
+    : newTeamAutoHint(policyMethodology(policy));
+  $('newGuardrail').innerHTML = `<span>最大子 Agent ${policy.maxAgents}</span><span>最大并发 ${policy.maxConcurrent}（1–8，默认 4；WorkBuddy 路由有效并发不超过 2）</span><span>预算 ${policy.budget}k token</span><span>星形编队 · 递归深度 1</span><span>方法论策略 ${esc(METHOD_POLICY_LABELS[policyMethodology(policy)])}</span>`;
   openModal('newTeamMask');
   setTimeout(() => $('newGoal').focus(), 30);
 }
@@ -1974,7 +2873,7 @@ $('btnNew').onclick = () => openNewTeam('auto');
 $('newMethod').addEventListener('change', e => {
   const v = e.target.value;
   $('newMethodHint').textContent = v === 'auto'
-    ? '将根据目标自动匹配方法论与行业标准；未命中时由自由编队，通用工作宪法始终生效。'
+    ? newTeamAutoHint(policyMethodology(policy))
     : `已选择方法论「${v}」，主 Agent 将以此为参考，仍可按目标实时增删子 Agent。`;
 });
 function startNewTeam(){
@@ -1984,8 +2883,12 @@ function startNewTeam(){
   const isResearch = chosen === '市场调研' || (chosen === 'auto' && /调研|市场|MRD|竞品/.test(goal));
   const id = isResearch ? 'research' : 'software';
   const resolved = isResearch ? '市场调研' : (chosen === 'auto' ? '软件开发' : chosen);
+  const policyMethod = policyMethodology(policy);
   activeGoal = goal;
-  activeMethodologyLabel = chosen === 'auto' ? `自动匹配 → ${resolved}` : chosen;
+  if (chosen !== 'auto') activeMethodologyLabel = chosen;
+  else if (policyMethod === 'free') activeMethodologyLabel = '自由编队（未绑定方法论）';
+  else if (policyMethod === 'smart') activeMethodologyLabel = `智能匹配 → ${resolved}`;
+  else activeMethodologyLabel = `自动匹配 → ${resolved}`;
   if(isResearch) industryOverride = { ...RESEARCH_INDUSTRY };
   else if(resolved === '软件开发') industryOverride = { ...SOFTWARE_INDUSTRY };
   else if(METHOD_INDUSTRY[resolved]) industryOverride = { name:METHOD_INDUSTRY[resolved], confidence:0.9, reason:`方法论「${resolved}」匹配行业「${METHOD_INDUSTRY[resolved]}」` };
@@ -1996,7 +2899,7 @@ function startNewTeam(){
   closeModal('newTeamMask');
   switchView('live');
   loadScenario(id, false, false);
-  addLog(`主 Agent 已接收目标，正在匹配方法论与行业标准；方法论 <b>${esc(activeMethodologyLabel)}</b>。`, 'system');
+  addLog(`主 Agent 已接收目标，正在按策略「${METHOD_POLICY_LABELS[policyMethod]}」处理方法论与行业标准；方法论 <b>${esc(activeMethodologyLabel)}</b>。`, 'system');
   toast('团队运行已创建，开始编队演示', 'success');
   setTimeout(play, 500);
 }
@@ -2014,8 +2917,9 @@ function openAgent(key){
       <div class="agent-top" style="margin-bottom:12px">
         <div class="agent-avatar" style="background:${a.color}">${esc(a.icon)}</div>
         <div><div class="agent-name">${esc(a.name)}</div><div class="agent-role">${esc(a.role)} · ${esc(a.task)}</div></div>
-        <span class="spacer"></span>${STATUS_PILL[a.status] || ''}
+        <span class="spacer"></span>${statusPillOf(a, key)}
       </div>
+      ${agentNoteHtml(key, a)}
       <dl class="detail-grid" style="margin:0">
         <dt>角色</dt><dd>${esc(a.role)}</dd>
         <dt>分配任务</dt><dd>${esc(a.task)}</dd>
@@ -2060,8 +2964,14 @@ document.querySelectorAll('.tab').forEach(t => t.onclick = () => switchView(t.da
 /* 全局点击委托 */
 document.addEventListener('click', e => {
   const t = e.target;
+  const pbTab = t.closest('[data-pb-tab]');
+  if(pbTab){ currentPbId = pbTab.dataset.pbTab; renderMethods(); return; }
   const closeBtn = t.closest('[data-close]');
-  if(closeBtn){ closeModal(closeBtn.dataset.close); return; }
+  if(closeBtn){
+    closeModal(closeBtn.dataset.close);
+    if(closeBtn.dataset.close === 'toDrawerMask') toCloseDrawer();
+    return;
+  }
   const filterBtn = t.closest('[data-task-filter]');
   if(filterBtn){ taskFilter = filterBtn.dataset.taskFilter; renderTasks(); return; }
   const openBtn = t.closest('[data-open]');
@@ -2106,14 +3016,22 @@ document.addEventListener('click', e => {
     $('newGoal').focus();
     return;
   }
-  if(t.classList && t.classList.contains('mask')){ t.classList.remove('open'); return; }
+  if(t.classList && t.classList.contains('mask')){
+    t.classList.remove('open');
+    if(t.id === 'toDrawerMask') toCloseDrawer();
+    return;
+  }
 });
 
 /* 键盘 */
 document.addEventListener('keydown', e => {
   if(e.key === 'Escape'){
     const open = document.querySelectorAll('.mask.open');
-    if(open.length) open[open.length - 1].classList.remove('open');
+    if(open.length){
+      const top = open[open.length - 1];
+      top.classList.remove('open');
+      if(top.id === 'toDrawerMask') toCloseDrawer();
+    }
   }
   if(e.key === 'Enter' && (e.ctrlKey || e.metaKey)){
     if($('newTeamMask').classList.contains('open')){ e.preventDefault(); startNewTeam(); }
@@ -2210,13 +3128,557 @@ $('btnIntervene').onclick = () => intervene($('interveneInput').value);
 $('interveneInput').addEventListener('keydown', e => { if(e.key === 'Enter') intervene(e.target.value); });
 document.querySelectorAll('[data-quick]').forEach(c => c.onclick = () => intervene(c.dataset.quick));
 
+/* v3.11 实现版：演示控件事件（仅原型演示，演示控件不进入实现） */
+$('btnSim429').onclick = simulate429;
+$('btnSimCtx').onclick = simulateContextOverflow;
+$('btnSimReset').onclick = () => {
+  resetScheduleDemo(false);
+  loadScenario(scenarioId, true, true);
+  addLog('【原型演示·仅演示】重置演示：清除全部 429 冷却与上下文超限标记，恢复演示快照状态与建议并发。', 'system');
+  toast('演示状态已重置', 'info');
+};
+$('btnProtocol').onclick = () => openModal('protocolMask');
+$('btnProtocolInline').onclick = () => openModal('protocolMask');
+
+/* ============================================================
+   超时策略（原型演示）：状态机 / 主 Agent 处置 / 用户干预
+   ============================================================ */
+function toPad2(n){ return String(n).padStart(2, '0'); }
+function toFmt(ms){
+  const sec = Math.max(0, Math.floor(Math.abs(ms) / 1000));
+  return toPad2(Math.floor(sec / 60)) + ':' + toPad2(sec % 60);
+}
+function toClamp(n, lo, hi){ return Math.max(lo, Math.min(hi, n)); }
+function toMemberOf(id){ return timeoutState.members.find(m => m.id === id) || null; }
+function toCapOf(m){ return TO_CAP[m.backend] || TO_CAP.spawn; }
+function toMakeMember(id, name, role, backend, icon, color){
+  return {
+    id, name, role, backend, backendLabel: TO_CAP[backend].label, icon, color,
+    timeoutMs: TO_RULES.defaultTimeoutMs, remainingMs: TO_RULES.defaultTimeoutMs,
+    overdueSince: null, deadlineAt: null, cancelled: false, requestStatus: 'none',
+    notifySent: false, overdueNotified: false, escalated: false, disposedByLead: false, userPriority: false, manualNote: ''
+  };
+}
+function toBaseMembers(){
+  return [
+    toMakeMember('researcher', 'researcher', '行业研究', 'codex', '研', '#2563eb'),
+    toMakeMember('coder', 'coder', '代码实现', 'spawn', '码', '#10a37f'),
+    toMakeMember('writer', 'writer', 'MRD 撰写', 'claude', '写', '#7c3aed'),
+    toMakeMember('qa', 'qa', '测试验收', 'spawn', '测', '#d97706')
+  ];
+}
+function toStage(m){
+  if(m.cancelled) return 'screen';
+  if(m.requestStatus === 'requesting') return 'requesting';
+  if(m.requestStatus === 'confirmed') return 'stopped';
+  if(m.remainingMs <= 0) return 'overdue';
+  if(m.remainingMs <= m.timeoutMs * (1 - TO_RULES.warningRatio)) return 'warning';
+  return 'normal';
+}
+function toStageLabel(m, st){
+  if(st === 'stopped' && m.backend !== 'spawn') return '停止请求已处理';
+  return TO_STAGE[st].label;
+}
+function toOverdueMs(m){ return Math.max(0, -m.remainingMs); }
+function toDisposeLeftMs(m){ return Math.max(0, m.deadlineAt == null ? 0 : m.deadlineAt - Date.now()); }
+function toIsLive(m){ return !m.cancelled && m.requestStatus === 'none'; }
+function toTimeText(m, st){
+  if(st === 'screen') return '不限时';
+  if(st === 'requesting') return '等待确认';
+  if(st === 'stopped') return m.backend === 'spawn' ? '已停止' : '未确认进程终止';
+  if(st === 'overdue') return '已超时 ' + toFmt(toOverdueMs(m));
+  return '剩余 ' + toFmt(m.remainingMs);
+}
+function toDetail(m, st){
+  if(st === 'screen') return '超时监控已取消 · 恢复不限时运行';
+  if(st === 'requesting') return '已发送停止请求，等待宿主确认';
+  if(st === 'stopped') return m.backend === 'spawn' ? '宿主已确认进程停止' : '宿主确认停止请求已处理（未确认进程终止）';
+  if(st === 'overdue'){
+    if(m.disposedByLead || m.userPriority) return '已处置 · 不再自动升级';
+    const left = toDisposeLeftMs(m);
+    return '主 Agent 处置窗口 · ' + (left <= 0 ? '等待自动升级' : '距升级 ' + toFmt(left));
+  }
+  const pct = m.timeoutMs ? Math.round((1 - m.remainingMs / m.timeoutMs) * 100) : 0;
+  return '已用 ' + toClamp(pct, 0, 100) + '% · 阈值 ' + Math.round(TO_RULES.warningRatio * 100) + '%';
+}
+function toBarWidth(m, st){
+  if(st === 'screen' || st === 'requesting' || st === 'stopped') return 100;
+  if(st === 'overdue') return toClamp(toDisposeLeftMs(m) / (TO_RULES.disposeMinutes * 60 * 1000) * 100, 0, 100);
+  return toClamp(m.remainingMs / m.timeoutMs * 100, 0, 100);
+}
+function toLog(source, memberId, text){
+  const label = source === 'user' ? '用户' : source === 'lead' ? '主 Agent' : '系统';
+  const who = memberId ? ' <span class="pill ' + (source === 'user' ? 'blue' : source === 'lead' ? 'green' : 'gray') + '">' + esc(memberId) + '</span>' : '';
+  addLog('<b>来源：' + label + '</b>' + who + ' · ' + esc(text), source === 'user' ? 'user' : 'system');
+}
+function toSetRemaining(m, ms){
+  m.remainingMs = ms;
+  if(ms <= 0){
+    if(m.overdueSince == null){
+      m.overdueSince = Date.now() + ms;
+      m.deadlineAt = Date.now() + TO_RULES.disposeMinutes * 60 * 1000;
+      m.escalated = false;
+    }
+  } else {
+    m.overdueSince = null;
+    m.deadlineAt = null;
+    m.escalated = false;
+  }
+  m.disposedByLead = false;
+  m.userPriority = false;
+  m.notifySent = true;
+  m.overdueNotified = ms <= 0;
+}
+function toApplyScenario(id){
+  const members = toBaseMembers();
+  timeoutState.members = members;
+  timeoutState.activeScenario = id === 'reset' ? 'normal' : id;
+  timeoutState.drawerId = null;
+  closeModal('toDrawerMask');
+  toCloseDrawer();
+  if(id === 'normal' || id === 'reset'){
+    toLog('system', null, '演示场景：正常。4 名子 Agent 均处于默认 15 分钟超时监控中。');
+  } else if(id === 'warning'){
+    toSetRemaining(members[0], 12 * 60 * 1000);
+    toSetRemaining(members[1], 2 * 60 * 1000 + 45 * 1000);
+    toSetRemaining(members[2], 2 * 60 * 1000 + 12 * 1000);
+    toSetRemaining(members[3], 3 * 60 * 1000 + 30 * 1000);
+    members.filter(m => toStage(m) === 'warning').forEach(m =>
+      toLog('system', m.id, '插件提示主 Agent：' + toLabel(m) + '即将超时（剩余 ' + toFmt(m.remainingMs) + '），可延长、催促或改派。')
+    );
+    toLog('system', null, '演示场景：即将超时。剩余时间低于 20% 时卡片变为琥珀色，主 Agent 收到提示。');
+  } else if(id === 'overdue'){
+    toSetRemaining(members[0], -36 * 1000);
+    toSetRemaining(members[1], 12 * 60 * 1000);
+    toSetRemaining(members[2], -2 * 60 * 1000 - 15 * 1000);
+    toSetRemaining(members[3], 1 * 60 * 1000 + 8 * 1000);
+    members.filter(m => toStage(m) === 'overdue').forEach(m =>
+      toLog('system', m.id, '超时告警：' + toLabel(m) + '已超时并进入「待主 Agent 处置」队列。')
+    );
+    toLog('system', null, '演示场景：已超时待处置。researcher 与 writer 已进入「待主 Agent 处置」队列。');
+  } else if(id === 'requesting'){
+    toSetRemaining(members[0], -36 * 1000);
+    members[0].requestStatus = 'requesting';
+    members[0].deadlineAt = null;
+    members[0].manualNote = '已发送停止请求，等待宿主确认';
+    toSetRemaining(members[1], 12 * 60 * 1000);
+    toSetRemaining(members[2], 2 * 60 * 1000 + 12 * 1000);
+    toSetRemaining(members[3], 3 * 60 * 1000 + 30 * 1000);
+    toLog('lead', 'researcher', '主 Agent 选择「请求停止」：researcher（Codex）；已发送停止请求，等待宿主确认。');
+  } else if(id === 'stopped'){
+    toSetRemaining(members[0], -36 * 1000);
+    members[0].requestStatus = 'confirmed';
+    members[0].deadlineAt = null;
+    members[0].manualNote = '宿主确认停止请求已处理（未确认进程终止）';
+    toSetRemaining(members[1], 12 * 60 * 1000);
+    toSetRemaining(members[2], 2 * 60 * 1000 + 12 * 1000);
+    toSetRemaining(members[3], 3 * 60 * 1000 + 30 * 1000);
+    toLog('lead', 'researcher', '主 Agent 请求停止 researcher（Codex）；宿主确认停止请求已处理（外部后端未确认进程终止），超时计时结束。');
+  }
+  toRender();
+}
+function toDisabled(m){ return m.cancelled || m.requestStatus !== 'none'; }
+function toLabel(m){ return m.name + '（' + m.backendLabel + '）'; }
+function toClearPriority(m){ m.userPriority = false; m.disposedByLead = false; }
+function toBeginStop(m, actor){
+  if(m.cancelled || m.requestStatus !== 'none'){ toast('当前状态无法请求停止', 'warn'); return; }
+  m.requestStatus = 'requesting';
+  m.deadlineAt = null;
+  m.disposedByLead = false;
+  if(actor === 'user'){ m.userPriority = true; }
+  m.manualNote = '已发送停止请求，等待宿主确认';
+  toLog(actor, m.id, (actor === 'user' ? '用户' : '主 Agent') + '请求停止 ' + toLabel(m) + '；已发送停止请求，等待宿主确认（宿主确认后再更新阶段标签）。');
+  toast('已发送停止请求，等待宿主确认', 'info');
+}
+function toDoExtend(m, minutes, actor){
+  if(toDisabled(m)){ toast('当前状态无法延长超时', 'warn'); return; }
+  const next = m.remainingMs + minutes * 60 * 1000;
+  m.remainingMs = next;
+  m.timeoutMs += minutes * 60 * 1000;
+  m.overdueSince = null; m.deadlineAt = null; m.escalated = false; m.notifySent = false;
+  m.overdueNotified = false;
+  m.disposedByLead = false;
+  if(next <= 0 && actor === 'user'){ m.userPriority = true; }
+  else { m.userPriority = false; }
+  m.manualNote = (actor === 'user' ? '用户' : '主 Agent') + '已延长 +' + minutes + ' 分钟';
+  toLog(actor, m.id, m.manualNote + '：' + toLabel(m) + '，当前剩余 ' + toFmt(m.remainingMs) + '。');
+  toast('已延长 +' + minutes + ' 分钟', 'success');
+}
+function toDoUrge(m, actor){
+  if(toDisabled(m)){ toast('当前状态无法催促', 'warn'); return; }
+  const wasOverdue = toStage(m) === 'overdue';
+  m.manualNote = actor === 'user' ? '用户已催促主 Agent 处置' : '主 Agent 已催促成员并接管处置';
+  if(wasOverdue){
+    if(actor === 'user'){ m.userPriority = true; }
+    else { m.disposedByLead = true; }
+    m.deadlineAt = null;
+  } else if(m.remainingMs > 0){ m.notifySent = true; }
+  toLog(actor, m.id, (actor === 'user' ? '用户手动催促主 Agent 处置 ' : '主 Agent 催促 ') + toLabel(m) + (wasOverdue ? '，已记录并移出待处置队列。' : '，已记录。'));
+  toast(wasOverdue ? '已催促并移出待处置队列' : '已催促主 Agent 处置', 'success');
+}
+function toDoReassign(m, actor){
+  if(toDisabled(m)){ toast('当前状态无法改派', 'warn'); return; }
+  m.timeoutMs = TO_RULES.defaultTimeoutMs; m.remainingMs = TO_RULES.defaultTimeoutMs;
+  m.overdueSince = null; m.deadlineAt = null; m.escalated = false; m.notifySent = false;
+  m.overdueNotified = false;
+  m.disposedByLead = false;
+  m.userPriority = false;
+  m.manualNote = (actor === 'user' ? '用户' : '主 Agent') + '已改派给新 Agent';
+  toLog(actor, m.id, m.manualNote + '：' + m.name + ' 保留后端 ' + toCapOf(m).label + '，超时从 15 分钟重新计时。');
+  toast('已改派给新 Agent', 'success');
+}
+function toDoSplit(m, actor){
+  if(toDisabled(m)){ toast('当前状态无法拆分重试', 'warn'); return; }
+  m.timeoutMs = TO_RULES.defaultTimeoutMs; m.remainingMs = TO_RULES.defaultTimeoutMs;
+  m.overdueSince = null; m.deadlineAt = null; m.escalated = false; m.notifySent = false;
+  m.overdueNotified = false;
+  m.disposedByLead = false;
+  m.userPriority = false;
+  m.manualNote = (actor === 'user' ? '用户' : '主 Agent') + '已拆分重试';
+  toLog(actor, m.id, m.manualNote + '：' + m.name + ' 拆为 2 个子任务并重试，超时重新计时 15 分钟。');
+  toast('已拆分重试', 'success');
+}
+function toDoCancelMonitor(m, actor){
+  if(m.cancelled){ toast('超时监控已取消，当前不限时运行', 'info'); return; }
+  if(m.requestStatus !== 'none'){ toast('已请求停止的成员无法取消监控', 'warn'); return; }
+  m.cancelled = true; m.overdueSince = null; m.deadlineAt = null; m.escalated = false; m.notifySent = false;
+  m.overdueNotified = false;
+  m.disposedByLead = false;
+  m.userPriority = false;
+  m.manualNote = '已取消超时监控，恢复不限时运行';
+  toLog(actor, m.id, (actor === 'user' ? '用户' : '主 Agent') + '取消 ' + toLabel(m) + ' 超时监控，恢复不限时运行。');
+  toast('已取消超时监控，恢复不限时运行', 'success');
+}
+function toConfirmHost(m){
+  if(!m || m.requestStatus !== 'requesting'){ toast('当前没有等待宿主确认的停止请求', 'warn'); return; }
+  m.requestStatus = 'confirmed';
+  m.overdueSince = null; m.deadlineAt = null;
+  m.userPriority = false;
+  m.manualNote = m.backend === 'spawn' ? '宿主已确认进程停止' : '宿主确认停止请求已处理（未确认进程终止）';
+  toLog('system', m.id, '宿主确认：' + toLabel(m) + (m.backend === 'spawn' ? '进程已确认停止（本地 spawn 已强制退出）' : '停止请求已由宿主处理（外部后端未确认进程终止）') + '。');
+  toast(m.name + (m.backend === 'spawn' ? ' 已停止' : '：停止请求已处理（未确认进程终止）'), 'success');
+}
+function toRestoreMonitor(m){
+  m.cancelled = false;
+  toClearPriority(m);
+  m.timeoutMs = TO_RULES.defaultTimeoutMs; m.remainingMs = TO_RULES.defaultTimeoutMs;
+  m.overdueSince = null; m.deadlineAt = null; m.escalated = false; m.notifySent = false;
+  m.overdueNotified = false;
+  m.disposedByLead = false;
+  m.manualNote = '用户已恢复超时监控';
+  toLog('user', m.id, '用户恢复 ' + toLabel(m) + ' 超时监控，重新计时 15 分钟。');
+  toast('已恢复超时监控', 'success');
+}
+function toLeadAction(action, m){
+  if(!m || !toIsLive(m)) return;
+  if(action === 'extend') toDoExtend(m, 5, 'lead');
+  else if(action === 'urge') toDoUrge(m, 'lead');
+  else if(action === 'reassign') toDoReassign(m, 'lead');
+  else if(action === 'split') toDoSplit(m, 'lead');
+  else if(action === 'stop') toBeginStop(m, 'lead');
+  toRender();
+}
+function toDrawerAction(action, m){
+  if(action === 'extend') toDoExtend(m, 5, 'user');
+  else if(action === 'extend-custom'){
+    const input = $('toCustomMinutes');
+    const raw = input ? input.value.trim() : '';
+    const n = Number(raw);
+    if(!raw || !Number.isFinite(n) || Math.floor(n) !== n || n < 1 || n > 120){
+      toast('请输入 1–120 的整数分钟', 'warn');
+      if(input) input.focus();
+      return;
+    }
+    toDoExtend(m, n, 'user');
+  }
+  else if(action === 'urge') toDoUrge(m, 'user');
+  else if(action === 'reassign') toDoReassign(m, 'user');
+  else if(action === 'split') toDoSplit(m, 'user');
+  else if(action === 'stop') toBeginStop(m, 'user');
+  else if(action === 'cancel-monitor') toDoCancelMonitor(m, 'user');
+  else if(action === 'confirm-host') toConfirmHost(m);
+  if(action === 'cancel-monitor'){ toCloseDrawer(); closeModal('toDrawerMask'); }
+  toRender();
+}
+function toTick(){
+  let changed = false;
+  timeoutState.members.forEach(m => {
+    if(!toIsLive(m)) return;
+    const before = toStage(m);
+    m.remainingMs -= TO_RULES.tickMs;
+    const after = toStage(m);
+    if(after !== before) changed = true;
+    if(after !== 'overdue' && before === 'overdue') toClearPriority(m);
+    if(after === 'warning' && !m.notifySent){
+      m.notifySent = true;
+      toLog('system', m.id, '插件提示主 Agent：' + toLabel(m) + '即将超时（剩余 ' + toFmt(m.remainingMs) + '），可延长、催促或改派。');
+      changed = true;
+    }
+    if(after === 'overdue'){
+      if(m.overdueSince == null) m.overdueSince = Date.now();
+      if(m.deadlineAt == null) m.deadlineAt = Date.now() + TO_RULES.disposeMinutes * 60 * 1000;
+      if(!m.overdueNotified){
+        m.overdueNotified = true;
+        m.notifySent = true;
+        toLog('system', m.id, '超时告警：' + toLabel(m) + '已超时并进入「待主 Agent 处置」队列。');
+        changed = true;
+      }
+    }
+    if(after === 'overdue' && m.deadlineAt != null && Date.now() >= m.deadlineAt && !m.escalated && !m.userPriority && !m.disposedByLead){
+      m.escalated = true;
+      m.manualNote = '已自动升级：主 Agent 未在 ' + TO_RULES.disposeMinutes + ' 分钟内处置';
+      toLog('system', m.id, '自动升级：' + toLabel(m) + '超时后主 Agent 未在 ' + TO_RULES.disposeMinutes + ' 分钟内处置，已升级提醒。');
+      changed = true;
+    }
+  });
+  if(changed) toRender();
+  else toRenderTimers();
+}
+function toPending(){
+  return timeoutState.members.filter(m => toIsLive(m) && toStage(m) === 'overdue' && !m.disposedByLead && !m.userPriority);
+}
+function toRenderScenarios(){
+  const row = $('toScenarioRow');
+  if(!row) return;
+  row.innerHTML = TO_SCENARIOS.map(s =>
+    `<button class="to-scenario${timeoutState.activeScenario === s.id ? ' active' : ''}" type="button" data-to-scenario="${s.id}">${esc(s.label)}</button>`
+  ).join('');
+  row.querySelectorAll('[data-to-scenario]').forEach(btn => {
+    btn.onclick = () => toApplyScenario(btn.getAttribute('data-to-scenario'));
+  });
+}
+function toMemberHtml(m){
+  const st = toStage(m), meta = TO_STAGE[st], cap = toCapOf(m);
+  const stageText = toStageLabel(m, st);
+  const stagePill = `<span class="pill ${meta.pill} to-stage" data-to-stage-pill="${m.id}">${st === 'overdue' || st === 'warning' ? '<span class="dot pulse"></span> ' : ''}${stageText}</span>`;
+  const note = m.manualNote || (st === 'overdue' ? '等待主 Agent 处置' : st === 'warning' ? '主 Agent 可延长、催促或改派' : st === 'requesting' ? '已发送停止请求，等待宿主确认' : st === 'stopped' ? (m.backend === 'spawn' ? '宿主已确认进程停止' : '宿主确认停止请求已处理（未确认进程终止）') : st === 'screen' ? '已取消超时监控，恢复不限时运行' : (cap.strong ? '超时后可强制停止并确认退出' : '仅能请求停止，无法确认进程终止'));
+  const noteClass = st === 'overdue' ? ' danger' : st === 'warning' ? ' warn' : st === 'requesting' ? ' info' : '';
+  const btn = st === 'stopped'
+    ? `<button class="btn xs" type="button" disabled>${stageText}</button>`
+    : st === 'screen'
+      ? `<button class="btn xs" type="button" data-to-act="restore-monitor" data-id="${m.id}">恢复超时监控</button>`
+      : st === 'requesting'
+        ? `<button class="btn xs primary" type="button" data-to-act="confirm-host" data-id="${m.id}">模拟宿主确认停止</button>`
+        : `<button class="btn xs" type="button" data-to-act="open-drawer" data-id="${m.id}">干预</button>`;
+  return `<div class="to-member state-${meta.cls}" data-to-member="${m.id}">
+    <div class="to-member-top"><b>${esc(m.name)}</b><span class="to-member-meta">${esc(m.role)}</span>${stagePill}</div>
+    <div class="to-member-cap"><b>${esc(cap.label)}</b><span>· ${esc(cap.short)}</span><span>· ${esc(cap.detail)}</span></div>
+    <div class="to-timer"><span>超时倒计时</span><span class="to-time" data-to-time="${m.id}">${esc(toTimeText(m, st))}</span><span data-to-detail="${m.id}">${esc(toDetail(m, st))}</span></div>
+    <div class="to-bar"><i data-to-bar="${m.id}" style="width:${toBarWidth(m, st)}%"></i></div>
+    <div class="to-member-note${noteClass}">${esc(note)}</div>
+    <div class="to-member-actions"><span class="to-note">用户干预优先于主 Agent</span>${btn}</div>
+  </div>`;
+}
+function toQueueHtml(m){
+  const cap = toCapOf(m);
+  const suggest = cap.strong ? '建议：延长 +5 分钟或催促' : '建议：改派给新 Agent 或拆分重试';
+  const left = toDisposeLeftMs(m);
+  return `<div class="to-queue-item">
+    <div class="to-queue-top"><b>${esc(m.name)}</b><span class="pill ${cap.strong ? 'green' : 'amber'}">${esc(cap.label)}</span><span class="to-queue-elapsed" data-to-queue-elapsed="${m.id}">已超时 ${toFmt(toOverdueMs(m))}</span></div>
+    <p>${esc(m.role)} · <span class="suggest">${esc(suggest)}</span></p>
+    <p>${esc(cap.detail)}</p>
+    <p>处置窗口：<span data-to-queue-deadline="${m.id}">${left <= 0 ? '等待自动升级' : '距自动升级 ' + toFmt(left)}</span>（超时后 ${TO_RULES.disposeMinutes} 分钟未处置自动升级）</p>
+    <div class="to-queue-actions">
+      <button class="btn xs primary" type="button" data-to-act="lead" data-lead-act="extend" data-id="${m.id}">延长</button>
+      <button class="btn xs" type="button" data-to-act="lead" data-lead-act="urge" data-id="${m.id}">催促</button>
+      <button class="btn xs" type="button" data-to-act="lead" data-lead-act="reassign" data-id="${m.id}">改派</button>
+      <button class="btn xs" type="button" data-to-act="lead" data-lead-act="split" data-id="${m.id}">拆分重试</button>
+      <button class="btn xs danger" type="button" data-to-act="lead" data-lead-act="stop" data-id="${m.id}">请求停止</button>
+    </div>
+  </div>`;
+}
+function toRenderMembers(){
+  const list = $('toMemberList');
+  if(list) list.innerHTML = timeoutState.members.map(toMemberHtml).join('');
+  const pending = toPending();
+  if($('toQueueCount')) $('toQueueCount').textContent = pending.length + ' 条';
+  const active = timeoutState.members.filter(toIsLive).length;
+  if($('toStageSummary')) $('toStageSummary').textContent = '共 ' + timeoutState.members.length + ' 名 · 受监控 ' + active + ' · 待处置 ' + pending.length;
+  const qlist = $('toQueueList');
+  if(qlist) qlist.innerHTML = pending.length ? pending.map(toQueueHtml).join('') : '<div class="to-empty">当前没有待处置的超时成员。</div>';
+}
+function toDrawerHtml(m){
+  const st = toStage(m), cap = toCapOf(m), dis = toDisabled(m);
+  const prev = $('toCustomMinutes');
+  const val = prev ? prev.value : '10';
+  return `<p class="to-drawer-intro">对 <b>${esc(m.name)}</b>（${esc(m.role)} · ${esc(cap.label)}）进行用户手动干预。</p>
+    <div class="to-priority">用户干预立即生效且优先于主 Agent 自动处置；所有操作写入右侧决策日志并标注「来源：用户」。</div>
+    <div class="to-drawer-sec"><h4>延长超时</h4><p>在当前剩余时间上追加；已超时成员延长后回到正常监控。</p>
+      <div class="row"><button class="btn sm primary" type="button" data-to-act="drawer" data-drawer-act="extend" data-id="${m.id}"${dis ? ' disabled' : ''}>+5 分钟</button>
+      <input class="input" id="toCustomMinutes" type="number" min="1" max="120" step="1" value="${esc(val)}" aria-label="自定义延长分钟数"${dis ? ' disabled' : ''}>
+      <button class="btn sm" type="button" data-to-act="drawer" data-drawer-act="extend-custom" data-id="${m.id}"${dis ? ' disabled' : ''}>自定义延长</button></div></div>
+    <div class="to-drawer-sec"><h4>催促主 Agent 处置</h4><p>立即提醒主 Agent 并写入用户来源日志；超时待处置条目移出队列。</p>
+      <button class="btn sm" type="button" data-to-act="drawer" data-drawer-act="urge" data-id="${m.id}"${dis ? ' disabled' : ''}>催促主 Agent</button></div>
+    <div class="to-drawer-sec"><h4>改派给新 Agent</h4><p>新 Agent 接手任务，按默认 15 分钟重新计时，保留原后端。</p>
+      <button class="btn sm" type="button" data-to-act="drawer" data-drawer-act="reassign" data-id="${m.id}"${dis ? ' disabled' : ''}>改派</button></div>
+    <div class="to-drawer-sec"><h4>拆分重试</h4><p>拆成 2 个子任务并重试，超时重新计时 15 分钟。</p>
+      <button class="btn sm" type="button" data-to-act="drawer" data-drawer-act="split" data-id="${m.id}"${dis ? ' disabled' : ''}>拆分重试</button></div>
+    <div class="to-drawer-sec"><h4>请求停止</h4><p>${esc(cap.detail)}；发出后先显示「已发送停止请求，等待宿主确认」，模拟宿主确认后才更新阶段标签。</p>
+      <div class="row">${m.requestStatus === 'requesting'
+        ? `<button class="btn sm primary" type="button" data-to-act="drawer" data-drawer-act="confirm-host" data-id="${m.id}">模拟宿主确认停止</button>`
+        : `<button class="btn sm danger" type="button" data-to-act="drawer" data-drawer-act="stop" data-id="${m.id}"${dis ? ' disabled' : ''}>${cap.strong ? '请求停止（本地 spawn 可强制终止）' : '仅请求停止'}</button>`}</div></div>
+    <div class="to-drawer-sec"><h4>取消超时监控</h4><p>恢复不限时运行，不再触发即将超时与超时告警。</p>
+      <button class="btn sm" type="button" data-to-act="drawer" data-drawer-act="cancel-monitor" data-id="${m.id}"${dis ? ' disabled' : ''}>${m.cancelled ? '已取消监控' : '取消超时监控（恢复不限时）'}</button></div>
+    <div class="to-priority" style="margin-top:10px">当前阶段：${esc(toStageLabel(m, st))} · ${esc(toTimeText(m, st))}</div>`;
+}
+function toRenderDrawer(){
+  const m = toMemberOf(timeoutState.drawerId);
+  if(!m || !$('toDrawerMask').classList.contains('open')) return;
+  $('toDrawerTitle').textContent = '干预 · ' + m.name;
+  $('toDrawerSub').textContent = m.role + ' · 用户手动干预 · ' + toCapOf(m).label;
+  $('toDrawerBody').innerHTML = toDrawerHtml(m);
+}
+function toCardHtml(k, a){
+  const m = toMemberOf(k);
+  if(!m) return '';
+  const st = toStage(m), meta = TO_STAGE[st], cap = toCapOf(m);
+  const stageText = toStageLabel(m, st);
+  const btn = st === 'stopped'
+    ? `<button class="btn xs" type="button" disabled>${stageText}</button>`
+    : st === 'screen'
+      ? `<button class="btn xs" type="button" data-to-act="restore-monitor" data-id="${k}">恢复监控</button>`
+      : st === 'requesting'
+        ? `<button class="btn xs" type="button" data-to-act="confirm-host" data-id="${k}">确认宿主停止</button>`
+        : `<button class="btn xs" type="button" data-to-act="open-drawer" data-id="${k}">干预</button>`;
+  return `<div class="to-inline" data-to-inline="${k}" title="超时监控：${esc(stageText)} · ${esc(toTimeText(m, st))}">
+    <div class="to-inline-head"><span>超时监控</span><span class="pill ${meta.pill}" data-to-card-pill="${k}">${stageText}</span><span class="to-inline-time" data-to-card-time="${k}">${esc(toTimeText(m, st))}</span></div>
+    <div class="to-inline-cap">${esc(cap.label)} · ${esc(cap.short)}</div>
+    <div class="to-inline-foot"><span class="to-inline-note" data-to-card-detail="${k}">${esc(toDetail(m, st))}</span>${btn}</div>
+  </div>`;
+}
+function toRenderTimers(){
+  timeoutState.members.forEach(m => {
+    const st = toStage(m), meta = TO_STAGE[st];
+    const stageText = toStageLabel(m, st);
+    const time = toTimeText(m, st), detail = toDetail(m, st), pct = toBarWidth(m, st);
+    document.querySelectorAll('[data-to-time="' + m.id + '"]').forEach(el => { el.textContent = time; });
+    document.querySelectorAll('[data-to-detail="' + m.id + '"]').forEach(el => { el.textContent = detail; });
+    document.querySelectorAll('[data-to-bar="' + m.id + '"]').forEach(el => { el.style.width = pct + '%'; });
+    document.querySelectorAll('[data-to-card-time="' + m.id + '"]').forEach(el => { el.textContent = time; });
+    document.querySelectorAll('[data-to-card-detail="' + m.id + '"]').forEach(el => { el.textContent = detail; });
+    document.querySelectorAll('[data-to-strip-time="' + m.id + '"]').forEach(el => { el.textContent = stageText + ' · ' + time; });
+    document.querySelectorAll('[data-to-chip="' + m.id + '"]').forEach(el => {
+      const a = (typeof agents !== 'undefined' && agents[m.id]) || null;
+      el.title = '本次成员：' + (a ? a.role + ' · ' + a.task : m.role) + ' · 超时监控：' + stageText + ' · ' + time;
+    });
+    document.querySelectorAll('[data-to-inline="' + m.id + '"]').forEach(el => { el.title = '超时监控：' + stageText + ' · ' + time; });
+    document.querySelectorAll('[data-to-stage-pill="' + m.id + '"], [data-to-card-pill="' + m.id + '"]').forEach(el => {
+      el.className = 'pill ' + meta.pill + (el.hasAttribute('data-to-stage-pill') ? ' to-stage' : '');
+      el.innerHTML = (st === 'overdue' || st === 'warning' ? '<span class="dot pulse"></span> ' : '') + stageText;
+    });
+    const item = document.querySelector('.to-member[data-to-member="' + m.id + '"]');
+    if(item) item.className = 'to-member state-' + meta.cls;
+    const card = document.querySelector('.agent-card[data-open-agent="' + m.id + '"]');
+    if(card){
+      Object.keys(TO_STAGE).forEach(s => card.classList.remove('state-to-' + TO_STAGE[s].cls));
+      card.classList.add('state-to-' + meta.cls);
+    }
+    const left = toDisposeLeftMs(m);
+    document.querySelectorAll('[data-to-queue-elapsed="' + m.id + '"]').forEach(el => { el.textContent = '已超时 ' + toFmt(toOverdueMs(m)); });
+    document.querySelectorAll('[data-to-queue-deadline="' + m.id + '"]').forEach(el => { el.textContent = (m.disposedByLead || m.userPriority) ? '已处置 · 不再自动升级' : (left <= 0 ? '等待自动升级' : '距自动升级 ' + toFmt(left)); });
+  });
+}
+function toCloseDrawer(){
+  timeoutState.drawerId = null;
+  const inp = $('toCustomMinutes');
+  if(inp) inp.value = '';
+}
+function toRender(){
+  renderAgents();
+  renderMembers();
+  toRenderScenarios();
+  toRenderMembers();
+  toRenderDrawer();
+  toRenderTimers();
+}
+document.addEventListener('click', e => {
+  const el = e.target && e.target.closest ? e.target.closest('[data-to-act]') : null;
+  if(!el) return;
+  e.stopPropagation();
+  const act = el.getAttribute('data-to-act');
+  const m = toMemberOf(el.getAttribute('data-id'));
+  if(!m) return;
+  if(act === 'open-drawer'){
+    timeoutState.drawerId = m.id;
+    openModal('toDrawerMask');
+    toRenderDrawer();
+  } else if(act === 'confirm-host'){ toConfirmHost(m); toRender(); }
+  else if(act === 'restore-monitor'){ toRestoreMonitor(m); toRender(); }
+  else if(act === 'lead'){ toLeadAction(el.getAttribute('data-lead-act'), m); }
+  else if(act === 'drawer'){ toDrawerAction(el.getAttribute('data-drawer-act'), m); }
+}, true);
+function toInit(){
+  $('btnTimeout').onclick = () => { toSyncRulesConfig(); openModal('timeoutRulesMask'); };
+  $('toRulesOnline').onclick = () => { toSyncRulesConfig(); openModal('timeoutRulesMask'); };
+  $('toConfigSave').onclick = () => toSaveRulesConfig(false);
+  $('toConfigReset').onclick = () => toSaveRulesConfig(true);
+  toApplyScenario('normal');
+  setInterval(toTick, TO_RULES.tickMs);
+}
+
+function toIntOf(raw, lo, hi){
+  const s = String(raw == null ? '' : raw).trim();
+  if(!/^\d+$/.test(s)) return null;
+  const n = Number(s);
+  return Number.isSafeInteger(n) && n >= lo && n <= hi ? n : null;
+}
+function toSyncRulesConfig(){
+  const min = Math.round(TO_RULES.defaultTimeoutMs / 60000);
+  const pct = Math.round(TO_RULES.warningRatio * 100);
+  const remain = 100 - pct;
+  const dis = TO_RULES.disposeMinutes;
+  $('toConfigTimeout').value = min;
+  $('toConfigWarning').value = pct;
+  $('toConfigDispose').value = dis;
+  $('toConfigError').textContent = '';
+  $('toConfigError').hidden = true;
+  $('toConfigNotice').textContent = '';
+  $('toConfigNotice').hidden = true;
+  $('toRuleList').innerHTML = [
+    '<li><b>当前 ' + min + ' 分钟超时</b>（可配置，1–120 整数分钟）：子 Agent 从运行开始计时，使用当前配置值或用户自定义时长。</li>',
+    '<li><b>' + pct + '% 即将超时阈值</b>：剩余时间低于 ' + remain + '% 时标记「即将超时」（琥珀色），插件提示主 Agent，可延长、催促或改派。</li>',
+    '<li><b>超时后 ' + dis + ' 分钟未处置自动升级</b>：超时后进入「待主 Agent 处置」队列；主 Agent 选择延长 / 催促 / 改派 / 拆分重试 / 请求停止后条目移出并写入决策日志（来源：主 Agent）；超过 ' + dis + ' 分钟未处置则自动升级提醒。</li>',
+    '<li><b>用户干预立即生效</b>且优先于主 Agent 自动处置：成员卡片或监控条「干预」入口支持 +5 分钟、自定义分钟数、催促主 Agent、改派、拆分重试、请求停止、取消超时监控（恢复不限时），写入决策日志并标注「来源：用户」。</li>',
+    '<li><b>后端能力差异：</b>本地 spawn「可强制停止」并可由宿主确认退出；Codex / Claude Code 等外部后端「仅能请求停止，无法确认进程终止」。</li>',
+    '<li><b>停止请求与宿主确认分开：</b>发出停止后显示「已发送停止请求，等待宿主确认」；模拟宿主确认后，本地 spawn 显示「已停止」，外部后端显示「停止请求已处理」（未确认进程终止）。</li>',
+    '<li><b>联动口径：</b>429 冷却与超时监控叠加（冷却中计时继续、状态日志照记，催促/升级提示冷却结束后一次性送达）；上下文超限与超时监控互斥（超限成员暂停监控并移出受监控与待处置队列，用户改派 / 延长 / 恢复计时后从恢复时刻重新起算）。</li>'
+  ].join('');
+  $('toRuleNote').textContent = '当前配置：超时 ' + min + ' 分钟、预警阈值 ' + pct + '%（剩余 ' + remain + '%）、处置窗口 ' + dis + ' 分钟；新配置只作用于新计时；已开始的成员沿用原计时。';
+  $('toSub').textContent = '当前 ' + min + ' 分钟超时 · ' + pct + '% 即将超时 · 超时后 ' + dis + ' 分钟未处置自动升级 · 用户干预立即生效（新配置只作用于新计时；已开始的成员沿用原计时）';
+}
+function toSaveRulesConfig(restoreDefault){
+  const min = restoreDefault ? TO_RULES_DEFAULTS.timeoutMinutes : toIntOf($('toConfigTimeout').value, 1, 120);
+  const pct = restoreDefault ? TO_RULES_DEFAULTS.warningRatioPct : toIntOf($('toConfigWarning').value, 50, 95);
+  const dis = restoreDefault ? TO_RULES_DEFAULTS.disposeMinutes : toIntOf($('toConfigDispose').value, 1, 30);
+  let err = '';
+  if(min == null) err = '超时时长需为 1–120 的整数分钟';
+  else if(pct == null) err = '即将超时阈值需为 50–95 的百分比整数（如 80 表示已用 80% 即剩余 20% 进入预警）';
+  else if(dis == null) err = '处置窗口需为 1–30 的整数分钟';
+  if(err){
+    $('toConfigError').textContent = err;
+    $('toConfigError').hidden = false;
+    $('toConfigNotice').hidden = true;
+    return;
+  }
+  TO_RULES.defaultTimeoutMs = min * 60 * 1000;
+  TO_RULES.warningRatio = pct / 100;
+  TO_RULES.disposeMinutes = dis;
+  toSyncRulesConfig();
+  $('toConfigNotice').textContent = '来源：用户 · 超时策略参数已保存（新配置只作用于新计时；已开始的成员沿用原计时）';
+  $('toConfigNotice').hidden = false;
+  toLog('user', null, '超时策略参数已保存：' + min + ' 分钟 / ' + pct + '% / ' + dis + ' 分钟；新配置只作用于新计时，已开始的成员沿用原计时。');
+}
+
 /* 初始化 */
-fillMethodOptions('cfgDefaultMethod', 'auto');
+$('cfgDefaultMethod').value = policyMethodology(policy);
+syncMethodPolicyHint();
+renderProtocol();
 renderBlueprints();
 renderStandards();
 renderMethods();
 renderRoster();
 loadScenario('software', true);
+toInit();
 </script>
 </body>
 </html>

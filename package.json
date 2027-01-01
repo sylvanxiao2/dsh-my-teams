@@ -1,10 +1,10 @@
 {
   "name": "@local/dsh-xingzhen",
-  "version": "3.10.0",
+  "version": "3.12.0",
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test tests/regression.test.mjs tests/delegation-gate.test.mjs"
+    "test": "node --test tests/regression.test.mjs tests/delegation-gate.test.mjs tests/finish-attribution.test.mjs tests/task-mirror.test.mjs tests/reuse.test.mjs tests/timeout-strategy.test.mjs && node tests/constitution.test.mjs && node tests/constitution-ui.test.mjs && node --test tests/playbook-style.test.mjs"
   },
   "description": "星阵 (xingzhen): automatic AI team orchestration in conversation without @mentions or team names; industry recognition, confirmed standards library, methodology playbooks, role-card composition and live observability.",
   "exports": {
