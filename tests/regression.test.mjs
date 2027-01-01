@@ -269,9 +269,13 @@ test('ORCH-01: 协议要求并行委派、隔离历史空闲成员并如实上�
   assert.match(prompt, /429 感知调度/)
   assert.match(prompt, /历史成员不算本次团队/)
   assert.match(prompt, /此前保留的「可续接」子 Agent 默认处于空闲，不是本次运行成员/)
+  assert.match(prompt, /list_agents/)
+  assert.match(prompt, /send_message/)
+  assert.match(prompt, /复用/)
+  assert.match(prompt, /先.*新建|无匹配|无适配/)
   assert.match(prompt, /状态如实上报/)
   assert.match(prompt, /只有实际在执行的子 Agent 才可上报 `status:"running"`/)
-  assert.match(prompt, /所有可并行的独立子 Agent 必须在同一条助手消息内一次性发起，不得串行逐个创建/)
+  assert.match(prompt, /缺口才在同一条助手消息内一次性发起|先复用后新建/)
 })
 
 test('POLICY-01: 默认 smart 策略下 start_run 自动匹配并绑定方法论，run 记录策略快照', async () => {
@@ -400,7 +404,7 @@ test(`POLICY-05: 提示段含 v${PROTOCOL_VERSION}、三策略文案与智能模
   assert.match(prompt, /未命中回退自由编队/)
   // 保留既有协议锚点
   assert.match(prompt, /委派前置指令（最优先，极简照做）/)
-  assert.match(prompt, /先调用 `star_report` 的 `start_run`/)
+  assert.match(prompt, /`start_run`/)
   assert.match(prompt, /必须并行委派（必须执行）/)
   assert.match(prompt, /429 感知调度/)
   assert.match(prompt, /自动只读代码审查/)
