@@ -598,6 +598,72 @@
     #toDrawerMask .to-drawer{width:calc(100% - 14px);padding:14px 12px 20px}
     .to-rule-list{font-size:11.5px}
   }
+
+  /* 全局视图：对话任务全局看板（所有运行中对话 · 主/子 Agent · 任务板 · 决策日志） */
+  .global-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:9px 20px;background:linear-gradient(90deg,#f2fbf8 0%,#ffffff 65%);border-bottom:1px solid var(--line)}
+  .global-bar-title{display:flex;align-items:center;gap:7px;font-size:12px;color:var(--text-2);min-width:0}
+  .global-bar-title strong{font-size:12.5px;color:var(--text);font-weight:650;white-space:nowrap}
+  .global-dot{width:7px;height:7px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 3px var(--accent-soft);flex:none}
+  .global-filter-label{font-size:11px;color:var(--text-3);white-space:nowrap}
+  .global-filter{max-width:310px;border:1px solid var(--line-strong);border-radius:7px;padding:5px 8px;font:inherit;font-size:11.5px;background:#fff;color:var(--text);outline:none}
+  .global-filter:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+  .global-count-pill{display:inline-flex;align-items:center;gap:5px;font-size:10.5px;padding:2px 9px;border-radius:20px;background:var(--accent-soft);color:#0b8062;font-weight:600;white-space:nowrap}
+  .global-conv-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(310px,1fr));gap:12px}
+  .gconv-card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:13px 14px;box-shadow:var(--shadow);cursor:pointer;transition:.15s;min-width:0;display:flex;flex-direction:column;gap:9px}
+  .gconv-card:hover{border-color:#b8e6d8;box-shadow:0 4px 18px rgba(16,163,127,.12);transform:translateY(-1px)}
+  .gconv-card.focused{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent-soft),var(--shadow)}
+  .gconv-head{display:flex;align-items:flex-start;gap:9px;flex-wrap:wrap}
+  .gconv-avatar{width:32px;height:32px;flex:none;border-radius:9px;background:linear-gradient(135deg,var(--accent) 0%,#2563eb 100%);color:#fff;display:grid;place-items:center;font-size:12px;font-weight:700}
+  .gconv-title-wrap{flex:1;min-width:150px}
+  .gconv-title{font-size:13px;font-weight:650;line-height:1.45;color:var(--text);overflow-wrap:anywhere}
+  .gconv-sub{font-size:11px;color:var(--text-3);line-height:1.55;margin-top:2px;overflow-wrap:anywhere}
+  .gconv-meta{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+  .gconv-badge{margin-left:auto;font-size:10.5px;font-weight:600;color:#0b8062;background:var(--accent-soft);border-radius:10px;padding:1px 8px;white-space:nowrap}
+  .gconv-progress{height:5px;border-radius:4px;background:var(--gray-soft);overflow:hidden}
+  .gconv-progress i{display:block;height:100%;background:var(--accent);border-radius:4px}
+  .gconv-agents{display:flex;flex-direction:column;gap:5px}
+  .gconv-agent{display:grid;grid-template-columns:auto auto auto minmax(0,1fr);align-items:center;gap:5px 7px;padding:5px 7px;border:1px solid var(--line);border-radius:7px;background:var(--soft);font-size:11px}
+  .gconv-agent-name{font-weight:650;color:var(--text);font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:10.5px}
+  .gconv-agent-role{color:var(--text-2);white-space:nowrap}
+  .gconv-agent .pill{font-size:9.5px;padding:1px 6px}
+  .gconv-agent-model{color:var(--text-3);font-size:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .gconv-agent-task{grid-column:1/-1;color:var(--text-2);line-height:1.5;overflow-wrap:anywhere}
+  .gconv-log{display:flex;align-items:flex-start;gap:6px;padding:7px 9px;border:1px dashed var(--line-strong);border-radius:8px;background:var(--soft);font-size:11px;line-height:1.55;color:var(--text-2);min-width:0}
+  .gconv-log b{flex:none;color:var(--text);font-weight:650;font-size:10.5px}
+  .gconv-log span{overflow-wrap:anywhere}
+  .gconv-foot{display:flex;align-items:center;gap:8px;margin-top:auto;padding-top:2px}
+  .gconv-foot .muted{font-size:10px;color:var(--text-3)}
+  .global-empty{padding:18px;text-align:center;color:var(--text-3);font-size:12px;border:1px dashed var(--line-strong);border-radius:10px;background:rgba(255,255,255,.55)}
+  .gconv-detail{margin-top:14px;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px 15px;box-shadow:var(--shadow)}
+  .gconv-detail-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;align-items:start}
+  .gconv-detail-col{display:flex;flex-direction:column;gap:10px;min-width:0}
+  .gconv-detail-card{background:var(--soft);border:1px solid var(--line);border-radius:10px;padding:11px 12px;min-width:0}
+  .gconv-detail-title{font-size:12px;font-weight:650;color:var(--text);margin-bottom:8px;line-height:1.4}
+  .gconv-detail-mainrow{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+  .gconv-detail-mainrow b{font-size:13px}
+  .gconv-detail-mainrow .muted{font-size:11px}
+  .gconv-detail-task{font-size:12px;color:var(--text-2);line-height:1.6;margin:9px 0 7px}
+  .gconv-detail-meta{font-size:11px;color:var(--text-3);margin-top:7px}
+  .gconv-detail-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
+  .gconv-detail-list li{display:flex;align-items:flex-start;gap:7px;font-size:11.5px;color:var(--text-2);line-height:1.55;overflow-wrap:anywhere}
+  .gconv-detail-list li .pill{flex:none}
+  .gconv-detail-list li b{color:var(--text)}
+  .gconv-detail-log{display:flex;align-items:flex-start;gap:6px;font-size:11.5px;color:var(--text-2);line-height:1.6;padding:5px 0;border-bottom:1px dashed var(--line);overflow-wrap:anywhere}
+  .gconv-detail-log:last-child{border-bottom:0}
+  .gconv-detail-log time{flex:none;font-size:10px;color:var(--text-3);font-variant-numeric:tabular-nums;padding-top:2px}
+  .task-conv{display:flex;flex-direction:column;gap:1px;min-width:0}
+  .task-conv-ws{font-size:10px;font-weight:600;color:var(--purple);line-height:1.4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .task-conv-name{font-weight:600;color:var(--text);font-size:11.5px;line-height:1.45;overflow-wrap:anywhere}
+  .task-conv-sess{font-size:10px;color:var(--text-3);font-family:ui-monospace,SFMono-Regular,Consolas,monospace}
+  .log .log-meta{display:flex;align-items:center;gap:4px;flex-wrap:nowrap;margin-bottom:3px;max-width:100%;min-width:0}
+  .log .log-ws{flex:none;display:inline-block;font-size:10px;font-weight:600;color:var(--text-2);background:var(--gray-soft);border-radius:10px;padding:1px 7px;line-height:1.5;white-space:nowrap}
+  .log .log-conv{flex:0 1 auto;min-width:0;display:inline-block;font-size:10px;font-weight:600;color:#0b8062;background:var(--accent-soft);border-radius:10px;padding:1px 7px;line-height:1.5;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .timeline-empty{padding:16px 4px;text-align:center;color:var(--text-3);font-size:11.5px;line-height:1.65}
+  @media (max-width:760px){
+    .global-conv-grid{grid-template-columns:1fr}
+    .gconv-detail-grid{grid-template-columns:1fr}
+    .global-filter{max-width:100%}
+  }
 </style>
 </head>
 <body>
@@ -639,132 +705,14 @@
       </div>
     </header>
 
+    <div class="global-bar" id="globalBar" role="region" aria-label="全局视图控制"></div>
+
     <div class="body">
       <main class="stage" id="stage">
         <!-- ============ 视图 1：实时编队 ============ -->
         <section id="view-live" class="view">
-          <div class="goal-card">
-            <div class="goal-top">
-              <div class="goal-icon">◈</div>
-              <div style="flex:1;min-width:0">
-                <div class="goal-title" id="goalTitle">目标：重新设计「星阵」插件，并给出可运行版本</div>
-                <div class="goal-desc" id="goalDesc">主 Agent 已拆解为 5 项任务，按任务并行度实时创建子 Agent；规划与实现使用强推理档位，验证与文档使用经济档位。</div>
-                <div class="goal-meta" id="goalMeta"></div>
-              </div>
-              <span id="runStatus"><span class="pill green"><span class="dot pulse"></span> 执行中</span></span>
-            </div>
-          </div>
-
-          <!-- v3.11 实现版：调度状态行 + 原型演示控件 -->
-          <div class="schedule-bar" id="scheduleBar" role="status" aria-live="polite" aria-label="v3.11 调度状态（实现对齐；原型演示；多会话隔离修复已落地）">
-            <div class="schedule-icon" aria-hidden="true">⟳</div>
-            <div class="schedule-main">
-              <div class="schedule-head">
-                <strong>调度状态</strong>
-                <span class="pill blue" id="scheduleMode">待命</span>
-                <span class="tag-plan" style="font-size:10px;color:var(--purple);background:var(--purple-soft);border-radius:5px;padding:1px 6px;font-weight:600">v3.11 已实现</span>
-                <span class="note">上限 = policy.maxConcurrent（1–8，默认 4）· 进程级、跨会话共享（A/B 各 1 个子 Agent 共享同一额度）· WorkBuddy 路由有效并发不超过 2 · 预算 5–1000 整数 k token · 多会话严格归属与并发预约修复已验收（提交 424f7e7，66/66；历史 36d8b15 61/61、4aff96b 54/54）</span>
-              </div>
-              <div class="schedule-line" id="scheduleLine">建议并发 —/4 · 429 冷却 0 项 · 上下文超限 0 项</div>
-              <div class="schedule-detail" id="scheduleDetail">待命：主 Agent 尚未创建本次成员；历史成员不计入本次团队。</div>
-            </div>
-            <div class="demo-panel" role="group" aria-label="原型演示控件（仅演示，不进入实现）">
-              <span class="demo-label">仅原型演示，不进入实现</span>
-              <div class="demo-btns">
-                <button class="btn xs" id="btnSim429" type="button" title="仅原型演示：模拟模型层 429，按路由冷却 60s 并降低建议并发">模拟 429 冷却</button>
-                <button class="btn xs" id="btnSimCtx" type="button" title="仅原型演示：模拟上下文超限（不可复用，TTL 30 分钟或至 finish_run）">模拟上下文超限</button>
-                <button class="btn xs" id="btnSimReset" type="button" title="仅原型演示：清除全部模拟标记并恢复演示快照">重置演示</button>
-              </div>
-              <span class="demo-note" id="demoCaliberNote">演示口径：建议并发 = min(有效并发上限, 本次成员中未处于 429 冷却 / 上下文超限者)，含 done / waiting，非真实插件 <code>delegation.scheduling</code> 的实现口径；原型不消费外部 state 的 <code>scheduling</code> 字段（缺省由内部演示数据兜底），旧 state 兼容性由 PANEL-02 自动化覆盖；同成员 429 + 上下文超限双记录由 GATE-15 自动化验证，本原型不演示。</span>
-            </div>
-          </div>
-
-          <div class="metrics">
-            <div class="metric"><div class="k">存活子 Agent</div><div class="v" id="mAgents">0<small>/ 8</small></div><div class="bar"><i id="bAgents" style="width:0%"></i></div></div>
-            <div class="metric"><div class="k">任务进度</div><div class="v" id="mTasks">0<small>/ 5</small></div><div class="bar"><i id="bTasks" style="width:0%"></i></div></div>
-            <div class="metric"><div class="k">模型档位</div><div class="v" id="mTiers">0<small>档</small></div></div>
-            <div class="metric"><div class="k">累计 Token</div><div class="v" id="mTokens">0<small>k tok</small></div></div>
-            <div class="metric"><div class="k">预算消耗</div><div class="v" id="mBudget">0<small>%</small></div><div class="bar"><i id="bBudget" style="width:0%;background:var(--amber)"></i></div></div>
-          </div>
-
-          <div class="section-head">
-            <h2>编队总控</h2>
-            <span class="pill blue">主 Agent = 当前会话</span>
-            <span class="pill amber" id="demoTag">演示模式</span>
-            <span class="spacer"></span>
-            <button class="btn sm" id="btnPlay">▶ 播放编队演示</button>
-            <button class="btn sm" id="btnPause">⏸ 暂停</button>
-            <button class="btn sm" id="btnReset">↺ 重置</button>
-          </div>
-
-          <div class="lead-card">
-            <div class="lead-row">
-              <div class="lead-avatar">主</div>
-              <div style="min-width:0">
-                <div class="lead-name">lead（总控 Agent）</div>
-                <div class="lead-role">拆解目标 · 实时决定子 Agent 数量、分工、模型与验收 · 向用户汇报</div>
-              </div>
-              <span class="spacer"></span>
-              <span id="leadStatus"><span class="pill blue"><span class="dot pulse"></span> 编排中</span></span>
-            </div>
-            <div class="lead-decision" id="leadDecision"><b>当前决策：</b>等待开始演示。点击「播放编队演示」，观察主 Agent 如何按任务动态创建子 Agent 并分配模型。</div>
-          </div>
-
-          <!-- 超时策略区块：演示场景 / 超时监控 / 待主 Agent 处置队列 -->
-          <div class="to-card" id="timeoutSection" aria-label="超时策略">
-            <div class="to-head">
-              <div class="to-title">
-                <span class="to-ic" aria-hidden="true">⏱</span>
-                <div>
-                  <strong>超时策略 · 主 Agent 主动干预 / 用户手动干预</strong>
-                  <div class="to-sub" id="toSub">当前 15 分钟超时 · 80% 即将超时 · 超时后 2 分钟未处置自动升级 · 用户干预立即生效（新配置只作用于新计时；已开始的成员沿用原计时）</div>
-                </div>
-              </div>
-              <span class="pill gray" id="toStageSummary">共 4 名 · 受监控 4 · 待处置 0</span>
-              <button class="btn sm" id="toRulesOnline" type="button">规则摘要</button>
-            </div>
-            <div class="to-scenarios" aria-label="超时策略演示场景">
-              <span class="to-label">演示场景</span>
-              <div class="to-scenario-row" id="toScenarioRow" role="group" aria-label="切换超时演示场景"></div>
-              <span class="to-note">倒计时逐秒更新 · 停止请求与宿主确认分离 · 决策日志见右侧「编队决策日志」</span>
-            </div>
-            <div class="to-grid">
-              <div class="to-main">
-                <div class="to-subhead"><strong>子 Agent 超时监控</strong><span class="to-note">阶段标签 · 倒计时 · 后端能力差异</span></div>
-                <div class="to-member-list" id="toMemberList"></div>
-                <div class="to-cap-note"><b>后端能力差异：</b>本地 spawn「可强制停止」，宿主确认后显示「已停止」；Codex / Claude Code 等外部后端「仅能请求停止，无法确认进程终止」，请求中显示「请求停止中」，宿主确认后显示「停止请求已处理」。</div>
-              </div>
-              <div class="to-queue">
-                <div class="to-subhead"><strong>待主 Agent 处置</strong><span class="pill amber" id="toQueueCount">0 条</span></div>
-                <div class="to-queue-list" id="toQueueList"></div>
-                <div class="to-priority">用户干预立即生效且优先于主 Agent 自动处置；处置项移出队列并写入决策日志（标注「来源：主 Agent」/「来源：用户」）。</div>
-              </div>
-            </div>
-          </div>
-
-          <div class="section-head">
-            <h2>子 Agent 实时状态</h2>
-            <span class="note">状态 · 分配任务 · 模型与推理强度 · 用量（数据由宿主投影实时推送，无需刷新；成员状态如实上报 idle / running / 429 冷却 / 上下文超限）</span>
-          </div>
-          <div class="members-wrap" aria-label="本次成员与历史成员">
-            <div class="members-group">
-              <div class="members-head">
-                <h3>本次成员</h3>
-                <span class="pill blue" id="currentMemberCount">0 名 · 计入调度</span>
-                <span class="note">仅统计本次运行已创建并绑定的成员；0 名子 Agent 不能 finish_run。</span>
-              </div>
-              <div class="member-strip" id="currentMemberStrip"></div>
-            </div>
-            <div class="members-group history">
-              <div class="members-head">
-                <h3>历史成员</h3>
-                <span class="pill gray" id="historyMemberCount">0 名 · 不计入本次</span>
-                <span class="note">来自已归档运行，不计入本次团队与并发；仅当明确绑定为本次成员且空闲（idle）时才可复用。</span>
-              </div>
-              <div class="member-strip" id="historyMemberStrip"></div>
-            </div>
-          </div>
-          <div class="grid" id="agentGrid"></div>
+          <!-- 全局视图为唯一模式：只保留所有工作区的运行中对话卡片与聚焦详情 -->
+          <div id="globalLive" aria-label="所有运行中对话"></div>
         </section>
 
         <!-- ============ 视图 2：任务板 ============ -->
@@ -782,7 +730,7 @@
           </div>
           <div class="panel"><div class="table-scroll">
             <table>
-              <thead><tr><th style="width:40%">任务</th><th>状态</th><th>负责人</th><th>使用模型</th><th>依赖 / 写范围</th></tr></thead>
+              <thead id="taskHead"><tr><th style="width:40%">任务</th><th>状态</th><th>负责人</th><th>使用模型</th><th>依赖 / 写范围</th></tr></thead>
               <tbody id="taskBody"></tbody>
             </table>
           </div></div>
@@ -1462,6 +1410,109 @@ const SCENARIOS = {
 };
 
 /* ============================================================
+   全局视图示例数据：所有正在运行的对话任务
+   （与单对话演示的 SCENARIOS / DEMO 状态互不破坏；每个对话包含主代理、子 Agent、任务与决策日志）
+   ============================================================ */
+const GLOBAL_CONVERSATIONS = [
+  {
+    id:'conv-feedback', sessionId:'sess-9f3a2c71', goal:'客户反馈分类与汇总',
+    workspaceId:'ws-default', workspaceName:'默认工作区',
+    playbookName:'通用写作与整理', status:'running',
+    mainAgent:{ name:'lead', role:'主代理', model:'deepseek-reasoner · high', status:'running', statusText:'运行中·正在调用工具', currentTask:'汇总本周客户反馈并输出分类报告' },
+    tasks:[
+      { id:'F1', title:'采集客服会话与工单反馈', status:'done', owner:'collector', model:'deepseek-chat · low', dep:'—', scope:'反馈原始记录' },
+      { id:'F2', title:'按问题类型与紧急程度分类', status:'running', owner:'classifier', model:'deepseek-chat · medium', dep:'F1', scope:'分类标签表' },
+      { id:'F3', title:'提炼高频问题与改进建议', status:'running', owner:'analyst', model:'deepseek-reasoner · high', dep:'F2', scope:'汇总草稿' },
+      { id:'F4', title:'生成周度客户反馈汇总报告', status:'pending', owner:'reporter', model:'deepseek-chat · low', dep:'F3', scope:'周报文档' }
+    ],
+    agents:[
+      { name:'collector', role:'反馈收集', model:'deepseek-chat · low', status:'done', task:'采集客服会话与工单反馈', tokens:'2.1k', time:'52s' },
+      { name:'classifier', role:'反馈分类', model:'deepseek-chat · medium', status:'running', task:'按问题类型与紧急程度分类', tokens:'1.6k', time:'38s' },
+      { name:'analyst', role:'趋势分析', model:'deepseek-reasoner · high', status:'running', task:'提炼高频问题与改进建议', tokens:'3.4k', time:'1m 05s' },
+      { name:'reporter', role:'报告撰写', model:'deepseek-chat · low', status:'idle', task:'等待分类结果后生成周报', tokens:'0', time:'—' }
+    ],
+    logs:[
+      { time:'10:12:04', kind:'system', text:'主 Agent 拆解目标为 4 项任务，创建反馈收集与分类子 Agent。' },
+      { time:'10:13:20', kind:'system', text:'collector 完成 F1：已采集 128 条客服会话与工单反馈。' },
+      { time:'10:14:02', kind:'user', text:'用户补充：优先关注退款与物流两类反馈。' },
+      { time:'10:15:31', kind:'system', text:'classifier 与 analyst 正在并行处理分类与趋势分析。' }
+    ]
+  },
+  {
+    id:'conv-report', sessionId:'sess-4b8e1d20', goal:'季度数据报表生成',
+    workspaceId:'ws-default', workspaceName:'默认工作区',
+    playbookName:'软件开发', status:'running',
+    mainAgent:{ name:'lead', role:'主代理', model:'deepseek-chat · medium', status:'running', statusText:'运行中·正在调用工具', currentTask:'生成第三季度经营数据报表' },
+    tasks:[
+      { id:'R1', title:'核对季度数据口径与来源', status:'done', owner:'data-checker', model:'deepseek-chat · low', dep:'—', scope:'数据口径说明' },
+      { id:'R2', title:'汇总各业务线收入与成本', status:'running', owner:'data-analyst', model:'deepseek-reasoner · high', dep:'R1', scope:'汇总数据表' },
+      { id:'R3', title:'生成趋势图表与同比分析', status:'running', owner:'chart-builder', model:'deepseek-chat · medium', dep:'R2', scope:'图表与指标卡' },
+      { id:'R4', title:'校验异常值与缺失数据', status:'pending', owner:'reviewer', model:'deepseek-chat · medium', dep:'R2', scope:'校验记录' }
+    ],
+    agents:[
+      { name:'data-checker', role:'口径核对', model:'deepseek-chat · low', status:'done', task:'核对季度数据口径与来源', tokens:'1.8k', time:'44s' },
+      { name:'data-analyst', role:'数据汇总', model:'deepseek-reasoner · high', status:'running', task:'汇总各业务线收入与成本', tokens:'4.2k', time:'1m 22s' },
+      { name:'chart-builder', role:'图表生成', model:'deepseek-chat · medium', status:'running', task:'生成趋势图表与同比分析', tokens:'1.3k', time:'31s' },
+      { name:'reviewer', role:'数据校验', model:'deepseek-chat · medium', status:'idle', task:'等待汇总结果后校验异常值', tokens:'0', time:'—' }
+    ],
+    logs:[
+      { time:'10:08:15', kind:'system', text:'主 Agent 拆解目标为 4 项任务，优先核对数据口径。' },
+      { time:'10:09:40', kind:'system', text:'data-checker 完成 R1：确认收入、成本与退款口径。' },
+      { time:'10:11:12', kind:'system', text:'data-analyst 正在汇总各业务线数据，chart-builder 同步准备图表模板。' },
+      { time:'10:12:55', kind:'warn', text:'发现 1 处缺失数据，已记录并等待 reviewer 校验。' }
+    ]
+  },
+  {
+    id:'conv-feature', sessionId:'sess-7c5f90ab', goal:'新功能方案设计与验证',
+    workspaceId:'ws-team', workspaceName:'我的团队工作区',
+    playbookName:'AI 产品开发', status:'running',
+    mainAgent:{ name:'lead', role:'主代理', model:'deepseek-reasoner · high', status:'running', statusText:'运行中·正在调用工具', currentTask:'输出新功能方案并完成可行性验证' },
+    tasks:[
+      { id:'N1', title:'调研用户需求与现有方案', status:'done', owner:'researcher', model:'deepseek-chat · low', dep:'—', scope:'调研纪要' },
+      { id:'N2', title:'设计功能流程与交互原型', status:'running', owner:'designer', model:'deepseek-reasoner · high', dep:'N1', scope:'原型说明' },
+      { id:'N3', title:'评估实现成本与风险', status:'running', owner:'engineer', model:'deepseek-reasoner · high', dep:'N1', scope:'评估清单' },
+      { id:'N4', title:'制定验收标准与试点计划', status:'pending', owner:'validator', model:'deepseek-chat · medium', dep:'N2, N3', scope:'验收与试点方案' }
+    ],
+    agents:[
+      { name:'researcher', role:'需求调研', model:'deepseek-chat · low', status:'done', task:'调研用户需求与现有方案', tokens:'2.6k', time:'58s' },
+      { name:'designer', role:'方案设计', model:'deepseek-reasoner · high', status:'running', task:'设计功能流程与交互原型', tokens:'3.9k', time:'1m 18s' },
+      { name:'engineer', role:'可行性评估', model:'deepseek-reasoner · high', status:'running', task:'评估实现成本与风险', tokens:'2.8k', time:'56s' },
+      { name:'validator', role:'验证计划', model:'deepseek-chat · medium', status:'idle', task:'等待方案与评估结果', tokens:'0', time:'—' }
+    ],
+    logs:[
+      { time:'10:16:10', kind:'system', text:'主 Agent 拆解目标为 4 项任务，决定先调研再设计与评估并行。' },
+      { time:'10:17:32', kind:'system', text:'researcher 完成 N1：整理 12 条用户需求与 4 个现有方案。' },
+      { time:'10:18:45', kind:'system', text:'designer 正在输出功能流程，engineer 同步评估实现成本。' },
+      { time:'10:19:20', kind:'user', text:'用户提醒：优先保证核心流程可落地。' }
+    ]
+  },
+  {
+    id:'conv-pr-triage', sessionId:'sess-2d6c8e14', goal:'并行编队与 PR 讨论修复功能故障排查',
+    workspaceId:'ws-review', workspaceName:'代码审查工作区',
+    playbookName:'软件开发', status:'running',
+    mainAgent:{ name:'lead', role:'主代理', model:'deepseek-reasoner · high', status:'running', statusText:'运行中·正在调用工具', currentTask:'定位 PR 讨论中的功能故障并验证修复' },
+    tasks:[
+      { id:'D1', title:'复现并定位功能故障现象', status:'done', owner:'log-investigator', model:'deepseek-chat · medium', dep:'—', scope:'排查记录' },
+      { id:'D2', title:'梳理 PR 讨论中的修复建议与风险', status:'running', owner:'ui-diagnoser', model:'deepseek-reasoner · high', dep:'D1', scope:'诊断结论' },
+      { id:'D3', title:'实现最小修复并补充验证', status:'running', owner:'fix-implementer', model:'deepseek-reasoner · high', dep:'D2', scope:'修复改动' },
+      { id:'D4', title:'回归验证修复并整理结论', status:'pending', owner:'qa-verifier', model:'deepseek-chat · medium', dep:'D3', scope:'验证记录' }
+    ],
+    agents:[
+      { name:'log-investigator', role:'日志排查', model:'deepseek-chat · medium', status:'done', task:'复现并定位功能故障现象', tokens:'2.9k', time:'1m 06s' },
+      { name:'ui-diagnoser', role:'界面诊断', model:'deepseek-reasoner · high', status:'running', task:'梳理 PR 讨论中的修复建议与风险', tokens:'3.1k', time:'49s' },
+      { name:'fix-implementer', role:'修复实现', model:'deepseek-reasoner · high', status:'running', task:'实现最小修复并补充验证', tokens:'4.6k', time:'1m 34s' },
+      { name:'qa-verifier', role:'回归验证', model:'deepseek-chat · medium', status:'idle', task:'等待修复完成后回归验证', tokens:'0', time:'—' }
+    ],
+    logs:[
+      { time:'10:20:05', kind:'system', text:'主 Agent 拆解目标为 4 项任务，先排查日志再定位界面故障。' },
+      { time:'10:21:18', kind:'system', text:'log-investigator 完成 D1：已定位到异常分支并整理复现步骤。' },
+      { time:'10:22:40', kind:'user', text:'用户补充：参考 PR 讨论中提到的修复思路，优先验证边界情况。' },
+      { time:'10:23:12', kind:'system', text:'ui-diagnoser 与 fix-implementer 正在并行处理诊断与修复。' }
+    ]
+  }
+];
+
+/* ============================================================
    状态
    ============================================================ */
 let scenarioId = 'software';
@@ -1479,6 +1530,8 @@ let activeGoal = '重新设计「星阵」插件，并给出可运行版本';
 let activeMethodologyLabel = '自动匹配 → 软件开发';
 let taskFilter = 'all';
 let taskSearch = '';
+let globalWorkspaceFilter = 'all';
+let globalRunFilter = 'all';
 const SOFTWARE_INDUSTRY = { name:'软件工程', confidence:0.92, reason:'目标包含插件重构、代码实现与测试验收' };
 const RESEARCH_INDUSTRY = { name:'市场调研', confidence:0.90, reason:'目标涉及市场调研、竞品拆解与用户研究' };
 const METHOD_INDUSTRY = { 'AI 产品开发':'AI 产品', '互联网产品开发':'互联网产品', '营销推广':'通用', '通用写作与整理':'通用' };
@@ -1733,8 +1786,221 @@ function addLog(text, kind = 'system'){
 }
 function renderLogs(){
   const el = $('timeline');
-  el.innerHTML = logs.map(l => `<div class="log ${l.kind}"><time>${l.time}</time><div class="txt">${l.text}</div></div>`).join('');
+  if(!el) return;
+  const rows = globalLogRows();
+  el.innerHTML = rows.length ? rows.map(l => `<div class="log ${esc(l.kind || 'system')} global-log" data-global-log="${esc(l._convId)}">
+    <div class="log-meta"><span class="log-ws">▤ ${esc(shortWorkspaceName(l._workspaceName))}</span><span class="log-conv" title="${esc(l._convTitle)}">${esc(l._convTitle)}</span></div>
+    <time>${esc(l.time || '')}</time>
+    <div class="txt">${esc(l.text || '')}</div>
+  </div>`).join('') : '<div class="timeline-empty">暂无决策日志。当前筛选条件下没有运行中对话的决策日志。</div>';
   el.scrollTop = el.scrollHeight;
+}
+
+/* ============================================================
+   全局视图：所有运行中对话任务（主/子 Agent、任务板、决策日志）
+   ============================================================ */
+function truncateText(text, max){
+  const s = String(text == null ? '' : text);
+  const n = Math.max(1, Number(max) || 16);
+  return s.length > n ? s.slice(0, n - 1) + '…' : s;
+}
+function shortSession(sessionId){
+  const s = String(sessionId || '');
+  return s.length > 12 ? s.slice(0, 12) + '…' : s;
+}
+function shortWorkspaceName(name){
+  const s = String(name || '默认工作区');
+  return s.replace(/工作区$/, '') || '默认';
+}
+function globalWorkspaces(){
+  const map = new Map();
+  GLOBAL_CONVERSATIONS.forEach(c => {
+    const id = c.workspaceId || 'ws-default';
+    const name = c.workspaceName || '默认工作区';
+    if(!map.has(id)) map.set(id, { id, name, conversations: [] });
+    map.get(id).conversations.push(c);
+  });
+  return Array.from(map.values());
+}
+function normalizeGlobalFilters(){
+  const wsList = globalWorkspaces();
+  if(globalWorkspaceFilter !== 'all' && !wsList.some(w => w.id === globalWorkspaceFilter)) globalWorkspaceFilter = 'all';
+  const scope = globalWorkspaceFilter === 'all' ? GLOBAL_CONVERSATIONS : GLOBAL_CONVERSATIONS.filter(c => (c.workspaceId || 'ws-default') === globalWorkspaceFilter);
+  if(globalRunFilter !== 'all' && !scope.some(c => c.id === globalRunFilter)) globalRunFilter = 'all';
+}
+function currentGlobalConversation(){
+  if(globalRunFilter === 'all') return null;
+  return GLOBAL_CONVERSATIONS.find(c => c.id === globalRunFilter) || null;
+}
+function currentGlobalWorkspace(){
+  if(globalWorkspaceFilter === 'all') return null;
+  return globalWorkspaces().find(w => w.id === globalWorkspaceFilter) || null;
+}
+function filteredGlobalConversations(){
+  normalizeGlobalFilters();
+  let list = GLOBAL_CONVERSATIONS;
+  if(globalWorkspaceFilter !== 'all') list = list.filter(c => (c.workspaceId || 'ws-default') === globalWorkspaceFilter);
+  if(globalRunFilter !== 'all') list = list.filter(c => c.id === globalRunFilter);
+  return list;
+}
+function globalTaskRows(){
+  return filteredGlobalConversations().flatMap(c => (c.tasks || []).map(t => Object.assign({}, t, { _convId:c.id, _convTitle:c.goal, _convSession:c.sessionId, _workspaceId:c.workspaceId || 'ws-default', _workspaceName:c.workspaceName || '默认工作区' })));
+}
+function globalLogRows(){
+  return filteredGlobalConversations().flatMap(c => (c.logs || []).map(l => Object.assign({}, l, { _convId:c.id, _convTitle:c.goal, _workspaceId:c.workspaceId || 'ws-default', _workspaceName:c.workspaceName || '默认工作区' })));
+}
+const GLOBAL_AGENT_STATUS = {
+  running:{ cls:'blue', text:'运行中', pulse:true },
+  idle:{ cls:'gray', text:'空闲', pulse:false },
+  done:{ cls:'green', text:'已完成', pulse:false }
+};
+function globalAgentStatusPill(status){
+  const info = GLOBAL_AGENT_STATUS[status] || { cls:'gray', text:status || '未知', pulse:false };
+  return `<span class="pill ${info.cls}">${info.pulse ? '<span class="dot pulse"></span> ' : ''}${esc(info.text)}</span>`;
+}
+function globalConversationCardHtml(conv, focused){
+  const tasksList = conv.tasks || [];
+  const agentsList = conv.agents || [];
+  const logsList = conv.logs || [];
+  const done = tasksList.filter(t => t.status === 'done').length;
+  const total = tasksList.length;
+  const pct = total ? Math.round(done / total * 100) : 0;
+  const runningAgents = agentsList.filter(a => a.status === 'running').length;
+  const main = conv.mainAgent || {};
+  const lastLog = logsList.length ? logsList[logsList.length - 1] : null;
+  return `<article class="gconv-card${focused ? ' focused' : ''}" data-global-conv="${esc(conv.id)}" tabindex="0" role="button" aria-label="聚焦对话：${esc(conv.goal)}">
+    <div class="gconv-head">
+      <div class="gconv-avatar" aria-hidden="true">主</div>
+      <div class="gconv-title-wrap">
+        <div class="gconv-title">${esc(conv.goal)}</div>
+        <div class="gconv-sub">主代理 ${esc(main.name || 'lead')} · ${esc(main.model || '—')} · ${esc(conv.playbookName || '自由编队')} · 会话 ${esc(shortSession(conv.sessionId))}</div>
+      </div>
+      <span class="pill green"><span class="dot pulse"></span> ${esc(main.statusText || '运行中·正在调用工具')}</span>
+    </div>
+    <div class="gconv-meta">
+      <span class="pill gray gconv-ws" title="所属工作区">▤ ${esc(conv.workspaceName || '默认工作区')}</span>
+      <span class="pill blue">任务进度 ${done}/${total}</span>
+      <span class="pill purple">子 Agent ${agentsList.length} 名 · 运行中 ${runningAgents}</span>
+      <span class="gconv-badge" title="该对话任务数">${total} 项任务</span>
+    </div>
+    <div class="gconv-progress" aria-hidden="true"><i style="width:${pct}%"></i></div>
+    <div class="gconv-agents">
+      ${agentsList.map(a => `<div class="gconv-agent" data-global-agent="${esc(a.name)}" data-status="${esc(a.status)}">
+        <span class="gconv-agent-name">${esc(a.name)}</span>
+        <span class="gconv-agent-role">${esc(a.role || '子 Agent')}</span>
+        ${globalAgentStatusPill(a.status)}
+        <span class="gconv-agent-model" title="${esc(a.model || '')}">${esc(a.model || '—')}</span>
+        <span class="gconv-agent-task">${esc(a.task || '等待派发任务…')}</span>
+      </div>`).join('')}
+    </div>
+    <div class="gconv-log"><b>最近日志</b><span>${lastLog ? esc(lastLog.time || '') + ' · ' + esc(truncateText(lastLog.text || '', 48)) : '暂无日志'}</span></div>
+    <div class="gconv-foot">
+      <span class="muted">${focused ? '已聚焦该对话：任务板与决策日志已同步筛选' : '点击卡片聚焦该对话（任务板与决策日志联动）'}</span>
+      <span class="spacer"></span>
+      <button type="button" class="btn xs" data-global-focus="${esc(conv.id)}">${focused ? '已聚焦' : '聚焦此对话'}</button>
+    </div>
+  </article>`;
+}
+function globalConversationDetailHtml(conv){
+  const tasksList = conv.tasks || [];
+  const agentsList = conv.agents || [];
+  const logsList = conv.logs || [];
+  const done = tasksList.filter(t => t.status === 'done').length;
+  const total = tasksList.length;
+  const pct = total ? Math.round(done / total * 100) : 0;
+  const runningAgents = agentsList.filter(a => a.status === 'running').length;
+  const main = conv.mainAgent || {};
+  const statusLabel = { done:'已完成', running:'运行中', pending:'待处理', waiting:'等待依赖' };
+  const statusCls = { done:'green', running:'blue', pending:'gray', waiting:'amber' };
+  return `<div class="gconv-detail" data-global-detail="${esc(conv.id)}">
+    <div class="section-head" style="margin-top:0"><h2>聚焦对话详情 · ${esc(conv.goal)}</h2><span class="note">▤ ${esc(conv.workspaceName || '默认工作区')} · 主代理与子 Agent 运行情况、任务进度与最近日志</span><span class="spacer"></span><button class="btn xs" type="button" data-global-conv-reset>查看工作区内全部对话</button><button class="btn xs" type="button" data-global-filter-reset>查看全部工作区</button></div>
+    <div class="gconv-detail-grid">
+      <div class="gconv-detail-col">
+        <div class="gconv-detail-card">
+          <div class="gconv-detail-title">主代理</div>
+          <div class="gconv-detail-mainrow"><span class="gconv-avatar" aria-hidden="true">主</span><div><b>${esc(main.name || 'lead')}</b> <span class="muted">${esc(main.role || '主代理')} · ${esc(main.model || '—')}</span><div class="muted">${esc(main.statusText || '运行中·正在调用工具')}</div></div></div>
+          <div class="gconv-detail-task">当前任务：${esc(main.currentTask || '—')}</div>
+          <div class="gconv-progress" aria-hidden="true"><i style="width:${pct}%"></i></div>
+          <div class="gconv-detail-meta">任务进度 ${done}/${total} · 子 Agent ${agentsList.length} 名（运行中 ${runningAgents} 名）</div>
+        </div>
+        <div class="gconv-detail-card">
+          <div class="gconv-detail-title">任务（${total} 项）</div>
+          <ul class="gconv-detail-list">${tasksList.map(t => `<li><span class="pill ${statusCls[t.status] || 'gray'}">${esc(statusLabel[t.status] || t.status || '未知')}</span><span><b>${esc(t.id)}</b> · ${esc(t.title)} <span class="muted">· ${esc(t.owner || '未分配')} · ${esc(t.model || '—')}</span></span></li>`).join('') || '<li>暂无任务</li>'}</ul>
+        </div>
+      </div>
+      <div class="gconv-detail-col">
+        <div class="gconv-detail-card">
+          <div class="gconv-detail-title">子 Agent（${agentsList.length} 名）</div>
+          <div class="gconv-agents">${agentsList.map(a => `<div class="gconv-agent" data-global-agent="${esc(a.name)}" data-status="${esc(a.status)}">
+            <span class="gconv-agent-name">${esc(a.name)}</span>
+            <span class="gconv-agent-role">${esc(a.role || '子 Agent')}</span>
+            ${globalAgentStatusPill(a.status)}
+            <span class="gconv-agent-model" title="${esc(a.model || '')}">${esc(a.model || '—')}</span>
+            <span class="gconv-agent-task">${esc(a.task || '等待派发任务…')}</span>
+          </div>`).join('')}</div>
+        </div>
+        <div class="gconv-detail-card">
+          <div class="gconv-detail-title">最近日志（${logsList.length} 条）</div>
+          ${logsList.map(l => `<div class="gconv-detail-log"><time>${esc(l.time || '')}</time><span>${esc(l.text || '')}</span></div>`).join('') || '<div class="muted">暂无日志</div>'}
+        </div>
+      </div>
+    </div>
+  </div>`;
+}
+function renderGlobalBar(){
+  const bar = $('globalBar');
+  if(!bar) return;
+  normalizeGlobalFilters();
+  const all = GLOBAL_CONVERSATIONS;
+  const wsList = globalWorkspaces();
+  const ws = currentGlobalWorkspace();
+  const sel = currentGlobalConversation();
+  const scope = globalWorkspaceFilter === 'all' ? all : all.filter(c => (c.workspaceId || 'ws-default') === globalWorkspaceFilter);
+  const wsOptions = [`<option value="all"${globalWorkspaceFilter === 'all' ? ' selected' : ''}>全部工作区（${wsList.length} 个工作区 · ${all.length} 个运行中对话）</option>`]
+    .concat(wsList.map(w => `<option value="${esc(w.id)}"${globalWorkspaceFilter === w.id ? ' selected' : ''}>${esc(w.name)}（${w.conversations.length} 个运行中对话）</option>`)).join('');
+  const options = [`<option value="all"${globalRunFilter === 'all' ? ' selected' : ''}>全部对话（${scope.length} 个运行中）</option>`]
+    .concat(scope.map(c => {
+      const running = (c.agents || []).filter(a => a.status === 'running').length;
+      const wsPrefix = globalWorkspaceFilter === 'all' ? '[' + esc(c.workspaceName || '默认工作区') + '] ' : '';
+      return `<option value="${esc(c.id)}"${globalRunFilter === c.id ? ' selected' : ''}>${wsPrefix}${esc(c.goal)} · 运行中 ${running} 个子 Agent</option>`;
+    })).join('');
+  const filtered = filteredGlobalConversations();
+  const wsCount = new Set(filtered.map(c => c.workspaceId || 'ws-default')).size;
+  const convCount = filtered.length;
+  const taskCount = globalTaskRows().length;
+  const agentCount = filtered.reduce((s, c) => s + (c.agents || []).length, 0);
+  bar.innerHTML = `<div class="global-bar-title"><span class="global-dot" aria-hidden="true"></span><strong>对话任务全局看板</strong><span class="muted">星阵面向所有工作区的对话 · 跨工作区查看全部运行中对话及其主 / 子 Agent 运行情况</span></div>
+    <label class="global-filter-label" for="globalWorkspaceFilter">工作区筛选</label><select id="globalWorkspaceFilter" class="global-filter" aria-label="筛选工作区">${wsOptions}</select>
+    <label class="global-filter-label" for="globalRunFilter">对话筛选</label><select id="globalRunFilter" class="global-filter" aria-label="筛选运行中对话">${options}</select>
+    <span class="global-count-pill" data-global-counts><span class="dot pulse"></span> ${ws ? '工作区 ' + esc(ws.name) : '全部工作区'} · ${wsCount} 个工作区 · ${convCount} 个对话 · ${taskCount} 项任务 · ${agentCount} 名子 Agent</span>
+  `;
+  const wsSel = $('globalWorkspaceFilter');
+  if(wsSel) wsSel.onchange = (e) => { globalWorkspaceFilter = e.target.value || 'all'; globalRunFilter = 'all'; renderGlobalViews(); };
+  const filterSel = $('globalRunFilter');
+  if(filterSel) filterSel.onchange = (e) => { globalRunFilter = e.target.value || 'all'; renderGlobalViews(); };
+}
+function renderGlobalLive(){
+  const el = $('globalLive');
+  if(!el) return;
+  const all = GLOBAL_CONVERSATIONS;
+  const list = filteredGlobalConversations();
+  const selected = currentGlobalConversation();
+  const ws = currentGlobalWorkspace();
+  const wsList = globalWorkspaces();
+  const runningSub = list.reduce((s, c) => s + (c.agents || []).filter(a => a.status === 'running').length, 0);
+  el.innerHTML = `<div class="section-head"><h2>所有工作区的运行中对话</h2><span class="note">星阵面向所有工作区的对话 · 跨工作区、跨对话展示主代理、子 Agent、任务进度与最近日志；点击卡片或「聚焦此对话」切换对话</span><span class="spacer"></span>${ws ? `<span class="pill purple">▤ 工作区：${esc(ws.name)}</span>` : `<span class="pill gray">▤ ${wsList.length} 个工作区</span>`}${selected ? `<span class="pill blue">已聚焦：${esc(truncateText(selected.goal, 20))}</span><button class="btn xs" type="button" data-global-conv-reset>查看工作区内全部对话</button>` : ''}${(selected || ws) ? `<button class="btn xs" type="button" data-global-filter-reset>查看全部工作区</button>` : `<span class="pill green"><span class="dot pulse"></span> ${all.length} 个运行中对话 · 显示 ${list.length} 个 · 运行中子 Agent ${runningSub} 名</span>`}</div>
+  <div class="global-conv-grid" id="globalConvGrid">${list.length ? list.map(c => globalConversationCardHtml(c, !!(selected && selected.id === c.id))).join('') : '<div class="global-empty">暂无运行中的对话任务。</div>'}</div>
+  ${selected ? globalConversationDetailHtml(selected) : ''}`;
+}
+function renderGlobalViews(){
+  renderGlobalBar();
+  renderGlobalLive();
+  renderTasks();
+  renderLogs();
+}
+function setGlobalRunFilter(id){
+  globalRunFilter = id || 'all';
+  renderGlobalViews();
 }
 
 /* ============================================================
@@ -1822,13 +2088,15 @@ function checkBudgetGuard(){
       if(timer){ clearInterval(timer); timer = null; }
       playing = false;
       paused = false;
-      $('runStatus').innerHTML = '<span class="pill red">⛔ 已停止（预算超限）</span>';
+      const rs = $('runStatus');
+      if(rs) rs.innerHTML = '<span class="pill red">⛔ 已停止（预算超限）</span>';
       addLog(`预算护栏触发：已用 ${pct}% 达到上限，主 Agent 停止本次运行并保留上下文。`, 'warn');
       updateControls();
     } else {
       addLog(`预算护栏触发：已用 ${pct}% 达到上限，仅提示，不阻断当前运行。`, 'warn');
     }
-    $('leadDecision').innerHTML = `<b>当前决策：</b>预算护栏触发（已用 ${pct}%），动作：${actionLabel(action)}。`;
+    const ld = $('leadDecision');
+    if(ld) ld.innerHTML = `<b>当前决策：</b>预算护栏触发（已用 ${pct}%），动作：${actionLabel(action)}。`;
   } else if(next === 'warn' && prev === 'ok'){
     addLog(`预算预警：已用 ${pct}% 达到预警阈值 ${warnAt}%，主 Agent 应优先收敛范围、复用结果或降低非关键任务档位。`, 'warn');
   } else if(next === 'ok' && prev !== 'ok'){
@@ -2036,6 +2304,7 @@ function renderProtocol(){
 
 function renderAgents(){
   const grid = $('agentGrid');
+  if(!grid) return;
   if(!visible.length){
     grid.innerHTML = `<div class="empty"><div class="big">◈</div><b>尚未创建子 Agent</b>主 Agent 将在拆解目标后实时创建所需成员，并为其分配分工与模型。<br><br><button class="btn primary sm" id="emptyPlay">▶ 播放编队演示</button></div>`;
     const ep = $('emptyPlay');
@@ -2087,21 +2356,25 @@ const TASK_STATUS = {
   waiting: '<span class="pill amber">等待依赖</span>'
 };
 function renderTasks(){
-  let list = tasks.slice();
+  const source = globalTaskRows();
+  let list = source.slice();
   if(taskFilter === 'running') list = list.filter(t => t.status === 'running');
   else if(taskFilter === 'done') list = list.filter(t => t.status === 'done');
   else if(taskFilter === 'todo') list = list.filter(t => t.status === 'pending' || t.status === 'waiting');
   const q = taskSearch.trim().toLowerCase();
-  if(q) list = list.filter(t => (t.id + ' ' + t.title + ' ' + t.owner + ' ' + t.model).toLowerCase().includes(q));
-  $('taskBody').innerHTML = list.length ? list.map(t => `<tr>
+  if(q) list = list.filter(t => (t.id + ' ' + t.title + ' ' + t.owner + ' ' + t.model + ' ' + (t._convTitle || '')).toLowerCase().includes(q));
+  $('taskHead').innerHTML = `<tr><th style="width:19%">所属对话</th><th style="width:30%">任务</th><th>状态</th><th>负责人</th><th>使用模型</th><th>依赖 / 写范围</th></tr>`;
+  $('taskBody').innerHTML = list.length ? list.map(t => `<tr data-global-task="${esc(t._convId)}">
+    <td><div class="task-conv"><span class="task-conv-ws" title="所属工作区">▤ ${esc(t._workspaceName)}</span><span class="task-conv-name" title="${esc(t._convTitle)}">${esc(truncateText(t._convTitle, 14))}</span><span class="task-conv-sess">${esc(shortSession(t._convSession))}</span></div></td>
     <td><b>${esc(t.id)}</b> · ${esc(t.title)}</td><td>${TASK_STATUS[t.status] || ''}</td><td><b>${esc(t.owner)}</b></td>
     <td><code>${esc(t.model)}</code></td><td>依赖 ${esc(t.dep)} · <code>${esc(t.scope)}</code></td></tr>`).join('')
-    : `<tr><td colspan="5" style="text-align:center;padding:26px;color:var(--text-3)">没有匹配的任务</td></tr>`;
-  $('taskCount').textContent = `显示 ${list.length} / ${tasks.length} 项`;
+    : `<tr><td colspan="6" style="text-align:center;padding:26px;color:var(--text-3)">暂无任务。当前筛选条件下没有共享任务。</td></tr>`;
+  $('taskCount').textContent = `显示 ${list.length} / ${source.length} 项 · ${filteredGlobalConversations().length} 个对话`;
   document.querySelectorAll('[data-task-filter]').forEach(b => b.classList.toggle('active', b.dataset.taskFilter === taskFilter));
 }
 
 function renderMetrics(){
+  if(!$('mAgents') || !$('bAgents') || !$('mTasks') || !$('bTasks') || !$('mTiers') || !$('mTokens') || !$('mBudget') || !$('bBudget')) return;
   const alive = visible.length;
   const done = tasks.filter(t => t.status === 'done').length;
   const total = tasks.length;
@@ -2121,33 +2394,41 @@ function renderMetrics(){
 }
 
 function renderGoal(){
-  $('goalTitle').textContent = '目标：' + activeGoal;
-  $('goalDesc').textContent = scenario.desc;
-  $('goalMeta').innerHTML = `<span class="pill">方法论 ${esc(activeMethodologyLabel)}</span><span class="pill">策略 ${esc(METHOD_POLICY_LABELS[policyMethodology(policy)])}</span><span class="pill">行业 ${esc(industry.name)}</span><span class="pill">护栏 ${policy.maxAgents} 子 Agent / ${policy.maxConcurrent} 并发 / ${policy.budget}k token</span>`;
+  const gt = $('goalTitle'), gd = $('goalDesc'), gm = $('goalMeta');
+  if(!gt || !gd || !gm) return;
+  gt.textContent = '目标：' + activeGoal;
+  gd.textContent = scenario.desc;
+  gm.innerHTML = `<span class="pill">方法论 ${esc(activeMethodologyLabel)}</span><span class="pill">策略 ${esc(METHOD_POLICY_LABELS[policyMethodology(policy)])}</span><span class="pill">行业 ${esc(industry.name)}</span><span class="pill">护栏 ${policy.maxAgents} 子 Agent / ${policy.maxConcurrent} 并发 / ${policy.budget}k token</span>`;
 }
 
-function renderAll(){ renderSchedule(); renderMembers(); renderAgents(); renderTasks(); renderMetrics(); }
+function renderAll(){ renderGlobalBar(); renderGlobalLive(); renderTasks(); renderLogs(); }
 
 /* ============================================================
    演示引擎
    ============================================================ */
 function setRunStatus(kind){
-  if(kind === 'done') $('runStatus').innerHTML = '<span class="pill green">✓ 已完成</span>';
-  else if(kind === 'idle') $('runStatus').innerHTML = '<span class="pill blue">待启动</span>';
-  else $('runStatus').innerHTML = '<span class="pill green"><span class="dot pulse"></span> 执行中</span>';
+  const el = $('runStatus');
+  if(!el) return;
+  if(kind === 'done') el.innerHTML = '<span class="pill green">✓ 已完成</span>';
+  else if(kind === 'idle') el.innerHTML = '<span class="pill blue">待启动</span>';
+  else el.innerHTML = '<span class="pill green"><span class="dot pulse"></span> 执行中</span>';
 }
 function setLeadStatus(kind){
-  if(kind === 'done') $('leadStatus').innerHTML = '<span class="pill green">✓ 已归档</span>';
-  else if(kind === 'idle') $('leadStatus').innerHTML = '<span class="pill gray">待命</span>';
-  else $('leadStatus').innerHTML = '<span class="pill blue"><span class="dot pulse"></span> 编排中</span>';
+  const el = $('leadStatus');
+  if(!el) return;
+  if(kind === 'done') el.innerHTML = '<span class="pill green">✓ 已归档</span>';
+  else if(kind === 'idle') el.innerHTML = '<span class="pill gray">待命</span>';
+  else el.innerHTML = '<span class="pill blue"><span class="dot pulse"></span> 编排中</span>';
 }
 function updateControls(){
   const pb = $('btnPlay');
+  const pp = $('btnPause');
+  if(!pb || !pp) return;
   if(playing && !paused) pb.textContent = '▶ 演示中…';
   else if(stepIdx >= scenario.steps.length) pb.textContent = '▶ 重新播放';
   else pb.textContent = '▶ 播放编队演示';
-  $('btnPause').textContent = paused ? '▶ 继续' : '⏸ 暂停';
-  $('btnPause').disabled = !playing;
+  pp.textContent = paused ? '▶ 继续' : '⏸ 暂停';
+  pp.disabled = !playing;
 }
 
 function loadScenario(id, snapshot, keepIndustry){
@@ -2171,7 +2452,8 @@ function loadScenario(id, snapshot, keepIndustry){
   stepIdx = 0;
   budgetGuardState = 'ok';
   budgetGuardAction = policy.budgetGuard ? policy.budgetGuard.action : 'warn';
-  $('leadDecision').innerHTML = '<b>当前决策：</b>等待主 Agent 拆解目标并创建子 Agent…';
+  const leadDecisionEl = $('leadDecision');
+  if(leadDecisionEl) leadDecisionEl.innerHTML = '<b>当前决策：</b>等待主 Agent 拆解目标并创建子 Agent…';
   setRunStatus(snapshot ? 'running' : 'idle');
   setLeadStatus(snapshot ? 'running' : 'idle');
   renderGoal();
@@ -2191,7 +2473,7 @@ function applyStep(silentModel){
   const s = scenario.steps[stepIdx];
   if(!s) return false;
   addLog(s.log, 'system');
-  if(s.decision) $('leadDecision').innerHTML = s.decision;
+  if(s.decision){ const ld = $('leadDecision'); if(ld) ld.innerHTML = s.decision; }
   if(s.updates){
     Object.entries(s.updates).forEach(([k, patch]) => { if(agents[k]) Object.assign(agents[k], patch); });
   }
@@ -2964,6 +3246,12 @@ document.querySelectorAll('.tab').forEach(t => t.onclick = () => switchView(t.da
 /* 全局点击委托 */
 document.addEventListener('click', e => {
   const t = e.target;
+  const gConvReset = t.closest('[data-global-conv-reset]');
+  if(gConvReset){ setGlobalRunFilter('all'); return; }
+  const gReset = t.closest('[data-global-filter-reset]');
+  if(gReset){ globalWorkspaceFilter = 'all'; setGlobalRunFilter('all'); return; }
+  const gConv = t.closest('[data-global-conv]');
+  if(gConv){ setGlobalRunFilter(gConv.dataset.globalConv); return; }
   const pbTab = t.closest('[data-pb-tab]');
   if(pbTab){ currentPbId = pbTab.dataset.pbTab; renderMethods(); return; }
   const closeBtn = t.closest('[data-close]');
@@ -3033,6 +3321,10 @@ document.addEventListener('keydown', e => {
       if(top.id === 'toDrawerMask') toCloseDrawer();
     }
   }
+  if((e.key === 'Enter' || e.key === ' ') && e.target && e.target.closest){
+    const gConvKey = e.target.closest('[data-global-conv]');
+    if(gConvKey && e.target === gConvKey){ e.preventDefault(); setGlobalRunFilter(gConvKey.dataset.globalConv); return; }
+  }
   if(e.key === 'Enter' && (e.ctrlKey || e.metaKey)){
     if($('newTeamMask').classList.contains('open')){ e.preventDefault(); startNewTeam(); }
   }
@@ -3043,15 +3335,16 @@ document.addEventListener('keydown', e => {
 /* 任务搜索 */
 $('taskSearch').addEventListener('input', e => { taskSearch = e.target.value; renderTasks(); });
 
-/* 演示控制 */
-$('btnPlay').onclick = play;
-$('btnPause').onclick = togglePause;
-$('btnReset').onclick = resetDemo;
+/* 演示控制（单对话演示控件已随旧演示区移除；保留空值守卫） */
+if($('btnPlay')) $('btnPlay').onclick = play;
+if($('btnPause')) $('btnPause').onclick = togglePause;
+if($('btnReset')) $('btnReset').onclick = resetDemo;
 
 /* 干预 */
 function intervene(text){
   const raw = String(text || '').trim();
   if(!raw){ toast('请输入要插话的内容', 'info'); return; }
+  if(!$('leadDecision')){ toast('全局视图下请通过对话卡片聚焦查看决策日志；原单对话演示干预控件已移除。', 'info'); return; }
   addLog('用户插话：' + esc(raw), 'user');
   $('interveneInput').value = '';
   if(raw.includes('恢复') || (raw.includes('继续') && raw.includes('扩编'))){
@@ -3129,9 +3422,9 @@ $('interveneInput').addEventListener('keydown', e => { if(e.key === 'Enter') int
 document.querySelectorAll('[data-quick]').forEach(c => c.onclick = () => intervene(c.dataset.quick));
 
 /* v3.11 实现版：演示控件事件（仅原型演示，演示控件不进入实现） */
-$('btnSim429').onclick = simulate429;
-$('btnSimCtx').onclick = simulateContextOverflow;
-$('btnSimReset').onclick = () => {
+if($('btnSim429')) $('btnSim429').onclick = simulate429;
+if($('btnSimCtx')) $('btnSimCtx').onclick = simulateContextOverflow;
+if($('btnSimReset')) $('btnSimReset').onclick = () => {
   resetScheduleDemo(false);
   loadScenario(scenarioId, true, true);
   addLog('【原型演示·仅演示】重置演示：清除全部 429 冷却与上下文超限标记，恢复演示快照状态与建议并发。', 'system');
@@ -3608,12 +3901,15 @@ document.addEventListener('click', e => {
   else if(act === 'drawer'){ toDrawerAction(el.getAttribute('data-drawer-act'), m); }
 }, true);
 function toInit(){
-  $('btnTimeout').onclick = () => { toSyncRulesConfig(); openModal('timeoutRulesMask'); };
-  $('toRulesOnline').onclick = () => { toSyncRulesConfig(); openModal('timeoutRulesMask'); };
-  $('toConfigSave').onclick = () => toSaveRulesConfig(false);
-  $('toConfigReset').onclick = () => toSaveRulesConfig(true);
-  toApplyScenario('normal');
-  setInterval(toTick, TO_RULES.tickMs);
+  if($('btnTimeout')) $('btnTimeout').onclick = () => { toSyncRulesConfig(); openModal('timeoutRulesMask'); };
+  if($('toRulesOnline')) $('toRulesOnline').onclick = () => { toSyncRulesConfig(); openModal('timeoutRulesMask'); };
+  if($('toConfigSave')) $('toConfigSave').onclick = () => toSaveRulesConfig(false);
+  if($('toConfigReset')) $('toConfigReset').onclick = () => toSaveRulesConfig(true);
+  // 单对话演示区的超时监控块已移除：仅在存在该区块时启动演示场景与计时器。
+  if($('timeoutSection')){
+    toApplyScenario('normal');
+    setInterval(toTick, TO_RULES.tickMs);
+  }
 }
 
 function toIntOf(raw, lo, hi){
@@ -3644,7 +3940,8 @@ function toSyncRulesConfig(){
     '<li><b>联动口径：</b>429 冷却与超时监控叠加（冷却中计时继续、状态日志照记，催促/升级提示冷却结束后一次性送达）；上下文超限与超时监控互斥（超限成员暂停监控并移出受监控与待处置队列，用户改派 / 延长 / 恢复计时后从恢复时刻重新起算）。</li>'
   ].join('');
   $('toRuleNote').textContent = '当前配置：超时 ' + min + ' 分钟、预警阈值 ' + pct + '%（剩余 ' + remain + '%）、处置窗口 ' + dis + ' 分钟；新配置只作用于新计时；已开始的成员沿用原计时。';
-  $('toSub').textContent = '当前 ' + min + ' 分钟超时 · ' + pct + '% 即将超时 · 超时后 ' + dis + ' 分钟未处置自动升级 · 用户干预立即生效（新配置只作用于新计时；已开始的成员沿用原计时）';
+  const toSubEl = $('toSub');
+  if(toSubEl) toSubEl.textContent = '当前 ' + min + ' 分钟超时 · ' + pct + '% 即将超时 · 超时后 ' + dis + ' 分钟未处置自动升级 · 用户干预立即生效（新配置只作用于新计时；已开始的成员沿用原计时）';
 }
 function toSaveRulesConfig(restoreDefault){
   const min = restoreDefault ? TO_RULES_DEFAULTS.timeoutMinutes : toIntOf($('toConfigTimeout').value, 1, 120);
@@ -3677,7 +3974,7 @@ renderBlueprints();
 renderStandards();
 renderMethods();
 renderRoster();
-loadScenario('software', true);
+renderGlobalViews();
 toInit();
 </script>
 </body>
