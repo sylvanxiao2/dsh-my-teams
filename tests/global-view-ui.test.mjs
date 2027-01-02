@@ -381,21 +381,27 @@ test('GV-01: 默认全局视图展示跨工作区 4 个运行中对话卡片（�
     ['新功能方案设计与验证', 'deepseek-chat · low'],
     ['并行编队与 PR 讨论修复功能故障排查', '—']
   ]
-  const mainModelOf = (head) => {
+  const mainModelOf = (head, playbookName) => {
     const name = '主代理 lead'
     const status = '运行中·正在调用工具'
     const start = head.indexOf(name)
     const end = head.indexOf(status, start + name.length)
     assert.ok(start >= 0 && end > start, '主代理头部结构异常：' + head)
-    return head.slice(start + name.length, end).replace(/^[\s·•|:：,，-]+|[\s·•|:：,，-]+$/g, '')
+    // 头部结构：主代理 lead · <模型> · <方法论名> · 会话 <sessionId…截断>；
+    // 按方法论名边界截断，避免段内方法论名/会话截断符「…」干扰剥离（9b9fa8b 回归根因）
+    const pb = head.indexOf(' · ' + playbookName, start + name.length)
+    assert.ok(pb >= 0 && pb < end, '主代理头部缺少方法论名「' + playbookName + '」：' + head)
+    return head.slice(start + name.length, pb).replace(/^[\s·•|:：,，-]+|[\s·•|:：,，-]+$/g, '')
   }
   for (const c of cards) {
     const title = h.textOf(h.findByClass('mtp-gv-title', c))
     const entry = expectedMainModels.find(([goal]) => title.includes(goal))
     assert.ok(entry, '无法识别对话卡片：' + title.slice(0, 60))
+    const conv = CONVERSATIONS.find((x) => title.includes(x.goal))
+    assert.ok(conv, '无法定位夹具会话：' + title.slice(0, 60))
     const head = h.textOf(h.findByClass('mtp-gv-card-head', c))
     assert.ok(head.includes('主代理 lead'), '主代理名称缺失：' + head)
-    assert.equal(mainModelOf(head), entry[1], '主代理模型应为「' + entry[1] + '」，实际：' + head)
+    assert.equal(mainModelOf(head, conv.playbookName), entry[1], '主代理模型应为「' + entry[1] + '」，实际：' + head)
     assert.ok(head.includes('运行中·正在调用工具'), '主代理状态缺失：' + head)
     const agents = h.findAllByRole('global-agent', c)
     assert.equal(agents.length, 4, '每张卡片应有 4 名子 Agent')
