@@ -22,7 +22,7 @@ const POLICY = {
 const CONVERSATIONS = [
   {
     id: 'conv-feedback', sessionId: 'sess-9f3a2c71', workspaceId: 'ws-default', workspaceName: '默认工作区',
-    goal: '客户反馈分类与汇总', playbookName: '通用写作与整理',
+    goal: '客户反馈分类与汇总', playbookName: '通用写作与整理', mainModel: 'deepseek-reasoner · high',
     agents: [
       { name: 'collector', role: '反馈收集', model: 'deepseek-chat · low', status: 'done', task: '采集客服会话与工单反馈' },
       { name: 'classifier', role: '反馈分类', model: 'deepseek-chat · medium', status: 'running', task: '按问题类型与紧急程度分类' },
@@ -44,7 +44,7 @@ const CONVERSATIONS = [
   },
   {
     id: 'conv-report', sessionId: 'sess-4b8e1d20', workspaceId: 'ws-default', workspaceName: '默认工作区',
-    goal: '季度数据报表生成', playbookName: '软件开发',
+    goal: '季度数据报表生成', playbookName: '软件开发', mainModel: 'deepseek-chat · medium',
     agents: [
       { name: 'data-checker', role: '口径核对', model: 'deepseek-chat · low', status: 'done', task: '核对季度数据口径与来源' },
       { name: 'data-analyst', role: '数据汇总', model: 'deepseek-reasoner · high', status: 'running', task: '汇总各业务线收入与成本' },
@@ -66,7 +66,7 @@ const CONVERSATIONS = [
   },
   {
     id: 'conv-feature', sessionId: 'sess-7c5f90ab', workspaceId: 'ws-team', workspaceName: '我的团队工作区',
-    goal: '新功能方案设计与验证', playbookName: 'AI 产品开发',
+    goal: '新功能方案设计与验证', playbookName: 'AI 产品开发', mainModel: 'deepseek-chat · low',
     agents: [
       { name: 'researcher', role: '需求调研', model: 'deepseek-chat · low', status: 'done', task: '调研用户需求与现有方案' },
       { name: 'designer', role: '方案设计', model: 'deepseek-reasoner · high', status: 'running', task: '设计功能流程与交互原型' },
@@ -89,6 +89,7 @@ const CONVERSATIONS = [
   {
     id: 'conv-pr-triage', sessionId: 'sess-2d6c8e14', workspaceId: 'ws-review', workspaceName: '代码审查工作区',
     goal: '并行编队与 PR 讨论修复功能故障排查', playbookName: '软件开发',
+    // mainModel 故意缺省：覆盖 gvMainOf 无 run.mainAgent.model / run.model 时回退 '—' 的路径
     agents: [
       { name: 'log-investigator', role: '日志排查', model: 'deepseek-chat · medium', status: 'done', task: '复现并定位功能故障现象' },
       { name: 'ui-diagnoser', role: '界面诊断', model: 'deepseek-reasoner · high', status: 'running', task: '梳理 PR 讨论中的修复建议与风险' },
@@ -114,6 +115,9 @@ function buildGlobalView () {
   const runs = CONVERSATIONS.map((c) => ({
     id: c.id, sessionId: c.sessionId, workspaceId: c.workspaceId, workspaceName: c.workspaceName,
     goal: c.goal, status: 'running', playbookName: c.playbookName,
+    // 3c58e7d 后 gvMainOf 不再回退 policy.modelTiers，主代理模型需由 run.mainAgent.model / run.model 提供；
+    // 按会话派生不同模型值，conv-pr-triage 故意缺省以覆盖 gvMainOf 输出 '—' 的回退路径
+    mainAgent: c.mainModel ? { name: 'lead', role: '主代理', model: c.mainModel } : { name: 'lead', role: '主代理' },
     createdAt: '2027-01-02T10:00:00', updatedAt: '2027-01-02T10:15:00',
     agents: c.agents, tasks: c.tasks, logs: c.logs
   }))
@@ -371,10 +375,27 @@ test('GV-01: 默认全局视图展示跨工作区 4 个运行中对话卡片（�
   assert.equal(cards.filter((c) => h.textOf(h.findByRole('global-ws-tag', c)).includes('我的团队工作区')).length, 1)
   assert.equal(cards.filter((c) => h.textOf(h.findByRole('global-ws-tag', c)).includes('代码审查工作区')).length, 1)
 
+  const expectedMainModels = [
+    ['客户反馈分类与汇总', 'deepseek-reasoner · high'],
+    ['季度数据报表生成', 'deepseek-chat · medium'],
+    ['新功能方案设计与验证', 'deepseek-chat · low'],
+    ['并行编队与 PR 讨论修复功能故障排查', '—']
+  ]
+  const mainModelOf = (head) => {
+    const name = '主代理 lead'
+    const status = '运行中·正在调用工具'
+    const start = head.indexOf(name)
+    const end = head.indexOf(status, start + name.length)
+    assert.ok(start >= 0 && end > start, '主代理头部结构异常：' + head)
+    return head.slice(start + name.length, end).replace(/^[\s·•|:：,，-]+|[\s·•|:：,，-]+$/g, '')
+  }
   for (const c of cards) {
+    const title = h.textOf(h.findByClass('mtp-gv-title', c))
+    const entry = expectedMainModels.find(([goal]) => title.includes(goal))
+    assert.ok(entry, '无法识别对话卡片：' + title.slice(0, 60))
     const head = h.textOf(h.findByClass('mtp-gv-card-head', c))
     assert.ok(head.includes('主代理 lead'), '主代理名称缺失：' + head)
-    assert.ok(head.includes('deepseek-reasoner · high') || head.includes('deepseek-chat · medium'), '主代理模型缺失：' + head)
+    assert.equal(mainModelOf(head), entry[1], '主代理模型应为「' + entry[1] + '」，实际：' + head)
     assert.ok(head.includes('运行中·正在调用工具'), '主代理状态缺失：' + head)
     const agents = h.findAllByRole('global-agent', c)
     assert.equal(agents.length, 4, '每张卡片应有 4 名子 Agent')
