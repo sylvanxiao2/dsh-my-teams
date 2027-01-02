@@ -114,6 +114,8 @@ function buildGlobalView () {
   const runs = CONVERSATIONS.map((c) => ({
     id: c.id, sessionId: c.sessionId, workspaceId: c.workspaceId, workspaceName: c.workspaceName,
     goal: c.goal, status: 'running', playbookName: c.playbookName,
+    // 3c58e7d 后 gvMainOf 不再回退 policy.modelTiers，主代理模型需由 run.mainAgent.model / run.model 提供
+    mainAgent: { name: 'lead', role: '主代理', model: 'deepseek-reasoner · high' },
     createdAt: '2027-01-02T10:00:00', updatedAt: '2027-01-02T10:15:00',
     agents: c.agents, tasks: c.tasks, logs: c.logs
   }))
