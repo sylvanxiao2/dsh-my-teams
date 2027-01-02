@@ -535,6 +535,53 @@ function normalizePlaybook (raw, builtin = false) {
   }
 }
 
+/* ---------- v3.13 全局视图：工作区归属（纯增量字段，不改变会话隔离语义） ---------- */
+const DEFAULT_WORKSPACE_ID = 'default'
+const DEFAULT_WORKSPACE_NAME = '默认工作区'
+const GLOBAL_VIEW_RUN_LOG_LIMIT = 20 // globalView.runs[].logs 每个运行保留的最近日志条数
+const GLOBAL_VIEW_LOG_LIMIT = 80 // globalView.logs 跨运行汇总的最近日志条数
+
+/** 工作区 ID/名称归一化：缺失或空白回退默认值（绝不臆造具体工作区名）。 */
+function normalizeWorkspaceId (raw) {
+  return clip(raw, 120) || DEFAULT_WORKSPACE_ID
+}
+
+function normalizeWorkspaceName (raw) {
+  return clip(raw, 120) || DEFAULT_WORKSPACE_NAME
+}
+
+/**
+ * 采集 start_run 的工作区信息：显式 body.workspaceId/workspaceName > body.workspaceHint >
+ * 宿主上下文（exec.agent.session，只读尝试）> 默认值；只有名称没有 ID 时按名称生成稳定 ID，
+ * 避免不同工作区因共用 default 被合并。
+ */
+function resolveRunWorkspace (body, supplied) {
+  const b = body && typeof body === 'object' ? body : {}
+  const s = supplied && typeof supplied === 'object' ? supplied : {}
+  const hint = clip(b.workspaceHint, 120)
+  const name = clip(b.workspaceName, 120) || hint || clip(s.workspaceName, 120) || DEFAULT_WORKSPACE_NAME
+  const explicitId = clip(b.workspaceId, 120) || clip(s.workspaceId, 120)
+  const id = explicitId || (name !== DEFAULT_WORKSPACE_NAME ? `ws-${clip(slug(name), 80)}` : DEFAULT_WORKSPACE_ID)
+  return { workspaceId: id, workspaceName: name }
+}
+
+/** 只读尝试从宿主 exec.agent.session 采集工作区字段；任何异常/缺失均返回空串，由调用方回退默认值。 */
+function collectWorkspaceFromExec (exec) {
+  const out = { workspaceId: '', workspaceName: '' }
+  try {
+    const agent = exec && typeof exec === 'object' ? exec.agent : null
+    const session = agent && typeof agent === 'object' ? (agent.session || null) : null
+    const ws = session && typeof session === 'object' && session.workspace && typeof session.workspace === 'object' ? session.workspace : null
+    if (session && typeof session === 'object') {
+      out.workspaceId = clip(session.workspaceId ?? session.workspace_id ?? (ws && (ws.id ?? ws.workspaceId)) ?? '', 120)
+      out.workspaceName = clip(session.workspaceName ?? session.workspaceTitle ?? session.workspace_name ?? (ws && (ws.name ?? ws.title)) ?? '', 120)
+    }
+    if (!out.workspaceId && agent && typeof agent === 'object') out.workspaceId = clip(agent.workspaceId ?? '', 120)
+    if (!out.workspaceName && agent && typeof agent === 'object') out.workspaceName = clip(agent.workspaceName ?? agent.workspaceTitle ?? '', 120)
+  } catch { /* 拿不到上下文就回退默认值 */ }
+  return out
+}
+
 function normalizeRun (raw) {
   if (!raw || typeof raw !== 'object') return null
   const id = clip(raw.id, 80)
@@ -542,6 +589,8 @@ function normalizeRun (raw) {
   return {
     id,
     sessionId: normalizeSessionId(raw.sessionId) || null,
+    workspaceId: normalizeWorkspaceId(raw.workspaceId),
+    workspaceName: normalizeWorkspaceName(raw.workspaceName),
     goal: clip(raw.goal, LIMITS.goal),
     playbookId: raw.playbookId ? clip(raw.playbookId, 80) : null,
     playbookName: raw.playbookName ? clip(raw.playbookName, 80) : null,
@@ -2848,7 +2897,9 @@ function starReport (args, sessionCtx) {
   const selection = {
     runId: String(body.runId ?? '').trim(),
     sessionId: execSessionId || normalizeSessionId(body.sessionId),
-    readinessRunId: String(supplied.readinessRunId ?? '').trim()
+    readinessRunId: String(supplied.readinessRunId ?? '').trim(),
+    workspaceId: clip(supplied.workspaceId, 120),
+    workspaceName: clip(supplied.workspaceName, 120)
   }
   if (selection.sessionId) body.sessionId = selection.sessionId
   const action = String(body.action ?? '').trim()
@@ -2986,7 +3037,13 @@ const starReportTool = {
       const ready = readinessForExec(pluginCtx, exec)
       readyRunId = ready && ready.rec ? ready.rec.runId : null
     } catch { readyRunId = null }
-    const sessionCtx = { sessionId: scope.sessionId, readinessRunId: readyRunId }
+    const wsCtx = collectWorkspaceFromExec(exec)
+    const sessionCtx = {
+      sessionId: scope.sessionId,
+      readinessRunId: readyRunId,
+      workspaceId: wsCtx.workspaceId,
+      workspaceName: wsCtx.workspaceName
+    }
     let finishRunId = null
     if (action === 'finish_run') {
       const target = resolveTeamRun(state, {
@@ -3797,6 +3854,92 @@ function sessionScopedTeamView (current, sessionId, requestedRunId = '') {
   return stateView({ ...current, runs: scopedRuns }, { sessionId: sid, runId: requestedRunId })
 }
 
+/**
+ * 全局视图（v3.13 纯增量字段）：汇总所有 status==='running' 的运行，跨会话/工作区可见，
+ * 不受 sessionId 投影裁剪。纯函数：只读 current、浅拷贝展开，不修改原数组；字段缺失安全回退 []。
+ * 不参与 currentRunId / roster / selectViewRun 的会话归属判定。
+ */
+function globalViewOf (current = state) {
+  const source = current && typeof current === 'object' ? current : {}
+  const inputRuns = Array.isArray(source.runs) ? source.runs : []
+  const runs = []
+  const tasks = []
+  const agents = []
+  const logBuckets = []
+  const workspaceMap = new Map()
+  let runningAgents = 0
+  for (let order = 0; order < inputRuns.length; order++) {
+    const r = inputRuns[order]
+    if (!r || typeof r !== 'object' || r.status !== 'running') continue
+    const workspaceId = normalizeWorkspaceId(r.workspaceId)
+    const workspaceName = normalizeWorkspaceName(r.workspaceName)
+    const runId = clip(r.id, 80)
+    const sessionId = normalizeSessionId(r.sessionId) || null
+    const goal = typeof r.goal === 'string' ? r.goal : ''
+    const rAgents = Array.isArray(r.agents) ? r.agents : []
+    const rTasks = Array.isArray(r.tasks) ? r.tasks : []
+    const rLogs = Array.isArray(r.logs) ? r.logs : []
+    const attach = { runId, sessionId, goal, workspaceId, workspaceName }
+    runs.push({
+      id: runId,
+      sessionId,
+      workspaceId,
+      workspaceName,
+      goal,
+      status: r.status,
+      playbookName: typeof r.playbookName === 'string' ? r.playbookName : null,
+      createdAt: typeof r.createdAt === 'string' ? r.createdAt : null,
+      updatedAt: typeof r.updatedAt === 'string' ? r.updatedAt : null,
+      agents: rAgents.map((a) => (a && typeof a === 'object' ? { ...a } : a)),
+      tasks: rTasks.map((t) => (t && typeof t === 'object' ? { ...t } : t)),
+      logs: rLogs.slice(-GLOBAL_VIEW_RUN_LOG_LIMIT).map((l) => (l && typeof l === 'object' ? { ...l } : l))
+    })
+    for (const a of rAgents) {
+      if (!a || typeof a !== 'object') continue
+      agents.push({ ...a, ...attach })
+      if (String(a.status || '').toLowerCase() === 'running') runningAgents += 1
+    }
+    for (const t of rTasks) {
+      if (!t || typeof t !== 'object') continue
+      tasks.push({ ...t, ...attach })
+    }
+    logBuckets.push({ at: Date.parse(r.updatedAt) || 0, order, logs: rLogs, attach })
+    const ws = workspaceMap.get(workspaceId)
+    if (ws) {
+      ws.runCount += 1
+      if (ws.name === DEFAULT_WORKSPACE_NAME && workspaceName !== DEFAULT_WORKSPACE_NAME) ws.name = workspaceName
+    } else {
+      workspaceMap.set(workspaceId, { id: workspaceId, name: workspaceName, runCount: 1 })
+    }
+  }
+  // 日志按运行 updatedAt 倒序（同时间保持 runs 原顺序），同一运行内日志倒序，取最近 80 条。
+  logBuckets.sort((x, y) => (y.at - x.at) || (x.order - y.order))
+  const logs = []
+  for (const bucket of logBuckets) {
+    for (let i = bucket.logs.length - 1; i >= 0 && logs.length < GLOBAL_VIEW_LOG_LIMIT; i--) {
+      const l = bucket.logs[i]
+      if (!l || typeof l !== 'object') continue
+      logs.push({ ...l, ...bucket.attach })
+    }
+    if (logs.length >= GLOBAL_VIEW_LOG_LIMIT) break
+  }
+  const workspaces = [...workspaceMap.values()].map((w) => ({ ...w }))
+  return {
+    runs,
+    tasks,
+    agents,
+    logs,
+    workspaces,
+    counts: {
+      runs: runs.length,
+      tasks: tasks.length,
+      agents: agents.length,
+      runningAgents,
+      workspaces: workspaces.length
+    }
+  }
+}
+
 function stateView (current = state, selection = {}) {
   const roster = runRoster(current, selection)
   const baseRuns = Array.isArray(current.runs) ? current.runs : []
@@ -3824,6 +3967,7 @@ function stateView (current = state, selection = {}) {
     industries: INDUSTRIES.map(({ id, name, query }) => ({ id, name, query })),
     storage: { ok: !lastSaveError, error: lastSaveError },
     constitutionModified: constitutionModifiedOf(current.constitution),
+    globalView: globalViewOf(current),
     promptText: sectionText(current)
   }
 }
@@ -4209,9 +4353,12 @@ function applyTeamAction (body, ctxSelection) {
       )
       const standardStatus = std.status === 'hit' ? 'library'
         : (draftRelated ? 'pending_confirmation' : 'none')
+      const ws = resolveRunWorkspace(body, supplied)
       const run = {
         id: `run-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
         sessionId: normalizeSessionId(viewSelection.sessionId) || null,
+        workspaceId: ws.workspaceId,
+        workspaceName: ws.workspaceName,
         goal,
         playbookId: pb?.id || null,
         playbookName: pb?.name || null,
@@ -4948,6 +5095,7 @@ export {
   mirrorTasksOnToolResult,
   pullLiveBoardTasks,
   normalize,
+  globalViewOf,
   validateConstitutionInput,
   constitutionModifiedOf,
   DELEGATION_READINESS_TTL_MS,

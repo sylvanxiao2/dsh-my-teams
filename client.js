@@ -62,6 +62,36 @@ window.__ModuleLoader__.load({
       return view ? (view.status || 'idle') : (liveRun ? (liveRun.status || 'idle') : 'idle')
     }
 
+    /* ---------- 全局视图（data.globalView）纯展示 helper ---------- */
+    function gvTruncate (text, max) {
+      const s = String(text == null ? '' : text)
+      const n = Math.max(1, Number(max) || 16)
+      return s.length > n ? s.slice(0, n - 1) + '…' : s
+    }
+    function gvShortSession (sessionId) {
+      const s = String(sessionId || '')
+      return s.length > 12 ? s.slice(0, 12) + '…' : s
+    }
+    function gvShortWorkspace (name) {
+      const s = String(name || '默认工作区')
+      return s.replace(/工作区$/, '') || '默认'
+    }
+    function gvPlainText (text) {
+      return String(text == null ? '' : text)
+    }
+    function gvAgentStatusInfo (status) {
+      switch (status) {
+        case 'running': return { cls: 'blue', text: '运行中', pulse: true }
+        case 'idle': return { cls: 'gray', text: '空闲', pulse: false }
+        case 'done': return { cls: 'green', text: '已完成', pulse: false }
+        case 'waiting': return { cls: 'amber', text: '等待依赖', pulse: false }
+        case 'stopped': return { cls: 'gray', text: '已停止', pulse: false }
+        case 'cooldown': return { cls: 'amber', text: '429 冷却', pulse: false }
+        case 'context': return { cls: 'red', text: '上下文超限', pulse: false }
+        default: return { cls: 'gray', text: status || '未知', pulse: false }
+      }
+    }
+
     /** 默认方法论策略：从 methodologyPolicy 推导，缺失时 bind→bind，否则 smart。 */
     function policyValueOf (d) {
       const v = d && d.methodologyPolicy
@@ -737,6 +767,72 @@ window.__ModuleLoader__.load({
 .mt3-wrap .to3-drawer-sec .row{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
 .mt3-wrap .to3-drawer-sec input.to3-input{width:86px;padding:5px 8px;border:1px solid var(--mtp-line);border-radius:7px;font-size:12px;background:var(--mtp-bg);color:var(--mtp-text);outline:none}
 .mt3-wrap .to3-card .mt3-btn.sm,.mt3-wrap .to3-drawer .mt3-btn.sm{min-height:24px;padding:3px 8px}
+/* 全局视图（所有工作区的运行中对话） */
+.mtp-gv-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:9px 22px;background:var(--mtp-bg);border-bottom:1px solid var(--mtp-line);flex:0 0 auto}
+.mtp-gv-bar-title{display:flex;align-items:center;gap:7px;font-size:12px;color:var(--mtp-text2);min-width:0}
+.mtp-gv-bar-title strong{font-size:12.5px;color:var(--mtp-text);font-weight:650;white-space:nowrap}
+.mtp-gv-muted{font-size:11px;color:var(--mtp-text2);line-height:1.55}
+.mtp-gv-dot{width:7px;height:7px;border-radius:50%;background:var(--mtp-accent);box-shadow:0 0 0 3px var(--mtp-green-soft);flex:none;display:inline-block}
+.mtp-gv-dot.pulse{animation:pulse 1.4s infinite}
+.mtp-gv-filter-label{font-size:11px;color:var(--mtp-text2);white-space:nowrap}
+.mtp-gv-select{max-width:310px;border:1px solid var(--mtp-line);border-radius:7px;padding:5px 8px;font:inherit;font-size:11.5px;background:var(--mtp-bg);color:var(--mtp-text);outline:none}
+.mtp-gv-select:focus{border-color:var(--mtp-accent);box-shadow:0 0 0 3px var(--mtp-green-soft)}
+.mtp-gv-count{display:inline-flex;align-items:center;gap:5px;font-size:10.5px;padding:2px 9px;border-radius:20px;background:var(--mtp-green-soft);color:#0b8062;font-weight:600;white-space:nowrap}
+.mtp-gv-section{margin-bottom:16px}
+.mtp-gv-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(310px,1fr));gap:12px}
+.mtp-gv-card{background:var(--mtp-bg);border:1px solid var(--mtp-line);border-radius:12px;padding:13px 14px;box-shadow:0 1px 2px rgba(16,24,40,.04),0 4px 16px rgba(16,24,40,.04);cursor:pointer;transition:.15s;min-width:0;display:flex;flex-direction:column;gap:9px}
+.mtp-gv-card:hover{border-color:#b8e6d8;box-shadow:0 4px 18px rgba(16,163,127,.12);transform:translateY(-1px)}
+.mtp-gv-card.focused{border-color:var(--mtp-accent);box-shadow:0 0 0 2px var(--mtp-green-soft),0 4px 16px rgba(16,24,40,.04)}
+.mtp-gv-card-head{display:flex;align-items:flex-start;gap:9px;flex-wrap:wrap}
+.mtp-gv-avatar{width:32px;height:32px;flex:none;border-radius:9px;background:linear-gradient(135deg,var(--mtp-accent) 0%,var(--mtp-blue) 100%);color:#fff;display:grid;place-items:center;font-size:12px;font-weight:700}
+.mtp-gv-title-wrap{flex:1;min-width:150px}
+.mtp-gv-title{font-size:13px;font-weight:650;line-height:1.45;color:var(--mtp-text);overflow-wrap:anywhere}
+.mtp-gv-sub{font-size:11px;color:var(--mtp-text2);line-height:1.55;margin-top:2px;overflow-wrap:anywhere}
+.mtp-gv-pill{display:inline-flex;align-items:center;gap:4px;font-size:10px;padding:1px 7px;border-radius:20px;font-weight:600;white-space:nowrap}
+.mtp-gv-pill.green{background:var(--mtp-green-soft);color:#0b8062}
+.mtp-gv-pill.blue{background:var(--mtp-blue-soft);color:var(--mtp-blue)}
+.mtp-gv-pill.amber{background:var(--mtp-amber-soft);color:var(--mtp-amber)}
+.mtp-gv-pill.purple{background:var(--mtp-purple-soft);color:var(--mtp-purple)}
+.mtp-gv-pill.gray{background:var(--mtp-gray-soft);color:var(--mtp-text2)}
+.mtp-gv-pill.red{background:var(--mtp-red-soft);color:var(--mtp-red)}
+.mtp-gv-card-meta{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.mtp-gv-badge{margin-left:auto;font-size:10.5px;font-weight:600;color:#0b8062;background:var(--mtp-green-soft);border-radius:10px;padding:1px 8px;white-space:nowrap}
+.mtp-gv-progress{height:5px;border-radius:4px;background:var(--mtp-gray-soft);overflow:hidden}
+.mtp-gv-progress i{display:block;height:100%;background:var(--mtp-accent);border-radius:4px}
+.mtp-gv-agents{display:flex;flex-direction:column;gap:5px}
+.mtp-gv-agent{display:grid;grid-template-columns:auto auto auto minmax(0,1fr);align-items:center;gap:5px 7px;padding:5px 7px;border:1px solid var(--mtp-line);border-radius:7px;background:var(--mtp-gray-soft);font-size:11px;min-width:0}
+.mtp-gv-agent-name{font-weight:650;color:var(--mtp-text);font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:10.5px;overflow-wrap:anywhere}
+.mtp-gv-agent-role{color:var(--mtp-text2);white-space:nowrap}
+.mtp-gv-agent-model{color:var(--mtp-text2);font-size:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mtp-gv-agent-task{grid-column:1/-1;color:var(--mtp-text2);line-height:1.5;overflow-wrap:anywhere}
+.mtp-gv-lastlog{display:flex;align-items:flex-start;gap:6px;padding:7px 9px;border:1px dashed var(--mtp-line);border-radius:8px;background:var(--mtp-gray-soft);font-size:11px;line-height:1.55;color:var(--mtp-text2);min-width:0}
+.mtp-gv-lastlog b{flex:none;color:var(--mtp-text);font-weight:650;font-size:10.5px}
+.mtp-gv-lastlog span{overflow-wrap:anywhere}
+.mtp-gv-card-foot{display:flex;align-items:center;gap:8px;margin-top:auto;padding-top:2px}
+.mtp-gv-card-foot .mtp-gv-muted{font-size:10px}
+.mtp-gv-empty{padding:18px;text-align:center;color:var(--mtp-text2);font-size:12px;border:1px dashed var(--mtp-line);border-radius:10px;background:var(--mtp-gray-soft)}
+.mtp-gv-detail{margin-top:14px;background:var(--mtp-bg);border:1px solid var(--mtp-line);border-radius:12px;padding:14px 15px;box-shadow:0 1px 2px rgba(16,24,40,.04),0 4px 16px rgba(16,24,40,.04)}
+.mtp-gv-detail-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;align-items:start}
+.mtp-gv-detail-col{display:flex;flex-direction:column;gap:10px;min-width:0}
+.mtp-gv-detail-card{background:var(--mtp-gray-soft);border:1px solid var(--mtp-line);border-radius:10px;padding:11px 12px;min-width:0}
+.mtp-gv-detail-title{font-size:12px;font-weight:650;color:var(--mtp-text);margin-bottom:8px;line-height:1.4}
+.mtp-gv-detail-main{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+.mtp-gv-detail-task{font-size:12px;color:var(--mtp-text2);line-height:1.6;margin:9px 0 7px;overflow-wrap:anywhere}
+.mtp-gv-detail-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
+.mtp-gv-detail-list li{display:flex;align-items:flex-start;gap:7px;font-size:11.5px;color:var(--mtp-text2);line-height:1.55;overflow-wrap:anywhere}
+.mtp-gv-detail-list li .mtp-pill{flex:none}
+.mtp-gv-detail-list li b{color:var(--mtp-text)}
+.mtp-gv-detail-log{display:flex;align-items:flex-start;gap:6px;font-size:11.5px;color:var(--mtp-text2);line-height:1.6;padding:5px 0;border-bottom:1px dashed var(--mtp-line);overflow-wrap:anywhere}
+.mtp-gv-detail-log:last-child{border-bottom:0}
+.mtp-gv-detail-log time{flex:none;font-size:10px;color:var(--mtp-text2);font-variant-numeric:tabular-nums;padding-top:2px}
+.mtp-gv-task-conv{display:flex;flex-direction:column;gap:1px;min-width:0}
+.mtp-gv-task-ws{font-size:10px;font-weight:600;color:var(--mtp-purple);line-height:1.4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mtp-gv-task-name{font-weight:600;color:var(--mtp-text);font-size:11.5px;line-height:1.45;overflow-wrap:anywhere}
+.mtp-gv-task-sess{font-size:10px;color:var(--mtp-text2);font-family:ui-monospace,SFMono-Regular,Consolas,monospace}
+.mtp-gv-log-meta{display:flex;align-items:center;gap:4px;flex-wrap:nowrap;margin-bottom:3px;max-width:100%;min-width:0}
+.mtp-gv-ws{flex:none;display:inline-block;font-size:10px;font-weight:600;color:var(--mtp-text2);background:var(--mtp-gray-soft);border-radius:10px;padding:1px 7px;line-height:1.5;white-space:nowrap}
+.mtp-gv-conv{flex:0 1 auto;min-width:0;display:inline-block;font-size:10px;font-weight:600;color:#0b8062;background:var(--mtp-green-soft);border-radius:10px;padding:1px 7px;line-height:1.5;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+@media(max-width:760px){.mtp-gv-detail-grid{grid-template-columns:1fr}.mtp-gv-grid{grid-template-columns:1fr}.mtp-gv-select{max-width:100%}}
 @media(max-width:1180px){.mtp-metrics{grid-template-columns:repeat(3,1fr)}}
 @media(max-width:1060px){.mt3-wrap .pb-grid{grid-template-columns:1fr}}
 @media(max-width:760px){.mt3-wrap .pb-actions{margin-left:0}}
@@ -1102,7 +1198,19 @@ window.__ModuleLoader__.load({
             const byId = state && state.byId && typeof state.byId === 'object' ? state.byId : {}
             const rows = Object.keys(byId).map((k) => byId[k]).filter(Boolean)
             const current = rows.find((row) => row.retainedBy && (row.retainedBy.mainView ?? 0) > 0)
-            return current && current.id ? String(current.id) : ''
+            if (!current || !current.id) return ''
+            // mainView 停留在 subagent / side 子会话时，子会话 id 不对应任何运行；
+            // 与宿主 currentRowSessionId 一致：沿 parentId 上溯到根会话（seen 防环，父缺失则停在本行）。
+            let root = current
+            const seen = new Set()
+            while (root && (root.origin === 'subagent' || root.origin === 'side') && root.parentId) {
+              if (seen.has(root.id)) break
+              seen.add(root.id)
+              const parent = byId[root.parentId]
+              if (!parent || !parent.id) break
+              root = parent
+            }
+            return root && root.id ? String(root.id) : ''
           })
         }
       } catch (e) { sessionId = '' }
@@ -1148,6 +1256,8 @@ window.__ModuleLoader__.load({
       const [toCustomMinutes, setToCustomMinutes] = useState('10')
       const [toError, setToError] = useState('')
       const [clock, setClock] = useState(0)
+      const [gvWorkspaceFilter, setGvWorkspaceFilter] = useState('all')
+      const [gvRunFilter, setGvRunFilter] = useState('all')
       const clockAnchorRef = useRef({ serverAt: 0, localAt: 0 })
       const importRef = useRef(null)
       const pendingRef = useRef(0)
@@ -1325,7 +1435,99 @@ window.__ModuleLoader__.load({
         (schedActive > schedEff ? ' · 当前活动超过建议并发，请等待活动成员或先 list_agents 查空闲可续接成员并 send_message 续接，无匹配再新建' : '')
       const agentList = view ? (viewIsDemo ? Object.values(view.agents || {}) : (view.agents || [])) : []
       const taskList = view ? (view.tasks || []) : (active && Array.isArray(active.tasks) ? active.tasks : [])
-      const logList = view ? (view.logs || []) : []
+      const logList = view ? (view.logs || []) : (active && Array.isArray(active.logs) ? active.logs : [])
+      // 全局视图（跨所有工作区的全部运行中对话）：仅在 data.globalView 存在时启用；
+      // 缺失时 live/tasks/logs 均回退既有 currentRunId / active 行为（不改会话归属逻辑）。
+      const globalView = (data && data.globalView && typeof data.globalView === 'object') ? data.globalView : null
+      const hasGlobalView = !!globalView
+      const gvRunsRaw = hasGlobalView && Array.isArray(globalView.runs) ? globalView.runs.filter((r) => r && typeof r === 'object') : []
+      const gvRunById = new Map(gvRunsRaw.map((r) => [String(r.id), r]))
+      const gvAgentSource = hasGlobalView && Array.isArray(globalView.agents)
+        ? globalView.agents.filter((a) => a && typeof a === 'object')
+        : gvRunsRaw.flatMap((r) => (Array.isArray(r.agents) ? r.agents : []).filter(Boolean).map((a) => Object.assign({}, a, { runId: a.runId || r.id, sessionId: a.sessionId || r.sessionId, goal: a.goal || r.goal, workspaceId: a.workspaceId || r.workspaceId, workspaceName: a.workspaceName || r.workspaceName })))
+      const gvTaskSource = hasGlobalView && Array.isArray(globalView.tasks)
+        ? globalView.tasks.filter((t) => t && typeof t === 'object')
+        : gvRunsRaw.flatMap((r) => (Array.isArray(r.tasks) ? r.tasks : []).filter(Boolean).map((t) => Object.assign({}, t, { runId: t.runId || r.id, sessionId: t.sessionId || r.sessionId, goal: t.goal || r.goal, workspaceId: t.workspaceId || r.workspaceId, workspaceName: t.workspaceName || r.workspaceName })))
+      const gvLogSource = hasGlobalView && Array.isArray(globalView.logs)
+        ? globalView.logs.filter((l) => l && typeof l === 'object')
+        : gvRunsRaw.flatMap((r) => (Array.isArray(r.logs) ? r.logs : []).filter(Boolean).map((l) => Object.assign({}, l, { runId: l.runId || r.id, sessionId: l.sessionId || r.sessionId, goal: l.goal || r.goal, workspaceId: l.workspaceId || r.workspaceId, workspaceName: l.workspaceName || r.workspaceName })))
+      const gvMetaOf = (item) => {
+        const obj = (item && typeof item === 'object') ? item : {}
+        const runKey = obj.runId != null ? obj.runId : obj.id
+        const run = runKey != null ? gvRunById.get(String(runKey)) : null
+        const src = run || {}
+        return {
+          runId: String(obj.runId != null ? obj.runId : (src.id != null ? src.id : '')),
+          goal: String(obj.goal || src.goal || ''),
+          workspaceId: String(obj.workspaceId || src.workspaceId || 'default'),
+          workspaceName: String(obj.workspaceName || src.workspaceName || '默认工作区'),
+          sessionId: String(obj.sessionId || src.sessionId || '')
+        }
+      }
+      const gvWorkspaceList = (() => {
+        if (!hasGlobalView) return []
+        const derived = () => {
+          const map = new Map()
+          gvRunsRaw.forEach((r) => {
+            const m = gvMetaOf(r)
+            if (!map.has(m.workspaceId)) map.set(m.workspaceId, { id: m.workspaceId, name: m.workspaceName, runCount: 0 })
+            map.get(m.workspaceId).runCount += 1
+          })
+          return Array.from(map.values())
+        }
+        if (Array.isArray(globalView.workspaces) && globalView.workspaces.length) {
+          const list = globalView.workspaces.filter((w) => w && typeof w === 'object').map((w) => ({
+            id: String(w.id || 'default'),
+            name: String(w.name || '默认工作区'),
+            runCount: typeof w.runCount === 'number' && Number.isFinite(w.runCount) ? w.runCount : gvRunsRaw.filter((r) => gvMetaOf(r).workspaceId === String(w.id || 'default')).length
+          }))
+          if (list.length) return list
+        }
+        return derived()
+      })()
+      const gvWorkspaceId = gvWorkspaceList.some((w) => w.id === gvWorkspaceFilter) ? gvWorkspaceFilter : 'all'
+      const gvRunsInWorkspace = gvWorkspaceId === 'all' ? gvRunsRaw : gvRunsRaw.filter((r) => gvMetaOf(r).workspaceId === gvWorkspaceId)
+      const gvRunId = gvRunsInWorkspace.some((r) => String(r.id) === gvRunFilter) ? gvRunFilter : 'all'
+      const gvFilteredRuns = gvRunId === 'all' ? gvRunsInWorkspace : gvRunsInWorkspace.filter((r) => String(r.id) === gvRunId)
+      const gvSelectedRun = gvRunId !== 'all' ? (gvFilteredRuns[0] || null) : null
+      const gvSelectedWorkspace = gvWorkspaceId !== 'all' ? (gvWorkspaceList.find((w) => w.id === gvWorkspaceId) || null) : null
+      const gvMatchFilter = (item) => {
+        const m = gvMetaOf(item)
+        if (gvWorkspaceId !== 'all' && m.workspaceId !== gvWorkspaceId) return false
+        if (gvRunId !== 'all' && m.runId !== gvRunId) return false
+        return true
+      }
+      const gvFilteredTasks = gvTaskSource.filter(gvMatchFilter)
+      const gvFilteredLogs = gvLogSource.filter(gvMatchFilter)
+      const gvAgentsOfRun = (run) => {
+        const list = Array.isArray(run && run.agents) ? run.agents.filter(Boolean) : []
+        if (list.length) return list
+        return gvAgentSource.filter((a) => String(a && a.runId) === String(run && run.id))
+      }
+      const gvTasksOfRun = (run) => {
+        const list = Array.isArray(run && run.tasks) ? run.tasks.filter(Boolean) : []
+        if (list.length) return list
+        return gvTaskSource.filter((t) => String(t && t.runId) === String(run && run.id))
+      }
+      const gvLogsOfRun = (run) => {
+        const list = Array.isArray(run && run.logs) ? run.logs.filter(Boolean) : []
+        if (list.length) return list
+        return gvLogSource.filter((l) => String(l && l.runId) === String(run && run.id))
+      }
+      const gvMainOf = (run) => {
+        const main = (run && run.mainAgent && typeof run.mainAgent === 'object') ? run.mainAgent : {}
+        return {
+          name: main.name || (run && run.mainName) || 'lead（主代理）',
+          role: main.role || '主代理',
+          model: main.model || (run && run.model) || '—',
+          statusText: main.statusText || (run && run.statusText) || ((run && run.status) === 'running' ? '运行中·正在调用工具' : ((run && run.status) || '未知')),
+          currentTask: main.currentTask || (run && run.currentTask) || (run && run.goal) || '—'
+        }
+      }
+      const gvWsCount = gvWorkspaceId !== 'all' ? 1 : new Set(gvFilteredRuns.map((r) => gvMetaOf(r).workspaceId)).size
+      const gvConvCount = gvFilteredRuns.length
+      const gvTaskCount = gvFilteredTasks.length
+      const gvAgentCount = gvFilteredRuns.reduce((s, r) => s + gvAgentsOfRun(r).length, 0)
       const viewStatus = deriveViewStatus(view, liveRun)
       const doneTasks = taskList.filter((x) => x.status === 'done').length
       const totalK = agentList.reduce((s, a) => s + parseTokenK(a && a.tokens), 0)
@@ -1914,6 +2116,205 @@ window.__ModuleLoader__.load({
         )
       }
 
+      function renderGlobalBar () {
+        if (!hasGlobalView) return null
+        const wsOptions = [h('option', { key: 'all', value: 'all' }, '全部工作区（' + gvWorkspaceList.length + ' 个工作区 · ' + gvRunsRaw.length + ' 个运行中对话）')]
+          .concat(gvWorkspaceList.map((w) => h('option', { key: w.id, value: w.id }, w.name + '（' + w.runCount + ' 个运行中对话）')))
+        const runOptions = [h('option', { key: 'all', value: 'all' }, '全部对话（' + gvRunsInWorkspace.length + ' 个运行中）')]
+          .concat(gvRunsInWorkspace.map((run) => {
+            const meta = gvMetaOf(run)
+            const running = gvAgentsOfRun(run).filter((a) => a && a.status === 'running').length
+            const prefix = gvWorkspaceId === 'all' ? '[' + meta.workspaceName + '] ' : ''
+            return h('option', { key: String(run.id), value: String(run.id) }, prefix + (run.goal || '未命名对话') + ' · 运行中 ' + running + ' 个子 Agent')
+          }))
+        const scopeLabel = gvSelectedWorkspace ? '工作区 ' + gvSelectedWorkspace.name : '全部工作区'
+        return h('div', { className: 'mtp-gv-bar', 'data-role': 'global-bar' },
+          h('div', { className: 'mtp-gv-bar-title' },
+            h('span', { className: 'mtp-gv-dot', 'aria-hidden': 'true' }),
+            h('strong', null, '对话任务全局看板'),
+            h('span', { className: 'mtp-gv-muted' }, '星阵面向所有工作区的对话 · 跨工作区查看全部运行中对话及其主 / 子 Agent 运行情况')
+          ),
+          h('label', { className: 'mtp-gv-filter-label', htmlFor: 'mt3-global-workspace' }, '工作区筛选'),
+          h('select', {
+            id: 'mt3-global-workspace', className: 'mtp-gv-select', 'data-role': 'global-workspace-filter',
+            value: gvWorkspaceId,
+            onChange: (e) => { setGvWorkspaceFilter(e.target.value || 'all'); setGvRunFilter('all') }
+          }, wsOptions),
+          h('label', { className: 'mtp-gv-filter-label', htmlFor: 'mt3-global-run' }, '对话筛选'),
+          h('select', {
+            id: 'mt3-global-run', className: 'mtp-gv-select', 'data-role': 'global-run-filter',
+            value: gvRunId,
+            onChange: (e) => setGvRunFilter(e.target.value || 'all')
+          }, runOptions),
+          h('span', { className: 'mtp-gv-count', 'data-role': 'global-counts' },
+            scopeLabel + ' · ' + gvWsCount + ' 个工作区 · ' + gvConvCount + ' 个对话 · ' + gvTaskCount + ' 项任务 · ' + gvAgentCount + ' 名子 Agent')
+        )
+      }
+
+      function renderGlobalAgentRow (a, i) {
+        const info = gvAgentStatusInfo(a && a.status)
+        const rawModel = a && a.model
+        const modelText = typeof rawModel === 'string' ? rawModel : (rawModel && typeof rawModel.label === 'string' ? rawModel.label : '')
+        const modelLabel = [modelText, a && a.effort].filter(Boolean).join(' · ') || '—'
+        return h('div', {
+          className: 'mtp-gv-agent', key: ((a && a.name) || 'agent') + ':' + i,
+          'data-role': 'global-agent', 'data-status': (a && a.status) || ''
+        },
+          h('span', { className: 'mtp-gv-agent-name' }, (a && a.name) || 'agent'),
+          h('span', { className: 'mtp-gv-agent-role' }, (a && a.role) || '子 Agent'),
+          h('span', { className: 'mtp-gv-pill ' + info.cls }, info.pulse && h('span', { className: 'mtp-gv-dot pulse' }), info.text),
+          h('span', { className: 'mtp-gv-agent-model', title: modelLabel }, modelLabel),
+          h('span', { className: 'mtp-gv-agent-task' }, (a && a.task) || '等待派发任务…')
+        )
+      }
+
+      function renderGlobalConversationCard (run) {
+        const meta = gvMetaOf(run)
+        const agents = gvAgentsOfRun(run)
+        const tasks = gvTasksOfRun(run)
+        const logs = gvLogsOfRun(run)
+        const done = tasks.filter((t) => t && t.status === 'done').length
+        const total = tasks.length
+        const pct = total ? Math.round(done / total * 100) : 0
+        const runningAgents = agents.filter((a) => a && a.status === 'running').length
+        const focused = gvRunId === String(run.id)
+        const main = gvMainOf(run)
+        const lastLog = logs.length ? logs[logs.length - 1] : null
+        const running = (run.status || 'running') === 'running'
+        return h('article', {
+          className: 'mtp-gv-card' + (focused ? ' focused' : ''),
+          key: String(run.id),
+          'data-role': 'global-conversation-card',
+          'data-run-id': String(run.id),
+          tabIndex: 0,
+          role: 'button',
+          onClick: () => setGvRunFilter(String(run.id)),
+          onKeyDown: (e) => { if (e && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); setGvRunFilter(String(run.id)) } }
+        },
+          h('div', { className: 'mtp-gv-card-head' },
+            h('div', { className: 'mtp-gv-avatar', 'aria-hidden': 'true' }, '主'),
+            h('div', { className: 'mtp-gv-title-wrap' },
+              h('div', { className: 'mtp-gv-title' }, run.goal || '未命名对话'),
+              h('div', { className: 'mtp-gv-sub' }, '主代理 ' + main.name + ' · ' + main.model + ' · ' + (run.playbookName || '自由编队') + ' · 会话 ' + gvShortSession(meta.sessionId))
+            ),
+            h('span', { className: 'mtp-gv-pill ' + (running ? 'green' : 'gray') },
+              running && h('span', { className: 'mtp-gv-dot pulse' }), main.statusText)
+          ),
+          h('div', { className: 'mtp-gv-card-meta' },
+            h('span', { className: 'mtp-gv-pill gray', 'data-role': 'global-ws-tag' }, '▤ ' + meta.workspaceName),
+            h('span', { className: 'mtp-gv-pill blue' }, '任务进度 ' + done + '/' + total),
+            h('span', { className: 'mtp-gv-pill purple' }, '子 Agent ' + agents.length + ' 名 · 运行中 ' + runningAgents),
+            h('span', { className: 'mtp-gv-badge' }, total + ' 项任务')
+          ),
+          h('div', { className: 'mtp-gv-progress', 'aria-hidden': 'true' }, h('i', { style: { width: pct + '%' } })),
+          h('div', { className: 'mtp-gv-agents' },
+            agents.length ? agents.map((a, i) => renderGlobalAgentRow(a, i)) : h('div', { className: 'mtp-gv-muted' }, '尚未委派子 Agent')
+          ),
+          h('div', { className: 'mtp-gv-lastlog' },
+            h('b', null, '最近日志'),
+            h('span', null, lastLog ? ((lastLog.time || '') + ' · ' + gvTruncate(gvPlainText(lastLog.text), 48)) : '暂无日志')
+          ),
+          h('div', { className: 'mtp-gv-card-foot' },
+            h('span', { className: 'mtp-gv-muted' }, focused ? '已聚焦该对话：任务板与决策日志已同步筛选' : '点击卡片聚焦该对话（任务板与决策日志联动）'),
+            h('span', { className: 'mtp-spacer' }),
+            h('button', {
+              className: 'mt3-btn xs', 'data-role': 'global-focus',
+              onClick: (e) => { if (e && e.stopPropagation) e.stopPropagation(); setGvRunFilter(String(run.id)) }
+            }, focused ? '已聚焦' : '聚焦此对话')
+          )
+        )
+      }
+
+      function renderGlobalConversationDetail (run) {
+        const meta = gvMetaOf(run)
+        const agents = gvAgentsOfRun(run)
+        const tasks = gvTasksOfRun(run)
+        const logs = gvLogsOfRun(run)
+        const done = tasks.filter((t) => t && t.status === 'done').length
+        const total = tasks.length
+        const pct = total ? Math.round(done / total * 100) : 0
+        const runningAgents = agents.filter((a) => a && a.status === 'running').length
+        const main = gvMainOf(run)
+        return h('div', { className: 'mtp-gv-detail', 'data-role': 'global-detail', 'data-run-id': String(run.id) },
+          h('div', { className: 'mtp-sec' },
+            h('h2', null, '聚焦对话详情 · ' + (run.goal || '未命名对话')),
+            h('span', { className: 'mtp-note' }, '▤ ' + meta.workspaceName + ' · 主代理与子 Agent 运行情况、任务进度与最近日志'),
+            h('span', { className: 'mtp-spacer' }),
+            h('button', { className: 'mt3-btn xs', 'data-role': 'global-run-reset', onClick: () => setGvRunFilter('all') }, '查看工作区内全部对话'),
+            h('button', { className: 'mt3-btn xs', 'data-role': 'global-all-reset', onClick: () => { setGvWorkspaceFilter('all'); setGvRunFilter('all') } }, '查看全部工作区')
+          ),
+          h('div', { className: 'mtp-gv-detail-grid' },
+            h('div', { className: 'mtp-gv-detail-col' },
+              h('div', { className: 'mtp-gv-detail-card' },
+                h('div', { className: 'mtp-gv-detail-title' }, '主代理'),
+                h('div', { className: 'mtp-gv-detail-main' },
+                  h('span', { className: 'mtp-gv-avatar', 'aria-hidden': 'true' }, '主'),
+                  h('div', null,
+                    h('b', null, main.name), ' ',
+                    h('span', { className: 'mtp-gv-muted' }, main.role + ' · ' + main.model),
+                    h('div', { className: 'mtp-gv-muted' }, main.statusText)
+                  )
+                ),
+                h('div', { className: 'mtp-gv-detail-task' }, '当前任务：' + main.currentTask),
+                h('div', { className: 'mtp-gv-progress', 'aria-hidden': 'true' }, h('i', { style: { width: pct + '%' } })),
+                h('div', { className: 'mtp-gv-muted' }, '任务进度 ' + done + '/' + total + ' · 子 Agent ' + agents.length + ' 名（运行中 ' + runningAgents + ' 名）')
+              ),
+              h('div', { className: 'mtp-gv-detail-card' },
+                h('div', { className: 'mtp-gv-detail-title' }, '任务（' + total + ' 项）'),
+                h('ul', { className: 'mtp-gv-detail-list' },
+                  tasks.length ? tasks.map((t, i) => h('li', { key: String((t && t.id) || i) + ':' + i },
+                    taskStatusPill(t && t.status),
+                    h('span', null,
+                      h('b', null, (t && t.id) || ''), ' · ' + ((t && (t.title || t.subject)) || ''), ' ',
+                      h('span', { className: 'mtp-gv-muted' }, '· ' + ((t && t.owner) || '未分配') + ' · ' + ((t && t.model) || '—'))
+                    )
+                  )) : h('li', null, '暂无任务')
+                )
+              )
+            ),
+            h('div', { className: 'mtp-gv-detail-col' },
+              h('div', { className: 'mtp-gv-detail-card' },
+                h('div', { className: 'mtp-gv-detail-title' }, '子 Agent（' + agents.length + ' 名）'),
+                h('div', { className: 'mtp-gv-agents' },
+                  agents.length ? agents.map((a, i) => renderGlobalAgentRow(a, i)) : h('div', { className: 'mtp-gv-muted' }, '尚未委派子 Agent')
+                )
+              ),
+              h('div', { className: 'mtp-gv-detail-card' },
+                h('div', { className: 'mtp-gv-detail-title' }, '最近日志（' + logs.length + ' 条）'),
+                logs.length ? logs.map((l, i) => h('div', { className: 'mtp-gv-detail-log', key: i },
+                  h('time', null, (l && l.time) || ''),
+                  h('span', null, gvPlainText(l && l.text))
+                )) : h('div', { className: 'mtp-gv-muted' }, '暂无日志')
+              )
+            )
+          )
+        )
+      }
+
+      function renderGlobalLiveSection () {
+        if (!hasGlobalView) return null
+        const runs = gvFilteredRuns
+        const selected = gvSelectedRun
+        const ws = gvSelectedWorkspace
+        const runningSub = runs.reduce((s, r) => s + gvAgentsOfRun(r).filter((a) => a && a.status === 'running').length, 0)
+        return h('div', { className: 'mtp-gv-section', 'data-role': 'global-live' },
+          h('div', { className: 'mtp-sec' },
+            h('h2', null, '所有工作区的运行中对话'),
+            h('span', { className: 'mtp-note' }, '星阵面向所有工作区的对话 · 跨工作区、跨对话展示主代理、子 Agent、任务进度与最近日志；点击卡片或「聚焦此对话」切换对话'),
+            h('span', { className: 'mtp-spacer' }),
+            ws ? h('span', { className: 'mtp-pill purple' }, '▤ 工作区：' + ws.name) : h('span', { className: 'mtp-pill gray' }, '▤ ' + gvWorkspaceList.length + ' 个工作区'),
+            selected ? h('span', { className: 'mtp-pill blue' }, '已聚焦：' + gvTruncate(selected.goal || '', 20)) : null,
+            selected ? h('button', { className: 'mt3-btn xs', 'data-role': 'global-run-reset', onClick: () => setGvRunFilter('all') }, '查看工作区内全部对话') : null,
+            (selected || ws) ? h('button', { className: 'mt3-btn xs', 'data-role': 'global-all-reset', onClick: () => { setGvWorkspaceFilter('all'); setGvRunFilter('all') } }, '查看全部工作区') : null,
+            (!selected && !ws) ? h('span', { className: 'mtp-gv-pill green' }, h('span', { className: 'mtp-gv-dot pulse' }), gvRunsRaw.length + ' 个运行中对话 · 显示 ' + runs.length + ' 个 · 运行中子 Agent ' + runningSub + ' 名') : null
+          ),
+          h('div', { className: 'mtp-gv-grid', 'data-role': 'global-cards' },
+            runs.length ? runs.map((run) => renderGlobalConversationCard(run)) : h('div', { className: 'mtp-gv-empty' }, '暂无运行中的对话任务。')
+          ),
+          selected ? renderGlobalConversationDetail(selected) : null
+        )
+      }
+
       function renderLiveProto () {
         const maxAgents = Number(p.maxAgents) || 8
         const shownAgents = view ? agentList : currentMembers
@@ -1949,7 +2350,7 @@ window.__ModuleLoader__.load({
           : demo && demo.paused && !demo.snapshot && demo.idx < DEMO_STEPS.length
             ? '▶ 继续'
             : '▶ 播放编队演示'
-        return h('div', null,
+        const legacyLive = h('div', null,
           h('div', { className: 'mtp-goal' },
             h('div', { className: 'mtp-goal-top' },
               h('div', { className: 'mtp-goal-icon' }, '◈'),
@@ -2047,9 +2448,56 @@ window.__ModuleLoader__.load({
             ))
           )
         )
+        return hasGlobalView
+          ? h('div', null,
+              renderGlobalLiveSection(),
+              h('div', { className: 'mtp-legacy-live', style: { display: 'none' }, 'aria-hidden': 'true' }, legacyLive)
+            )
+          : legacyLive
       }
 
       function renderTasksProto () {
+        if (hasGlobalView) {
+          return h('div', null,
+            h('div', { className: 'mtp-sec' },
+              h('h2', null, '共享任务板'),
+              h('span', { className: 'mtp-note' }, '所有工作区运行中对话的共享任务板汇总 · 受工作区 / 对话筛选联动')
+            ),
+            h('div', { className: 'mtp-panel' },
+              gvFilteredTasks.length
+                ? h('table', { className: 'mtp-table mtp-gv-table', 'data-role': 'global-tasks' },
+                  h('thead', null, h('tr', null,
+                    h('th', { style: { width: '19%' } }, '所属对话'),
+                    h('th', { style: { width: '30%' } }, '任务'),
+                    h('th', null, '状态'),
+                    h('th', null, '负责人'),
+                    h('th', null, '使用模型'),
+                    h('th', null, '依赖 / 写范围')
+                  )),
+                  h('tbody', null, gvFilteredTasks.map((tk, idx) => {
+                    const meta = gvMetaOf(tk)
+                    return h('tr', { key: meta.runId + ':' + ((tk && tk.id) || idx), 'data-role': 'global-task-row', 'data-run-id': meta.runId },
+                      h('td', null,
+                        h('div', { className: 'mtp-gv-task-conv' },
+                          h('span', { className: 'mtp-gv-task-ws' }, '▤ ' + meta.workspaceName),
+                          h('span', { className: 'mtp-gv-task-name', title: meta.goal }, gvTruncate(meta.goal, 14)),
+                          h('span', { className: 'mtp-gv-task-sess' }, gvShortSession(meta.sessionId))
+                        )
+                      ),
+                      h('td', null, h('b', null, (tk && tk.id) || ''), ' · ', (tk && (tk.title || tk.subject)) || ''),
+                      h('td', null, taskStatusPill(tk && tk.status)),
+                      h('td', null, h('b', null, (tk && tk.owner) || '未分配')),
+                      h('td', null, h('code', null, (tk && tk.model) || '—')),
+                      h('td', null, '依赖 ' + ((tk && tk.dep) || '—') + ' · ', h('code', null, (tk && tk.scope) || '—'))
+                    )
+                  }))
+                )
+                : h('div', { style: { padding: '28px 16px', textAlign: 'center' } },
+                    h('p', { className: 'mtp-note' }, '暂无任务。当前筛选条件下没有共享任务。')
+                  )
+            )
+          )
+        }
         return h('div', null,
           h('div', { className: 'mtp-sec' },
             h('h2', null, '共享任务板'),
@@ -2140,15 +2588,34 @@ window.__ModuleLoader__.load({
             h('span', { className: 'mtp-note' }, '主 Agent 实时动作')
           ),
           h('div', { className: 'mtp-timeline', ref: timelineRef },
-            logList.length
-              ? logList.map((l, i) => h('div', {
-                key: i,
-                className: 'mtp-log ' + (l.kind === 'user' ? 'user' : l.kind === 'warn' ? 'warn' : '')
-              },
-                h('time', null, l.time || ''),
-                h('div', { className: 'txt' }, richText(l.text))
-              ))
-              : h('p', { className: 'mtp-note' }, '暂无决策日志。启动团队运行或播放演示后，主 Agent 的编队动作会实时出现在这里。')
+            hasGlobalView
+              ? (gvFilteredLogs.length
+                  ? gvFilteredLogs.map((l, i) => {
+                    const meta = gvMetaOf(l)
+                    return h('div', {
+                      key: meta.runId + ':' + i,
+                      className: 'mtp-log mtp-gv-log ' + (l.kind === 'user' ? 'user' : l.kind === 'warn' ? 'warn' : ''),
+                      'data-role': 'global-log-row',
+                      'data-run-id': meta.runId
+                    },
+                      h('div', { className: 'mtp-gv-log-meta' },
+                        h('span', { className: 'mtp-gv-ws' }, '▤ ' + gvShortWorkspace(meta.workspaceName)),
+                        h('span', { className: 'mtp-gv-conv', title: meta.goal }, meta.goal)
+                      ),
+                      h('time', null, l.time || ''),
+                      h('div', { className: 'txt' }, richText(l.text))
+                    )
+                  })
+                  : h('p', { className: 'mtp-note' }, '暂无决策日志。当前筛选条件下没有运行中对话的决策日志。'))
+              : (logList.length
+                  ? logList.map((l, i) => h('div', {
+                    key: i,
+                    className: 'mtp-log ' + (l.kind === 'user' ? 'user' : l.kind === 'warn' ? 'warn' : '')
+                  },
+                    h('time', null, l.time || ''),
+                    h('div', { className: 'txt' }, richText(l.text))
+                  ))
+                  : h('p', { className: 'mtp-note' }, '暂无决策日志。启动团队运行或播放演示后，主 Agent 的编队动作会实时出现在这里。'))
           ),
           h('div', { className: 'mtp-intervene' },
             h('div', { className: 'label' }, viewIsDemo ? '向团队插话 / 干预编队（演示）' : '向团队插话 / 干预编队'),
@@ -2858,6 +3325,7 @@ window.__ModuleLoader__.load({
           h('button', { className: 'mt3-btn sm ghost', onClick: load }, t('refresh')),
           h('button', { className: 'mt3-btn sm ghost', onClick: backToConversation }, '← ' + t('back'))
         ),
+        hasGlobalView && renderGlobalBar(),
         h('div', { className: 'mtp-main' },
           h('div', { className: 'mtp-stage' },
             error && h('div', { className: 'mt3-err' }, error),
