@@ -77,7 +77,7 @@ window.__ModuleLoader__.load({
       return s.replace(/工作区$/, '') || '默认'
     }
     function gvPlainText (text) {
-      return String(text == null ? '' : text).replace(/<[^>]*>/g, '')
+      return String(text == null ? '' : text)
     }
     function gvAgentStatusInfo (status) {
       switch (status) {
@@ -1516,12 +1516,10 @@ window.__ModuleLoader__.load({
       }
       const gvMainOf = (run) => {
         const main = (run && run.mainAgent && typeof run.mainAgent === 'object') ? run.mainAgent : {}
-        const tiers = (p && p.modelTiers && typeof p.modelTiers === 'object') ? p.modelTiers : {}
-        const tierLabel = [tiers.strong, tiers.standard, tiers.economy].map((v) => (typeof v === 'string' ? v : (v && typeof v.label === 'string' ? v.label : ''))).find(Boolean) || '—'
         return {
           name: main.name || (run && run.mainName) || 'lead（主代理）',
           role: main.role || '主代理',
-          model: main.model || (run && run.model) || tierLabel,
+          model: main.model || (run && run.model) || '—',
           statusText: main.statusText || (run && run.statusText) || ((run && run.status) === 'running' ? '运行中·正在调用工具' : ((run && run.status) || '未知')),
           currentTask: main.currentTask || (run && run.currentTask) || (run && run.goal) || '—'
         }
