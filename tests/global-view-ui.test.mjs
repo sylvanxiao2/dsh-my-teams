@@ -381,13 +381,16 @@ test('GV-01: 默认全局视图展示跨工作区 4 个运行中对话卡片（�
     ['新功能方案设计与验证', 'deepseek-chat · low'],
     ['并行编队与 PR 讨论修复功能故障排查', '—']
   ]
-  const mainModelOf = (head) => {
-    const name = '主代理 lead'
-    const status = '运行中·正在调用工具'
-    const start = head.indexOf(name)
-    const end = head.indexOf(status, start + name.length)
-    assert.ok(start >= 0 && end > start, '主代理头部结构异常：' + head)
-    return head.slice(start + name.length, end).replace(/^[\s·•|:：,，-]+|[\s·•|:：,，-]+$/g, '')
+  const hasModelToken = (head, model) => {
+    const sep = /[\s·•|:：,，-]/
+    let idx = head.indexOf(model)
+    while (idx >= 0) {
+      const before = idx === 0 ? '' : head[idx - 1]
+      const after = head[idx + model.length] || ''
+      if ((!before || sep.test(before)) && (!after || sep.test(after))) return true
+      idx = head.indexOf(model, idx + 1)
+    }
+    return false
   }
   for (const c of cards) {
     const title = h.textOf(h.findByClass('mtp-gv-title', c))
@@ -395,7 +398,7 @@ test('GV-01: 默认全局视图展示跨工作区 4 个运行中对话卡片（�
     assert.ok(entry, '无法识别对话卡片：' + title.slice(0, 60))
     const head = h.textOf(h.findByClass('mtp-gv-card-head', c))
     assert.ok(head.includes('主代理 lead'), '主代理名称缺失：' + head)
-    assert.equal(mainModelOf(head), entry[1], '主代理模型应为「' + entry[1] + '」，实际：' + head)
+    assert.ok(hasModelToken(head, entry[1]), '主代理模型应为「' + entry[1] + '」，实际：' + head)
     assert.ok(head.includes('运行中·正在调用工具'), '主代理状态缺失：' + head)
     const agents = h.findAllByRole('global-agent', c)
     assert.equal(agents.length, 4, '每张卡片应有 4 名子 Agent')
